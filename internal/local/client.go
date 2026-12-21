@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/privdir"
 	"github.com/bornholm/teskatl/proto"
 )
 
@@ -20,7 +21,7 @@ var ErrDaemonUnreachable = errors.New("démon injoignable")
 
 // ErrUnsafeSocketDir signale un répertoire de socket qui n'appartient pas à
 // l'utilisateur courant ou que d'autres peuvent modifier.
-var ErrUnsafeSocketDir = errors.New("répertoire du socket non sûr")
+var ErrUnsafeSocketDir = privdir.ErrUnsafe
 
 // RemoteError est une erreur rendue par le démon, avec son code.
 type RemoteError struct {
