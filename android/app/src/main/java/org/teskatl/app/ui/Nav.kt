@@ -1,6 +1,7 @@
 package org.teskatl.app.ui
 
 import android.app.Application
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -18,6 +19,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -160,13 +166,36 @@ class Navigator private constructor(entries: List<Entry>, private var ids: Long)
 // La pile appartient à l'activité, pas à sa vue : elle survit à une
 // rotation avec ses ViewModels, et à la recréation du processus par l'état
 // enregistré.
-class NavViewModel(application: Application, handle: SavedStateHandle) : AndroidViewModel(application) {
+//
+// Elle porte aussi l'import d'un partage reçu : la copie survit à une
+// rotation, et les URI en attente sont enregistrées pour reprendre la copie
+// après la recréation du processus.
+class NavViewModel(application: Application, private val handle: SavedStateHandle) : AndroidViewModel(application) {
     private val outgoing = outgoingDir(application.filesDir)
     val nav: Navigator = Navigator.restore(handle.get<Bundle>(KEY)) ?: Navigator(Screen.Machines)
 
     init {
         handle.setSavedStateProvider(KEY) { nav.saveState() }
         nav.onDiscard = { l -> l.forEach { deleteCopy(File(it.path), outgoing) } }
+        handle.get<ArrayList<String>>(PENDING)?.let { import(it.map(Uri::parse)) }
+    }
+
+    // Copie les contenus partagés, puis ouvre l'écran de partage. Une copie
+    // interrompue par la fin de l'activité ne laisse rien (keepGoing).
+    fun importShared(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        handle[PENDING] = ArrayList(uris.map(Uri::toString))
+        import(uris)
+    }
+
+    private fun import(uris: List<Uri>) {
+        viewModelScope.launch {
+            val job = coroutineContext[Job]
+            val outcome = withContext(Dispatchers.IO) { importAttachments(getApplication(), uris) { job?.isActive != false } }
+            handle.remove<ArrayList<String>>(PENDING)
+            // Même sans aucun fichier copié, l'écran de partage dit ce qui a échoué.
+            nav.push(Screen.Share(outcome.sources, outcome.tooLarge, outcome.unreadable))
+        }
     }
 
     // L'activité se termine : les partages restés sans destination sont
@@ -178,6 +207,7 @@ class NavViewModel(application: Application, handle: SavedStateHandle) : Android
 
     companion object {
         const val KEY = "teskatl.nav"
+        const val PENDING = "teskatl.share.pending"
     }
 }
 

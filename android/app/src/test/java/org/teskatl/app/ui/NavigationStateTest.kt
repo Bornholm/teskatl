@@ -1,11 +1,20 @@
 package org.teskatl.app.ui
 
 import android.os.Bundle
+import org.robolectric.Shadows.shadowOf
+import java.io.ByteArrayInputStream
+import androidx.test.core.app.ApplicationProvider
+import android.os.Looper
+import android.net.Uri
+import android.content.Intent
+import android.content.Context
+import android.app.Application
 import android.os.Parcel
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -111,5 +120,56 @@ class NavigationStateTest {
         nav.push(Screen.Share(listOf(a, b)))
         nav.popToRoot()
         assertEquals(listOf(a, b), dropped)
+    }
+
+    private fun waitFor(what: String, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + 5_000
+        while (!cond()) {
+            check(System.currentTimeMillis() < end) { "attente : $what" }
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    private fun shareIntent(uri: Uri) = Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
+        .setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
+
+    // Un partage reçu juste avant une rotation aboutit quand même, une fois.
+    @Test
+    fun shareSurvivesRecreationDuringImport() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val uri = Uri.parse("content://org.example.share/doc/7")
+        // La copie attend la rotation : celle-ci survient pendant la copie.
+        val rotated = java.util.concurrent.CountDownLatch(1)
+        val slow = object : java.io.InputStream() {
+            val data = ByteArrayInputStream("partagé".toByteArray())
+            override fun read(): Int {
+                rotated.await()
+                return data.read()
+            }
+        }
+        shadowOf(context.contentResolver).registerInputStream(uri, slow)
+        ActivityScenario.launch<MainActivity>(shareIntent(uri)).use { s ->
+            s.onActivity { assertTrue(it.navigator.stack.none { e -> e.screen is Screen.Share }) }
+            s.recreate()
+            rotated.countDown()
+            var nav: Navigator? = null
+            s.onActivity { nav = it.navigator }
+            waitFor("écran de partage") { nav!!.stack.any { it.screen is Screen.Share } }
+            val shares = nav!!.stack.map { it.screen }.filterIsInstance<Screen.Share>()
+            assertEquals(1, shares.size)
+            assertEquals(1, shares.single().sources.size)
+        }
+    }
+
+    // Le processus meurt pendant la copie : elle reprend à la restauration.
+    @Test
+    fun pendingShareResumesAfterProcessDeath() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val uri = Uri.parse("content://org.example.share/doc/8")
+        shadowOf(context.contentResolver).registerInputStream(uri, ByteArrayInputStream("repris".toByteArray()))
+        val vm = NavViewModel(context, SavedStateHandle(mapOf(NavViewModel.PENDING to arrayListOf(uri.toString()))))
+        waitFor("reprise") { vm.nav.top.screen is Screen.Share }
+        assertEquals("repris", java.io.File((vm.nav.top.screen as Screen.Share).sources.single().path).readText())
     }
 }

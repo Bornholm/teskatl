@@ -12,16 +12,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.teskatl.app.model.Settings
 import org.teskatl.app.ui.NavViewModel
 import org.teskatl.app.ui.Navigator
-import org.teskatl.app.ui.Screen
 import org.teskatl.app.ui.TeskatlApp
-import org.teskatl.app.ui.importAttachments
 import org.teskatl.app.ui.theme.TeskatlTheme
 import org.teskatl.app.ui.theme.isDarkTheme
 
@@ -62,13 +56,9 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND_MULTIPLE -> intent.parcelableList(Intent.EXTRA_STREAM)
             else -> emptyList()
         }
-        if (uris.isEmpty()) return
-        // Copie immédiate, pendant que l'autorisation de l'expéditeur vaut.
-        lifecycleScope.launch {
-            val outcome = withContext(Dispatchers.IO) { importAttachments(this@MainActivity, uris) }
-            // Même sans aucun fichier copié, l'écran de partage dit ce qui a échoué.
-            nav.push(Screen.Share(outcome.sources, outcome.tooLarge, outcome.unreadable))
-        }
+        // Copie immédiate, pendant que l'autorisation de l'expéditeur vaut ;
+        // portée par NavViewModel pour survivre à une rotation.
+        navModel.importShared(uris)
     }
 }
 
