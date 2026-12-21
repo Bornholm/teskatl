@@ -68,8 +68,9 @@ func Listen(opts Options) (*Server, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	// Le répertoire peut préexister avec d'autres droits.
-	if err := os.Chmod(dir, 0o700); err != nil {
+	// Le répertoire peut préexister : il doit être à nous, et ses droits
+	// sont restreints s'il le faut.
+	if err := checkSocketDir(dir, true); err != nil {
 		return nil, err
 	}
 	lock, err := lockFile(LockPath(opts.Path))

@@ -6,7 +6,7 @@
 // seule, en démarrant le démon s'il ne répond pas.
 
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { mkdirSync, openSync, closeSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { createConnection as nodeCreateConnection, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -46,6 +46,29 @@ export function defaultSocketPath(env: NodeJS.ProcessEnv = process.env): string 
 	if (env.XDG_RUNTIME_DIR) return join(env.XDG_RUNTIME_DIR, "teskatl", "daemon.sock");
 	const uid = typeof process.getuid === "function" ? process.getuid() : 0;
 	return join(tmpdir(), `teskatl-${uid}`, "daemon.sock");
+}
+
+/**
+ * Problème de sûreté du répertoire du socket, ou undefined s'il est sûr ou
+ * absent. Il doit appartenir à l'utilisateur courant et ne pas être
+ * accessible aux autres : sinon son propriétaire pourrait y substituer son
+ * propre socket et recevoir la session (répertoire de repli dans /tmp créé
+ * d'avance par un autre utilisateur, ou lien symbolique).
+ */
+export function socketDirProblem(dir: string): string | undefined {
+	let st;
+	try {
+		st = lstatSync(dir);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		return `répertoire du socket illisible : ${String(err)}`;
+	}
+	if (st.isSymbolicLink()) return `${dir} est un lien symbolique`;
+	if (!st.isDirectory()) return `${dir} n'est pas un répertoire`;
+	const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+	if (uid !== undefined && st.uid !== uid) return `${dir} appartient à l'uid ${st.uid}, pas à ${uid}`;
+	if ((st.mode & 0o077) !== 0) return `${dir} est accessible à d'autres utilisateurs`;
+	return undefined;
 }
 
 /** Commande qui démarre le démon sur ce socket. */
@@ -180,6 +203,16 @@ export class DaemonLink {
 		if (this.stopped) return;
 		this.state = "connecting";
 		this.emitStatus("connecting");
+		const unsafe = socketDirProblem(dirname(this.opts.socketPath));
+		if (unsafe) {
+			// Ni connexion ni démarrage du démon : le réessai suit le délai,
+			// le temps que le répertoire soit corrigé.
+			this.debug(`répertoire du socket non sûr : ${unsafe}`);
+			this.state = "idle";
+			this.emitStatus("disconnected", `répertoire du socket non sûr : ${unsafe}`);
+			this.scheduleRetry();
+			return;
+		}
 		let socket: Socket;
 		try {
 			socket = this.opts.createConnection(this.opts.socketPath);

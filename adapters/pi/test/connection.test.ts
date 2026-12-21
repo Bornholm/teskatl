@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "../src/connection.ts";
 import type { Hello, Prompt } from "../src/protocol.ts";
@@ -178,6 +178,21 @@ describe("DaemonLink", () => {
 		assert.equal(d.lines.filter((l) => l.type === "hello").length, 1);
 		assert.ok(statuses.includes("refused"));
 		link.event({ kind: "turn_started" });
+		await link.close();
+		await d.close();
+	});
+
+	it("refuse un socket dont le répertoire est ouvert aux autres", async () => {
+		const path = socketPath();
+		chmodSync(dirname(path), 0o777);
+		const d = new FakeDaemon(path);
+		await d.listen();
+		const details: (string | undefined)[] = [];
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {}, onStatus: (_s, detail) => details.push(detail), minBackoff: 10, maxBackoff: 20 });
+		link.start();
+		await new Promise((r) => setTimeout(r, 100));
+		assert.equal(d.lines.length, 0);
+		assert.ok(details.some((x) => /autres utilisateurs/.test(x ?? "")), String(details));
 		await link.close();
 		await d.close();
 	});

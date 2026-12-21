@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -15,6 +17,10 @@ import (
 
 // ErrDaemonUnreachable signale un démon absent ou qui ne répond pas.
 var ErrDaemonUnreachable = errors.New("démon injoignable")
+
+// ErrUnsafeSocketDir signale un répertoire de socket qui n'appartient pas à
+// l'utilisateur courant ou que d'autres peuvent modifier.
+var ErrUnsafeSocketDir = errors.New("répertoire du socket non sûr")
 
 // RemoteError est une erreur rendue par le démon, avec son code.
 type RemoteError struct {
@@ -46,6 +52,17 @@ type pending struct {
 
 // Dial se connecte au démon et se présente.
 func Dial(ctx context.Context, path, name, version string) (*Client, error) {
+	// Un socket absent : le démon ne tourne pas. Un socket présent n'est
+	// digne de confiance que dans un répertoire à nous seul.
+	if _, err := os.Lstat(path); err != nil {
+		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, err)
+	}
+	if err := checkSocketDir(filepath.Dir(path), false); err != nil {
+		if errors.Is(err, ErrUnsafeSocketDir) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, err)
+	}
 	var d net.Dialer
 	nc, err := d.DialContext(ctx, "unix", path)
 	if err != nil {
