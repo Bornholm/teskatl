@@ -40,12 +40,20 @@ func (r *Registry) Submit(p proto.Prompt, origin proto.Origin, notify Notify) {
 	out := p
 	out.SessionID = ""
 	out.Origin = &origin
+	// Les pièces jointes sont complétées avant le verrou ; leur rejet passe
+	// après les contrôles de la session, comme tout rejet retenu pour
+	// l'idempotence.
+	content, fileCode, fileMsg := r.attachments(p.SessionID, p.Content)
+	out.Content = content
 	r.submit(submission{
 		sessionID: p.SessionID,
 		commandID: p.CommandID,
 		notify:    notify,
 		check: func(e *entry) (string, string, *proto.Resolution) {
 			code, msg := checkPrompt(e, p)
+			if code == "" && fileCode != "" {
+				code, msg = fileCode, fileMsg
+			}
 			return code, msg, nil
 		},
 		out: &out,
@@ -205,6 +213,15 @@ func checkPrompt(e *entry, p proto.Prompt) (code, msg string) {
 			}
 			if c.Data == "" || c.MimeType == "" {
 				return proto.CodeBadRequest, "image sans données ou sans type"
+			}
+			empty = false
+		case proto.ContentFile:
+			// Une instruction peut ne joindre que des fichiers (F08-08).
+			if !e.info.HasCapability(proto.CapFileUpload) {
+				return proto.CodeCapabilityMissing, "la session ne déclare pas la capacité " + proto.CapFileUpload
+			}
+			if c.File == nil || strings.TrimSpace(c.File.ID) == "" {
+				return proto.CodeBadRequest, "pièce jointe sans identifiant de fichier"
 			}
 			empty = false
 		default:

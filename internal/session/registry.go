@@ -10,6 +10,7 @@ package session
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -27,6 +28,18 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Message }
+
+// ErrorCode rend le code du contrat.
+func (e *Error) ErrorCode() string { return e.Code }
+
+// codeOf rend le code du contrat d'une erreur qui en porte un.
+func codeOf(err error, fallback string) string {
+	var c interface{ ErrorCode() string }
+	if errors.As(err, &c) {
+		return c.ErrorCode()
+	}
+	return fallback
+}
 
 func errorf(code, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
@@ -67,9 +80,12 @@ type Options struct {
 	// ReplayPage est le nombre d'événements lus à la fois pendant un rejeu.
 	// Par défaut 256.
 	ReplayPage int
-	Now        func() time.Time
-	NewID      func() string
-	Logger     *slog.Logger
+	// Files donne les pièces jointes des instructions. Sans lui, une
+	// instruction qui joint un fichier est rejetée.
+	Files  FileSource
+	Now    func() time.Time
+	NewID  func() string
+	Logger *slog.Logger
 }
 
 // Registry est le registre des sessions. Il est sûr en accès concurrent.
@@ -430,6 +446,7 @@ var reservedKinds = map[string]bool{
 	proto.EventSessionLinked:     true,
 	proto.EventApprovalRequested: true,
 	proto.EventApprovalResolved:  true,
+	proto.EventFileOffered:       true,
 }
 
 // checkEvent rend une erreur pour un événement qu'un adaptateur ne peut pas
