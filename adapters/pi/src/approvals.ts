@@ -16,6 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { Codes, type Approval, type ApprovalReply, type ApprovalRequest, type ApprovalResult, type CommandAck, type Resolution, type ToolCall } from "./protocol.ts";
+import { MAX_TIMEOUT_MS } from "./policy.ts";
 
 /** Dialogue local : rend vrai pour une acceptation. Fermé par le signal. */
 export type ConfirmFn = (title: string, message: string, signal: AbortSignal) => Promise<boolean>;
@@ -76,8 +77,11 @@ export class ApprovalManager {
 		const now = this.deps.now ?? Date.now;
 		const id = `ap-${(this.deps.newId ?? randomUUID)()}`;
 		const approval: Approval = { id, turn_id: call.turnId, tool_call: call.toolCall, source: "policy" };
-		if (opts.timeoutMs !== undefined && opts.timeoutMs > 0) {
-			approval.deadline = new Date(now() + opts.timeoutMs).toISOString();
+		// Plafond d'un minuteur (voir MAX_TIMEOUT_MS) : l'échéance annoncée
+		// est celle du minuteur réel.
+		const timeoutMs = opts.timeoutMs !== undefined && opts.timeoutMs > 0 ? Math.min(opts.timeoutMs, MAX_TIMEOUT_MS) : undefined;
+		if (timeoutMs !== undefined) {
+			approval.deadline = new Date(now() + timeoutMs).toISOString();
 		}
 		return new Promise<Resolution>((resolve) => {
 			let done = false;
@@ -111,7 +115,7 @@ export class ApprovalManager {
 			if (approval.deadline) {
 				timer = setTimeout(
 					() => settle({ outcome: "expired", decided_by: { kind: "expiry" } }),
-					opts.timeoutMs,
+					timeoutMs,
 				);
 				timer.unref?.();
 			}
