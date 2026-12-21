@@ -26,7 +26,13 @@ const attachHelp = `Chaque ligne saisie part comme une instruction, en un bloc.
 Une ligne finie par \ continue sur la suivante.
   /steer <texte>     réoriente le tour en cours (si la session le permet)
   /followup <texte>  traite l'instruction après le tour en cours
+  /accept [demande]  accepte la demande d'approbation en attente
+  /deny [demande]    refuse la demande d'approbation en attente
+  /abort             interrompt le tour en cours (si la session le permet)
   /help              rappelle ces commandes
+Une demande se désigne par son identifiant ou un préfixe ; sans précision,
+/accept et /deny visent la seule demande en attente. Une décision ou une
+interruption n'est jamais renvoyée après une coupure.
 Fin de saisie (Ctrl-D) : attend la fin du tour en cours puis quitte.`
 
 func runAttach(args []string) int {
@@ -81,8 +87,19 @@ func runAttach(args []string) int {
 	info := sub.Session
 
 	out := newRenderer(os.Stdout, useColor(os.Stdout))
+	// pending suit les demandes d'approbation en attente, turn le tour en
+	// cours : les cibles de /accept, /deny et /abort.
+	pending := newApprovalSet(info.Approvals)
+	turn := info.TurnID
 	if !*asJSON {
 		out.header(info)
+		for _, ap := range info.Approvals {
+			name := "?"
+			if ap.ToolCall != nil {
+				name = ap.ToolCall.Name
+			}
+			out.line(ansiYellow, "en attente d'approbation : demande %s (%s)", ap.ID, name)
+		}
 		if isTerminal(os.Stdin) {
 			out.line(ansiDim, "%s", attachHelp)
 		}
@@ -123,13 +140,15 @@ func runAttach(args []string) int {
 
 	state := info.State
 	var cmds commandTracker
+	// others suit les décisions et les interruptions sans accusé final.
+	others := map[string]string{}
 	inputClosed := false
 	// caughtUp : le journal connu à l'abonnement est affiché.
 	until := sub.Session.LastSeq
 	caughtUp := until <= cursor
 
 	for {
-		if inputClosed && caughtUp && cmds.settled() && state != proto.StateRunning {
+		if inputClosed && caughtUp && cmds.settled() && len(others) == 0 && state != proto.StateRunning {
 			return exitOK
 		}
 		select {
@@ -165,6 +184,10 @@ func runAttach(args []string) int {
 				gap(sub)
 				until = sub.Session.LastSeq
 				caughtUp = until <= cursor
+				// L'état courant fait foi : ce qui a changé pendant la
+				// coupure arrive avec le rejeu.
+				pending = newApprovalSet(sub.Session.Approvals)
+				turn = sub.Session.TurnID
 				continue
 			}
 			if rec.Seq <= cursor {
@@ -186,15 +209,26 @@ func runAttach(args []string) int {
 				state = ev.State
 			case proto.EventSessionEnded:
 				return exitOK
+			case proto.EventTurnStarted:
+				turn = ev.TurnID
+			case proto.EventTurnEnded:
+				turn = ""
+			case proto.EventApprovalRequested, proto.EventApprovalResolved:
+				pending.update(ev)
 			}
 
 		case ack := <-acks:
+			kind := others[ack.CommandID]
 			if *asJSON {
 				jsonLine(os.Stdout, &ack)
 			} else {
-				out.ack(ack)
+				out.commandAck(kind, ack)
 			}
-			cmds.ack(ack)
+			if kind == "" {
+				cmds.ack(ack)
+			} else if ack.Status != proto.AckReceived {
+				delete(others, ack.CommandID)
+			}
 
 		case in, ok := <-lines:
 			if !ok {
@@ -202,26 +236,55 @@ func runAttach(args []string) int {
 				inputClosed = true
 				continue
 			}
-			p, help, err := parseInstruction(in)
-			if help {
-				out.line(ansiDim, "%s", attachHelp)
-				continue
-			}
+			act, err := parseInput(in)
 			if err != nil {
 				out.line(ansiRed, "%v", err)
 				continue
 			}
-			if p == nil {
+			var ch <-chan proto.CommandAck
+			commandID := newCommandID()
+			switch act.kind {
+			case actionNone:
 				continue
-			}
-			p.SessionID = info.ID
-			p.CommandID = newCommandID()
-			ch, err := c.Prompt(*p)
-			if err != nil {
-				out.line(ansiRed, "instruction non envoyée : %v", err)
+			case actionHelp:
+				out.line(ansiDim, "%s", attachHelp)
 				continue
+			case actionPrompt:
+				p := act.prompt
+				p.SessionID, p.CommandID = info.ID, commandID
+				if ch, err = c.Prompt(*p); err != nil {
+					out.line(ansiRed, "instruction non envoyée : %v", err)
+					continue
+				}
+				cmds.sent(commandID, contentText(p.Content, false))
+			case actionAccept, actionDeny:
+				id, err := pending.target(act.arg)
+				if err != nil {
+					out.line(ansiRed, "%v", err)
+					continue
+				}
+				decision := proto.DecisionAccept
+				if act.kind == actionDeny {
+					decision = proto.DecisionDeny
+				}
+				// La décision part une fois, sur la connexion courante :
+				// elle n'est jamais rejouée après une coupure (RG-022).
+				if ch, err = c.Reply(proto.ApprovalReply{CommandID: commandID, SessionID: info.ID, ApprovalID: id, Decision: decision}); err != nil {
+					out.line(ansiRed, "décision non envoyée : %v", err)
+					continue
+				}
+				others[commandID] = kindDecision
+			case actionAbort:
+				if turn == "" {
+					out.line(ansiRed, "aucun tour en cours à interrompre")
+					continue
+				}
+				if ch, err = c.Cancel(proto.Cancel{CommandID: commandID, SessionID: info.ID, TurnID: turn}); err != nil {
+					out.line(ansiRed, "interruption non envoyée : %v", err)
+					continue
+				}
+				others[commandID] = kindCancel
 			}
-			cmds.sent(p.CommandID, contentText(p.Content, false))
 			go func() {
 				final := false
 				for a := range ch {
@@ -230,7 +293,7 @@ func runAttach(args []string) int {
 				}
 				if !final {
 					// Connexion perdue avant l'accusé final : résultat inconnu.
-					acks <- proto.CommandAck{CommandID: p.CommandID, Status: proto.AckRejected, Code: "unknown", Message: "connexion perdue avant l'accusé, résultat inconnu"}
+					acks <- proto.CommandAck{CommandID: commandID, Status: proto.AckRejected, Code: "unknown", Message: "connexion perdue avant l'accusé, résultat inconnu"}
 				}
 			}()
 		}
@@ -364,28 +427,140 @@ func saveCursor(id string, cursor uint64) {
 	}
 }
 
-// parseInstruction transforme une saisie en instruction ; nil pour une
-// saisie vide.
-func parseInstruction(in string) (p *proto.Prompt, help bool, err error) {
+// Actions d'une saisie.
+const (
+	actionNone = iota
+	actionHelp
+	actionPrompt
+	actionAccept
+	actionDeny
+	actionAbort
+)
+
+// Genres de commandes autres que les instructions, pour leurs accusés.
+const (
+	kindDecision = "decision"
+	kindCancel   = "cancel"
+)
+
+type action struct {
+	kind   int
+	prompt *proto.Prompt
+	// arg désigne la demande visée par /accept ou /deny.
+	arg string
+}
+
+// parseInput transforme une saisie en action.
+func parseInput(in string) (action, error) {
 	delivery := proto.DeliveryStandard
 	text := in
 	if strings.HasPrefix(strings.TrimSpace(in), "/") {
 		cmd, rest, _ := strings.Cut(strings.TrimSpace(in), " ")
+		rest = strings.TrimSpace(rest)
 		switch cmd {
 		case "/steer":
 			delivery, text = proto.DeliverySteer, rest
 		case "/followup":
 			delivery, text = proto.DeliveryFollowUp, rest
 		case "/help":
-			return nil, true, nil
+			return action{kind: actionHelp}, nil
+		case "/accept":
+			return action{kind: actionAccept, arg: rest}, nil
+		case "/deny":
+			return action{kind: actionDeny, arg: rest}, nil
+		case "/abort":
+			if rest != "" {
+				return action{}, fmt.Errorf("/abort ne prend pas d'argument : il vise le tour en cours")
+			}
+			return action{kind: actionAbort}, nil
 		default:
 			// Le texte part tel quel : il peut viser une commande de l'agent.
 		}
 	}
 	if strings.TrimSpace(text) == "" {
-		return nil, false, nil
+		return action{}, nil
 	}
-	return &proto.Prompt{Content: proto.TextContent(text), Delivery: delivery}, false, nil
+	return action{kind: actionPrompt, prompt: &proto.Prompt{Content: proto.TextContent(text), Delivery: delivery}}, nil
+}
+
+// approvalSet suit les demandes d'approbation en attente d'une session.
+type approvalSet struct {
+	order []string
+	byID  map[string]proto.Approval
+}
+
+func newApprovalSet(aps []proto.Approval) *approvalSet {
+	s := &approvalSet{byID: map[string]proto.Approval{}}
+	for _, ap := range aps {
+		s.add(ap)
+	}
+	return s
+}
+
+func (s *approvalSet) add(ap proto.Approval) {
+	if _, ok := s.byID[ap.ID]; !ok {
+		s.order = append(s.order, ap.ID)
+	}
+	s.byID[ap.ID] = ap
+}
+
+func (s *approvalSet) remove(id string) {
+	if _, ok := s.byID[id]; !ok {
+		return
+	}
+	delete(s.byID, id)
+	for i, x := range s.order {
+		if x == id {
+			s.order = append(s.order[:i:i], s.order[i+1:]...)
+			break
+		}
+	}
+}
+
+// update suit un événement d'approbation.
+func (s *approvalSet) update(ev proto.Event) {
+	if ev.Approval == nil {
+		return
+	}
+	switch ev.Kind {
+	case proto.EventApprovalRequested:
+		s.add(*ev.Approval)
+	case proto.EventApprovalResolved:
+		s.remove(ev.Approval.ID)
+	}
+}
+
+// target désigne la demande visée : la seule en attente sans précision, ou
+// celle dont l'identifiant commence par ref. Une référence inconnue part
+// telle quelle : le démon dira si la demande est déjà tranchée.
+func (s *approvalSet) target(ref string) (string, error) {
+	if ref == "" {
+		switch len(s.order) {
+		case 0:
+			return "", fmt.Errorf("aucune demande d'approbation en attente")
+		case 1:
+			return s.order[0], nil
+		default:
+			return "", fmt.Errorf("plusieurs demandes en attente, précisez laquelle : %s", strings.Join(s.order, ", "))
+		}
+	}
+	if _, ok := s.byID[ref]; ok {
+		return ref, nil
+	}
+	var found []string
+	for _, id := range s.order {
+		if strings.HasPrefix(id, ref) {
+			found = append(found, id)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return ref, nil
+	case 1:
+		return found[0], nil
+	default:
+		return "", fmt.Errorf("préfixe ambigu : %s", strings.Join(found, ", "))
+	}
 }
 
 // readInstructions lit les saisies, une par ligne ; une ligne finie par \
