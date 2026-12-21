@@ -1,0 +1,145 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/bornholm/teskatl/proto"
+)
+
+func runStatus(args []string) int {
+	fs, socket := newFlags("status", "")
+	asJSON := fs.Bool("json", false, "sortie JSON")
+	if code, stop := parse(fs, args); stop {
+		return code
+	}
+	c, err := dial(*socket)
+	if err != nil {
+		return fail(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, err := c.Status(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	if *asJSON {
+		return printJSON(st)
+	}
+	fmt.Printf("Démon      : en marche, pid %d, version %s\n", st.PID, st.Version)
+	fmt.Printf("Socket     : %s\n", st.Socket)
+	fmt.Printf("Démarré    : %s (%s)\n", st.StartedAt.Local().Format(time.DateTime), since(st.StartedAt))
+	fmt.Printf("Contrat    : version %d\n", st.ProtocolVersion)
+	fmt.Printf("Sessions   : %d, dont %d non terminées\n", st.Sessions, st.ActiveSessions)
+	fmt.Printf("Connexions : %d adaptateurs, %d clients\n", st.Adapters, st.Clients)
+	return exitOK
+}
+
+func runSessions(args []string) int {
+	fs, socket := newFlags("sessions", "")
+	asJSON := fs.Bool("json", false, "sortie JSON")
+	all := fs.Bool("all", false, "inclure les sessions terminées")
+	if code, stop := parse(fs, args); stop {
+		return code
+	}
+	c, err := dial(*socket)
+	if err != nil {
+		return fail(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	list, err := c.Sessions(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	shown := make([]proto.SessionInfo, 0, len(list))
+	for _, s := range list {
+		if *all || s.State != proto.StateEnded {
+			shown = append(shown, s)
+		}
+	}
+	if *asJSON {
+		return printJSON(shown)
+	}
+	if len(shown) == 0 {
+		fmt.Fprintln(os.Stderr, "Aucune session.")
+		return exitOK
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "SESSION\tAGENT\tÉTAT\tRÉPERTOIRE\tMODÈLE\tACTIVITÉ")
+	for _, s := range shown {
+		agent := s.Agent.Name
+		if s.Agent.Version != "" {
+			agent += " " + s.Agent.Version
+		}
+		state := stateLabel(s.State)
+		if s.State == proto.StateEnded && s.EndReason != "" {
+			state += " (" + s.EndReason + ")"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, agent, state, shortPath(s.Cwd), dash(s.Model), since(s.LastActivity))
+	}
+	tw.Flush()
+	return exitOK
+}
+
+func printJSON(v any) int {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return fail(err)
+	}
+	return exitOK
+}
+
+func stateLabel(s string) string {
+	switch s {
+	case proto.StateIdle:
+		return "en attente"
+	case proto.StateRunning:
+		return "en cours"
+	case proto.StateAwaitingApproval:
+		return "approbation requise"
+	case proto.StateUnavailable:
+		return "indisponible"
+	case proto.StateEnded:
+		return "terminée"
+	}
+	return s
+}
+
+func shortPath(p string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(p, home) {
+		return "~" + strings.TrimPrefix(p, home)
+	}
+	return p
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func since(t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	d := time.Since(t).Round(time.Second)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("il y a %ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("il y a %dmin", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("il y a %dh", int(d.Hours()))
+	}
+	return t.Local().Format(time.DateOnly)
+}
