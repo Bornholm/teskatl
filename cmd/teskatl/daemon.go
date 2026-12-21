@@ -7,11 +7,14 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/bornholm/teskatl/internal/local"
+	"github.com/bornholm/teskatl/internal/pairing"
+	"github.com/bornholm/teskatl/internal/remote"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/internal/store"
 )
@@ -49,8 +52,37 @@ func runDaemon(args []string) int {
 	maxSize := fs.String("retention-size", "32MiB", "taille maximale du journal d'une session (0 ou négatif : sans limite)")
 	endedTTL := fs.Duration("ended-retention", session.DefaultEndedTTL, "délai avant d'effacer une session terminée (négatif : jamais)")
 	maxKeys := fs.Int("retention-keys", session.DefaultMaxKeys, "clés d'historique retenues par session pour ne pas réimporter l'historique (négatif : sans limite)")
+	configPath := fs.String("config", "", "fichier de configuration de l'accès distant (défaut : config.json à côté du fichier d'état)")
+	name := fs.String("name", "", "nom proposé de la machine aux appareils (défaut : nom d'hôte)")
+	var relays, rendezvous, listen listFlag
+	fs.Var(&relays, "relay", "relais Circuit v2, multiaddr terminée par /p2p/<id> (répétable)")
+	fs.Var(&rendezvous, "rendezvous", "serveur de rendez-vous, multiaddr terminée par /p2p/<id> (répétable)")
+	fs.Var(&listen, "listen", "adresse d'écoute libp2p (répétable ; défaut : QUIC et TCP, ports libres)")
+	noRemote := fs.Bool("no-remote", false, "désactiver l'accès distant (socket local seul)")
+	noMDNS := fs.Bool("no-mdns", false, "ne pas annoncer la machine sur le réseau local")
 	if code, stop := parse(fs, args); stop {
 		return code
+	}
+	cfgFile := *configPath
+	if cfgFile == "" {
+		cfgFile = defaultConfigPath(*statePath)
+	}
+	cfg, err := loadConfig(cfgFile, *configPath != "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "teskatl : configuration : %v\n", err)
+		return exitUsage
+	}
+	if *name != "" {
+		cfg.Name = *name
+	}
+	if relays.set {
+		cfg.Relays = relays.values
+	}
+	if rendezvous.set {
+		cfg.Rendezvous = rendezvous.values
+	}
+	if listen.set {
+		cfg.Listen = listen.values
 	}
 	maxBytes, err := parseSize(*maxSize)
 	if err != nil {
@@ -79,7 +111,35 @@ func runDaemon(args []string) int {
 		return fail(err)
 	}
 	defer reg.Close()
-	srv, err := local.Listen(local.Options{Path: *socket, Registry: reg, Version: version, Logger: logger})
+	// L'accès distant ne conditionne pas l'usage local : un échec est
+	// signalé et le démon continue sur le socket (F01-10).
+	var admin local.Admin
+	if !*noRemote && (cfg.Remote == nil || *cfg.Remote) {
+		devices, err := pairing.NewDevices(st)
+		if err != nil {
+			return fail(err)
+		}
+		node := remote.New(remote.Options{
+			KeyFile:     filepath.Join(stateDir(*statePath), "identity.key"),
+			Name:        cfg.Name,
+			ListenAddrs: cfg.Listen,
+			Relays:      cfg.Relays,
+			Rendezvous:  cfg.Rendezvous,
+			MDNS:        !*noMDNS && (cfg.MDNS == nil || *cfg.MDNS),
+			Registry:    reg,
+			Devices:     devices,
+			Version:     version,
+			Logger:      logger.With("component", "remote"),
+		})
+		if err := node.Start(); err != nil {
+			logger.Error("accès distant indisponible, le démon reste utilisable en local", "err", err)
+		} else {
+			logger.Info("accès distant démarré", "peer", node.PeerID(), "relays", len(cfg.Relays), "rendezvous", len(cfg.Rendezvous))
+		}
+		defer node.Close()
+		admin = node
+	}
+	srv, err := local.Listen(local.Options{Path: *socket, Registry: reg, Version: version, Logger: logger, Admin: admin})
 	if err != nil {
 		if errors.Is(err, local.ErrAlreadyRunning) {
 			fmt.Fprintf(os.Stderr, "teskatl : %v\n", err)
