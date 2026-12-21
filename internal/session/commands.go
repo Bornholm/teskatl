@@ -20,6 +20,8 @@ type command struct {
 	// décidés ; draining indique qu'une goroutine les livre déjà.
 	queue    []delivery
 	draining bool
+	// approval est la demande visée par une décision d'approbation.
+	approval string
 }
 
 type delivery struct {
@@ -32,68 +34,103 @@ type delivery struct {
 // appliquée une seconde fois : notify reçoit son état courant, puis la suite
 // si elle est encore en attente.
 func (r *Registry) Submit(p proto.Prompt, origin proto.Origin, notify Notify) {
-	ack := proto.CommandAck{CommandID: p.CommandID, SessionID: p.SessionID}
-	reject := func(code, msg string) {
-		ack.Status, ack.Code, ack.Message = proto.AckRejected, code, msg
-		notify(ack)
-	}
-	if strings.TrimSpace(p.CommandID) == "" {
-		reject(proto.CodeBadRequest, "commande sans identifiant d'idempotence")
-		return
-	}
 	if p.Delivery == "" {
 		p.Delivery = proto.DeliveryStandard
 	}
+	out := p
+	out.SessionID = ""
+	out.Origin = &origin
+	r.submit(submission{
+		sessionID: p.SessionID,
+		commandID: p.CommandID,
+		notify:    notify,
+		check: func(e *entry) (string, string, *proto.Resolution) {
+			code, msg := checkPrompt(e, p)
+			return code, msg, nil
+		},
+		out: &out,
+	})
+}
 
-	r.mu.Lock()
-	e, ok := r.sessions[p.SessionID]
-	if !ok {
-		r.mu.Unlock()
-		reject(proto.CodeUnknownSession, "session inconnue : "+p.SessionID)
+// submission décrit une commande d'un client à transmettre à l'adaptateur
+// d'une session.
+type submission struct {
+	sessionID, commandID string
+	notify               Notify
+	// check rend un code de rejet si la commande ne peut pas viser la
+	// session, sous le verrou.
+	check func(e *entry) (code, msg string, res *proto.Resolution)
+	// admit, s'il est fourni, prend la commande reçue sous le verrou et dit
+	// si elle part tout de suite vers l'adaptateur.
+	admit func(e *entry, c *command) (forward bool)
+	out   proto.Message
+}
+
+// submit enregistre une commande, l'accuse et la transmet à l'adaptateur.
+func (r *Registry) submit(s submission) {
+	ack := proto.CommandAck{CommandID: s.commandID, SessionID: s.sessionID}
+	reject := func(code, msg string) {
+		ack.Status, ack.Code, ack.Message = proto.AckRejected, code, msg
+		s.notify(ack)
+	}
+	if strings.TrimSpace(s.commandID) == "" {
+		reject(proto.CodeBadRequest, "commande sans identifiant d'idempotence")
 		return
 	}
-	if c, dup := e.commands[p.CommandID]; dup {
+
+	r.mu.Lock()
+	e, ok := r.sessions[s.sessionID]
+	if !ok {
+		r.mu.Unlock()
+		reject(proto.CodeUnknownSession, "session inconnue : "+s.sessionID)
+		return
+	}
+	if c, dup := e.commands[s.commandID]; dup {
 		if c.ack.Status == proto.AckReceived {
-			c.notify = append(c.notify, notify)
+			c.notify = append(c.notify, s.notify)
 		}
-		c.queue = append(c.queue, delivery{notify, c.ack})
+		c.queue = append(c.queue, delivery{s.notify, c.ack})
 		r.mu.Unlock()
 		r.drain(c)
 		return
 	}
-	if final, dup := e.tombs[p.CommandID]; dup {
+	if final, dup := e.tombs[s.commandID]; dup {
 		r.mu.Unlock()
-		notify(final)
+		s.notify(final)
 		return
 	}
-	if code, msg := checkPrompt(e, p); code != "" {
+	if code, msg, res := s.check(e); code != "" {
 		// Un rejet est retenu lui aussi : la même commande renvoyée reçoit
 		// le même rejet.
-		ack.Status, ack.Code, ack.Message = proto.AckRejected, code, msg
+		ack.Status, ack.Code, ack.Message, ack.Resolution = proto.AckRejected, code, msg, res
 		r.remember(e, &command{ack: ack})
 		r.mu.Unlock()
-		notify(ack)
+		s.notify(ack)
 		return
 	}
 	ack.Status = proto.AckReceived
-	c := &command{ack: ack, notify: []Notify{notify}, queue: []delivery{{notify, ack}}}
-	sessionID, commandID := p.SessionID, p.CommandID
+	c := &command{ack: ack, notify: []Notify{s.notify}, queue: []delivery{{s.notify, ack}}}
+	sessionID, commandID := s.sessionID, s.commandID
 	c.timer = time.AfterFunc(r.opts.CommandTimeout, func() {
 		r.resolve(sessionID, commandID, proto.CommandAck{
 			Status: proto.AckRejected, Code: proto.CodeCommandTimeout,
 			Message: "l'agent n'a pas accusé la commande à temps : résultat inconnu",
 		})
 	})
+	forward := true
+	if s.admit != nil {
+		forward = s.admit(e, c)
+	}
 	r.remember(e, c)
 	a := e.adapter
 	r.mu.Unlock()
 
 	r.drain(c)
-	out := p
-	out.SessionID = ""
-	out.Origin = &origin
-	if err := a.Send(&out); err != nil {
-		r.resolve(p.SessionID, p.CommandID, proto.CommandAck{
+	if !forward {
+		return
+	}
+	if err := a.Send(s.out); err != nil {
+		r.resolve(sessionID, commandID, proto.CommandAck{
 			Status: proto.AckRejected, Code: proto.CodeSessionUnavailable,
 			Message: "transmission à l'adaptateur impossible : " + err.Error(),
 		})
@@ -121,9 +158,9 @@ func (r *Registry) drain(c *command) {
 	r.mu.Unlock()
 }
 
-// checkPrompt rend un code de rejet si la commande ne peut pas viser la
-// session.
-func checkPrompt(e *entry, p proto.Prompt) (code, msg string) {
+// checkLive rend un code de rejet si la session ne peut recevoir aucune
+// commande.
+func checkLive(e *entry) (code, msg string) {
 	switch e.info.State {
 	case proto.StateEnded:
 		return proto.CodeSessionEnded, "la session est terminée"
@@ -132,6 +169,15 @@ func checkPrompt(e *entry, p proto.Prompt) (code, msg string) {
 	}
 	if e.adapter == nil {
 		return proto.CodeSessionUnavailable, "l'adaptateur de la session n'est pas connecté"
+	}
+	return "", ""
+}
+
+// checkPrompt rend un code de rejet si l'instruction ne peut pas viser la
+// session.
+func checkPrompt(e *entry, p proto.Prompt) (code, msg string) {
+	if code, msg := checkLive(e); code != "" {
+		return code, msg
 	}
 	switch p.Delivery {
 	case proto.DeliveryStandard:
@@ -268,32 +314,43 @@ func (r *Registry) resolve(sessionID, commandID string, ack proto.CommandAck) {
 		return
 	}
 	c, ok := e.commands[commandID]
-	if !ok || !r.finalize(c, ack) {
+	if !ok {
 		r.mu.Unlock()
 		return
 	}
+	done := r.finalize(c, ack)
 	r.mu.Unlock()
-	r.drain(c)
+	r.drainAll(done)
 }
 
 // finalize fixe l'état final d'une commande encore reçue et met l'accusé en
-// file pour chaque attente, sous le verrou. Il rend faux si la commande était
-// déjà finalisée.
-func (r *Registry) finalize(c *command, ack proto.CommandAck) bool {
+// file pour chaque attente, sous le verrou. Il rend les commandes finalisées,
+// celle-ci et celles qu'elle entraîne, dont l'appelant livre les accusés par
+// drain une fois le verrou rendu ; rien si la commande était déjà
+// finalisée.
+func (r *Registry) finalize(c *command, ack proto.CommandAck) []*command {
 	if c.ack.Status != proto.AckReceived {
-		return false
+		return nil
 	}
 	if c.timer != nil {
 		c.timer.Stop()
 		c.timer = nil
 	}
-	c.ack.Status, c.ack.Code, c.ack.Message = ack.Status, ack.Code, ack.Message
+	c.ack.Status, c.ack.Code, c.ack.Message, c.ack.Resolution = ack.Status, ack.Code, ack.Message, ack.Resolution
+	var cascade []*command
+	if c.approval != "" {
+		cascade = r.approvalCommandDone(c)
+	}
 	r.saveCommand(c.ack.SessionID, c.ack)
 	for _, n := range c.notify {
 		c.queue = append(c.queue, delivery{n, c.ack})
 	}
 	c.notify = nil
-	return true
+	done := []*command{c}
+	for _, w := range cascade {
+		done = append(done, r.finalize(w, ack)...)
+	}
+	return done
 }
 
 // failPending clôt par un rejet les commandes encore en attente d'une
@@ -302,9 +359,8 @@ func (r *Registry) finalize(c *command, ack proto.CommandAck) bool {
 func (r *Registry) failPending(e *entry, code, msg string) []*command {
 	var out []*command
 	for _, id := range e.order {
-		c := e.commands[id]
-		if c != nil && r.finalize(c, proto.CommandAck{Status: proto.AckRejected, Code: code, Message: msg}) {
-			out = append(out, c)
+		if c := e.commands[id]; c != nil {
+			out = append(out, r.finalize(c, proto.CommandAck{Status: proto.AckRejected, Code: code, Message: msg})...)
 		}
 	}
 	return out

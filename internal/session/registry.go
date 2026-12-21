@@ -103,6 +103,19 @@ type entry struct {
 	subs      map[*Subscription]struct{}
 	timer     *time.Timer
 	timerGen  int
+
+	// running : un tour est en cours, d'après les événements de
+	// l'adaptateur. turn est ce tour ; turnKnown dit si le démon le connaît
+	// (pas après un redémarrage, tant que l'adaptateur ne l'a pas dit).
+	running   bool
+	turn      string
+	turnKnown bool
+	// approvals sont les demandes en attente, dans l'ordre approvalOrder.
+	approvals     map[string]*pendingApproval
+	approvalOrder []string
+	// resolved garde les dernières issues, pour les décisions tardives.
+	resolved      map[string]proto.Resolution
+	resolvedOrder []string
 }
 
 // New crée un registre et y recharge les sessions du stockage. Une session
@@ -167,7 +180,21 @@ func New(opts Options) (*Registry, error) {
 }
 
 func newEntry(info proto.SessionInfo) *entry {
-	return &entry{info: info, commands: map[string]*command{}, tombs: map[string]proto.CommandAck{}, subs: map[*Subscription]struct{}{}}
+	e := &entry{
+		info: info, commands: map[string]*command{}, tombs: map[string]proto.CommandAck{}, subs: map[*Subscription]struct{}{},
+		approvals: map[string]*pendingApproval{}, resolved: map[string]proto.Resolution{},
+	}
+	// Les demandes en attente survivent au redémarrage du démon : leur
+	// adaptateur les maintient et revient sur le même flux.
+	for _, ap := range info.Approvals {
+		if _, dup := e.approvals[ap.ID]; dup || ap.ID == "" {
+			continue
+		}
+		e.approvals[ap.ID] = &pendingApproval{approval: ap}
+		e.approvalOrder = append(e.approvalOrder, ap.ID)
+	}
+	e.syncApprovals()
+	return e
 }
 
 func newID() string {
@@ -258,6 +285,11 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 			e.timer.Stop()
 			e.timer = nil
 		}
+		if h.Stream == "" || h.Stream != e.source.Stream {
+			// Une autre instance de l'adaptateur : elle ne maintient pas
+			// les demandes de la précédente, devenues sans objet.
+			failed = append(failed, r.cancelApprovals(e, "l'adaptateur a été relancé et ne maintient plus la demande")...)
+		}
 		e.info.Agent = h.Agent
 		e.info.Capabilities = normCaps(h.Capabilities)
 		e.info.Cwd = h.Cwd
@@ -273,7 +305,11 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		e.info.LastActivity = now
 		received := r.useStream(e, h.Stream)
 		r.save(e)
-		r.setState(e, initial)
+		e.running, e.turn, e.turnKnown = initial == proto.StateRunning, h.TurnID, true
+		if e.running && h.TurnID == "" {
+			e.turnKnown = false
+		}
+		r.refreshState(e)
 		return Opened{Info: e.info, Resumed: true, Received: received}, nil
 	}
 
@@ -310,6 +346,7 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 	r.sessions[info.ID] = e
 	r.active[key] = info.ID
 	e.adapter = a
+	e.running, e.turn, e.turnKnown = initial == proto.StateRunning, h.TurnID, initial != proto.StateRunning || h.TurnID != ""
 	r.save(e)
 	r.useStream(e, h.Stream)
 	r.append(e, proto.Event{Kind: proto.EventStateChanged, State: initial, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)
@@ -376,11 +413,15 @@ func normCaps(caps []string) []string {
 	return out
 }
 
-// reservedKinds sont les événements que seul le démon émet.
+// reservedKinds sont les événements que seul le démon émet. Les demandes
+// d'approbation et leurs issues ont leurs propres messages, que le démon
+// journalise lui-même.
 var reservedKinds = map[string]bool{
-	proto.EventStateChanged:  true,
-	proto.EventSessionEnded:  true,
-	proto.EventSessionLinked: true,
+	proto.EventStateChanged:      true,
+	proto.EventSessionEnded:      true,
+	proto.EventSessionLinked:     true,
+	proto.EventApprovalRequested: true,
+	proto.EventApprovalResolved:  true,
 }
 
 // checkEvent rend une erreur pour un événement qu'un adaptateur ne peut pas
@@ -453,9 +494,11 @@ func (r *Registry) PublishSeq(sessionID string, a Adapter, ev proto.Event, seq u
 	}
 	switch ev.Kind {
 	case proto.EventTurnStarted:
-		r.setState(e, proto.StateRunning)
+		e.running, e.turn, e.turnKnown = true, ev.TurnID, ev.TurnID != ""
+		r.refreshState(e)
 	case proto.EventTurnEnded:
-		r.setState(e, proto.StateIdle)
+		e.running, e.turn, e.turnKnown = false, "", true
+		r.refreshState(e)
 	case proto.EventSessionUpdated:
 		if ev.Model != "" {
 			e.info.Model = ev.Model
@@ -597,6 +640,7 @@ func (r *Registry) end(e *entry, reason string) []*command {
 	if e.info.State == proto.StateEnded {
 		return failed
 	}
+	failed = append(failed, r.cancelApprovals(e, "la session s'est terminée")...)
 	if reason == "" {
 		reason = proto.EndClosed
 	}

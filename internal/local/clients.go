@@ -11,7 +11,7 @@ import (
 )
 
 // serveClient sert un client local : état, liste des sessions, abonnements
-// et instructions.
+// et commandes (instructions, décisions d'approbation, interruptions).
 func (s *Server) serveClient(c *conn, r *proto.Reader, h *proto.ClientHello) {
 	v := proto.Negotiate(proto.SupportedVersions, h.Versions)
 	if v == 0 {
@@ -45,6 +45,25 @@ func (s *Server) serveClient(c *conn, r *proto.Reader, h *proto.ClientHello) {
 
 	fail := func(id string, err error) {
 		_ = c.Send(&proto.Error{ID: id, Code: codeOf(err), Message: err.Error()})
+	}
+	// resolveCommand trouve la session visée par une commande, ou rejette
+	// la commande.
+	resolveCommand := func(commandID, ref string) (string, bool) {
+		id, err := reg.Resolve(ref)
+		if err != nil {
+			_ = c.Send(&proto.CommandAck{
+				CommandID: commandID, SessionID: ref, Status: proto.AckRejected,
+				Code: codeOf(err), Message: err.Error(),
+			})
+			return "", false
+		}
+		return id, true
+	}
+	acker := func(id string) session.Notify {
+		return func(ack proto.CommandAck) {
+			ack.SessionID = id
+			_ = c.Send(&ack)
+		}
 	}
 
 	for {
@@ -113,20 +132,25 @@ func (s *Server) serveClient(c *conn, r *proto.Reader, h *proto.ClientHello) {
 			mu.Unlock()
 
 		case *proto.Prompt:
-			id, err := reg.Resolve(m.SessionID)
-			if err != nil {
-				_ = c.Send(&proto.CommandAck{
-					CommandID: m.CommandID, SessionID: m.SessionID, Status: proto.AckRejected,
-					Code: codeOf(err), Message: err.Error(),
-				})
-				continue
+			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
+				p := *m
+				p.SessionID = id
+				reg.Submit(p, origin, acker(id))
 			}
-			p := *m
-			p.SessionID = id
-			reg.Submit(p, origin, func(ack proto.CommandAck) {
-				ack.SessionID = id
-				_ = c.Send(&ack)
-			})
+
+		case *proto.ApprovalReply:
+			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
+				p := *m
+				p.SessionID = id
+				reg.Reply(p, origin, acker(id))
+			}
+
+		case *proto.Cancel:
+			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
+				p := *m
+				p.SessionID = id
+				reg.Cancel(p, origin, acker(id))
+			}
 
 		case *proto.Unknown:
 			log.Debug("type de message inconnu ignoré", "type", m.Type)

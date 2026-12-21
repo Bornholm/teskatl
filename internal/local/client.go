@@ -309,8 +309,25 @@ func (c *Client) Subscribe(ctx context.Context, ref string, afterSeq uint64) (*C
 // ferme après l'accusé final (acceptée ou rejetée), ou à la perte de la
 // connexion.
 func (c *Client) Prompt(p proto.Prompt) (<-chan proto.CommandAck, error) {
-	if p.CommandID == "" {
-		return nil, errors.New("instruction sans identifiant de commande")
+	return c.command(p.CommandID, &p)
+}
+
+// Reply soumet une décision sur une demande d'approbation. Les accusés
+// arrivent comme pour Prompt : l'accusé final est "accepted" si la décision
+// a été appliquée, "rejected" sinon, avec l'issue effective de la demande.
+func (c *Client) Reply(p proto.ApprovalReply) (<-chan proto.CommandAck, error) {
+	return c.command(p.CommandID, &p)
+}
+
+// Cancel soumet l'interruption d'un tour. Les accusés arrivent comme pour
+// Prompt.
+func (c *Client) Cancel(p proto.Cancel) (<-chan proto.CommandAck, error) {
+	return c.command(p.CommandID, &p)
+}
+
+func (c *Client) command(commandID string, m proto.Message) (<-chan proto.CommandAck, error) {
+	if commandID == "" {
+		return nil, errors.New("commande sans identifiant")
 	}
 	ch := make(chan proto.CommandAck, 4)
 	c.mu.Lock()
@@ -318,15 +335,15 @@ func (c *Client) Prompt(p proto.Prompt) (<-chan proto.CommandAck, error) {
 		c.mu.Unlock()
 		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, c.err)
 	}
-	if _, busy := c.acks[p.CommandID]; busy {
+	if _, busy := c.acks[commandID]; busy {
 		c.mu.Unlock()
-		return nil, fmt.Errorf("une commande %s attend déjà ses accusés sur cette connexion", p.CommandID)
+		return nil, fmt.Errorf("une commande %s attend déjà ses accusés sur cette connexion", commandID)
 	}
-	c.acks[p.CommandID] = ch
+	c.acks[commandID] = ch
 	c.mu.Unlock()
-	if err := c.w.Write(&p); err != nil {
+	if err := c.w.Write(m); err != nil {
 		c.mu.Lock()
-		delete(c.acks, p.CommandID)
+		delete(c.acks, commandID)
 		c.mu.Unlock()
 		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, err)
 	}

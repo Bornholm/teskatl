@@ -271,6 +271,10 @@ func (s *Server) serveAdapter(c *conn, r *proto.Reader, h *proto.Hello) {
 			log.Debug("historique importé", "events", len(m.Events), "imported", n)
 		case *proto.CommandAck:
 			opErr = reg.Ack(info.ID, c, *m)
+		case *proto.ApprovalRequest:
+			opErr = reg.RequestApproval(info.ID, c, m.Approval, m.Seq)
+		case *proto.ApprovalResult:
+			opErr = reg.ResolveApproval(info.ID, c, m.ApprovalID, m.Resolution, m.Seq)
 		case *proto.Bye:
 			if m.Reason == proto.EndReload {
 				reg.Detach(info.ID, c)
