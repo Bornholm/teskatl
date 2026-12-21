@@ -448,6 +448,53 @@ func TestGapAfterPurge(t *testing.T) {
 	}
 }
 
+// Les bornes du journal purgé survivent au redémarrage du démon : un
+// abonnement sous FirstSeq reçoit la lacune et les bonnes bornes. La purge
+// ne sauve pas FirstSeq : le stockage le recalcule au chargement.
+func TestGapAfterPurgeAndRestart(t *testing.T) {
+	for name, mk := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			st, reopen := mk()
+			now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+			clock := func() time.Time { return now }
+			opts := session.Options{Store: st, Now: clock, Retention: session.Retention{MaxAge: time.Hour, Interval: -1}}
+			r := newReg(t, opts)
+			a := adapter{}
+			o, _ := r.Attach(helloStream("conv", ""), a)
+			id := o.Info.ID
+			publishTurn(t, r, id, a, "t1", 3)
+			now = now.Add(2 * time.Hour)
+			publishTurn(t, r, id, a, "t2", 3)
+			r.Purge()
+			before, _ := r.Get(id)
+			if before.FirstSeq <= 1 {
+				t.Fatal("rien n'a été purgé")
+			}
+			r.Close()
+
+			opts.Store = reopen()
+			r2 := newReg(t, opts)
+			after, ok := r2.Get(id)
+			if !ok {
+				t.Fatal("session perdue au redémarrage")
+			}
+			if after.FirstSeq != before.FirstSeq {
+				t.Fatalf("FirstSeq %d après redémarrage, %d avant", after.FirstSeq, before.FirstSeq)
+			}
+			sub, err := r2.Subscribe(id, 1)
+			must(t, err)
+			defer r2.Unsubscribe(sub)
+			if !sub.Gap || sub.Session.FirstSeq != before.FirstSeq || sub.Session.LastSeq <= before.LastSeq-1 {
+				t.Fatalf("lacune %v, bornes %d-%d", sub.Gap, sub.Session.FirstSeq, sub.Session.LastSeq)
+			}
+			recs := backlog(t, sub)
+			if len(recs) == 0 || recs[0].Seq != before.FirstSeq {
+				t.Fatalf("rejeu depuis %+v", recs)
+			}
+		})
+	}
+}
+
 // publishTurn publie un tour : début, message de l'agent en fragments, fin.
 func publishTurn(t testing.TB, r *session.Registry, id string, a session.Adapter, turn string, deltas int) {
 	t.Helper()
