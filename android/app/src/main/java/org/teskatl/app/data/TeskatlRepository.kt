@@ -241,6 +241,13 @@ interface TeskatlRepository {
     /**
      * Session affichée à l'écran, ou null. Le cœur ne notifie pas ce que
      * l'utilisateur voit déjà (F16-09).
+     *
+     * À brancher en phase 9 : la diffusion des notifications n'existe pas
+     * encore. Le dépôt factice ignore cet appel, et le contenu des
+     * notifications ([org.teskatl.app.notifications.approvalNotification],
+     * [org.teskatl.app.notifications.eventNotification]) est décidé et testé
+     * sans être émis. Le service d'arrière-plan devra passer la session
+     * visible déclarée ici à ces fonctions.
      */
     suspend fun setVisibleSession(ref: SessionRef?)
 }
