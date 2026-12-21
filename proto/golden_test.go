@@ -3,6 +3,7 @@ package proto
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -143,8 +144,8 @@ func TestUnknownType(t *testing.T) {
 
 func TestUnmarshalErrors(t *testing.T) {
 	for _, line := range []string{`pas du json`, `{"kind":"x"}`, `{"type":"hello","versions":"un"}`} {
-		if _, err := Unmarshal([]byte(line)); err == nil {
-			t.Errorf("%s : erreur attendue", line)
+		if _, err := Unmarshal([]byte(line)); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s : ErrMalformed attendue, obtenu %v", line, err)
 		}
 	}
 }

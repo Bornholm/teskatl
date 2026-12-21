@@ -15,8 +15,13 @@ import (
 // images en base64.
 const MaxLine = 16 << 20
 
-// ErrLineTooLong signale une ligne qui dépasse MaxLine.
-var ErrLineTooLong = errors.New("proto: ligne trop longue")
+// ErrMalformed signale une ligne illisible. La lecture peut continuer après
+// elle.
+var ErrMalformed = errors.New("proto: ligne illisible")
+
+// ErrLineTooLong signale une ligne qui dépasse MaxLine. La lecture peut
+// continuer après elle.
+var ErrLineTooLong = fmt.Errorf("%w : ligne trop longue", ErrMalformed)
 
 // Marshal encode un message sur une ligne, sans le saut de ligne final. Le
 // champ "type" vient en premier.
@@ -48,10 +53,10 @@ func Unmarshal(line []byte) (Message, error) {
 		Type string `json:"type"`
 	}
 	if err := json.Unmarshal(line, &head); err != nil {
-		return nil, fmt.Errorf("proto: ligne illisible : %w", err)
+		return nil, fmt.Errorf("%w : %v", ErrMalformed, err)
 	}
 	if head.Type == "" {
-		return nil, errors.New("proto: champ type absent")
+		return nil, fmt.Errorf("%w : champ type absent", ErrMalformed)
 	}
 	mk, ok := decoders[head.Type]
 	if !ok {
@@ -59,7 +64,7 @@ func Unmarshal(line []byte) (Message, error) {
 	}
 	m := mk()
 	if err := json.Unmarshal(line, m); err != nil {
-		return nil, fmt.Errorf("proto: %s illisible : %w", head.Type, err)
+		return nil, fmt.Errorf("%w : %s : %v", ErrMalformed, head.Type, err)
 	}
 	return m, nil
 }

@@ -1,0 +1,299 @@
+package local
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/bornholm/teskatl/proto"
+)
+
+// ErrDaemonUnreachable signale un démon absent ou qui ne répond pas.
+var ErrDaemonUnreachable = errors.New("démon injoignable")
+
+// RemoteError est une erreur rendue par le démon, avec son code.
+type RemoteError struct {
+	Code    string
+	Message string
+}
+
+func (e *RemoteError) Error() string { return fmt.Sprintf("%s (%s)", e.Message, e.Code) }
+
+// Client est un client local du démon. Une connexion porte plusieurs
+// requêtes, abonnements et commandes à la fois.
+type Client struct {
+	nc net.Conn
+	w  *proto.Writer
+
+	mu      sync.Mutex
+	nextID  int
+	pending map[string]*pending
+	subs    map[string]*ClientSubscription
+	acks    map[string]chan proto.CommandAck
+	err     error
+	done    chan struct{}
+}
+
+type pending struct {
+	ch  chan proto.Message
+	sub *ClientSubscription
+}
+
+// Dial se connecte au démon et se présente.
+func Dial(ctx context.Context, path, name, version string) (*Client, error) {
+	var d net.Dialer
+	nc, err := d.DialContext(ctx, "unix", path)
+	if err != nil {
+		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, err)
+	}
+	c := &Client{
+		nc: nc, w: proto.NewWriter(nc),
+		pending: map[string]*pending{}, subs: map[string]*ClientSubscription{},
+		acks: map[string]chan proto.CommandAck{}, done: make(chan struct{}),
+	}
+	r := proto.NewReader(nc)
+	if dl, ok := ctx.Deadline(); ok {
+		_ = nc.SetDeadline(dl)
+	} else {
+		_ = nc.SetDeadline(time.Now().Add(10 * time.Second))
+	}
+	if err := c.w.Write(&proto.ClientHello{Versions: proto.SupportedVersions, Client: name, ClientVersion: version}); err != nil {
+		nc.Close()
+		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, err)
+	}
+	m, err := r.Read()
+	if err != nil {
+		nc.Close()
+		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, err)
+	}
+	switch m := m.(type) {
+	case *proto.Welcome:
+	case *proto.Refused:
+		nc.Close()
+		return nil, &RemoteError{Code: m.Code, Message: m.Message}
+	default:
+		nc.Close()
+		return nil, fmt.Errorf("réponse inattendue du démon : %s", m.MessageType())
+	}
+	_ = nc.SetDeadline(time.Time{})
+	go c.readLoop(r)
+	return c, nil
+}
+
+// Close ferme la connexion.
+func (c *Client) Close() error {
+	err := c.nc.Close()
+	<-c.done
+	return err
+}
+
+// Done est fermé quand la connexion tombe.
+func (c *Client) Done() <-chan struct{} { return c.done }
+
+// Err rend la cause de la fin de connexion.
+func (c *Client) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+func (c *Client) readLoop(r *proto.Reader) {
+	var err error
+	for {
+		var m proto.Message
+		m, err = r.Read()
+		if err != nil {
+			if errors.Is(err, proto.ErrMalformed) {
+				continue
+			}
+			break
+		}
+		c.dispatch(m)
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+		err = io.EOF
+	}
+	c.mu.Lock()
+	c.err = err
+	for _, p := range c.pending {
+		close(p.ch)
+	}
+	c.pending = map[string]*pending{}
+	for _, s := range c.subs {
+		s.finish(fmt.Errorf("%w : connexion perdue", ErrDaemonUnreachable))
+	}
+	c.subs = map[string]*ClientSubscription{}
+	for _, ch := range c.acks {
+		close(ch)
+	}
+	c.acks = map[string]chan proto.CommandAck{}
+	c.mu.Unlock()
+	close(c.done)
+}
+
+func (c *Client) dispatch(m proto.Message) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch m := m.(type) {
+	case *proto.RecordMsg:
+		if s := c.subs[m.SessionID]; s != nil {
+			// Le lecteur attend le consommateur : la file du démon prend le
+			// relais, et coupe l'abonnement s'il traîne trop.
+			c.mu.Unlock()
+			s.records <- m.Record
+			c.mu.Lock()
+		}
+	case *proto.CommandAck:
+		if ch := c.acks[m.CommandID]; ch != nil {
+			ch <- *m
+			if m.Status != proto.AckReceived {
+				close(ch)
+				delete(c.acks, m.CommandID)
+			}
+		}
+	case *proto.Error:
+		if m.ID == "" && m.SessionID != "" {
+			if s := c.subs[m.SessionID]; s != nil {
+				delete(c.subs, m.SessionID)
+				s.finish(&RemoteError{Code: m.Code, Message: m.Message})
+			}
+			return
+		}
+		c.reply(m.ID, m)
+	case *proto.Subscribed:
+		if p := c.pending[m.ID]; p != nil && p.sub != nil {
+			p.sub.Session = m.Session
+			p.sub.Gap = m.Gap
+			c.subs[m.Session.ID] = p.sub
+		}
+		c.reply(m.ID, m)
+	case *proto.Status:
+		c.reply(m.ID, m)
+	case *proto.Sessions:
+		c.reply(m.ID, m)
+	}
+}
+
+func (c *Client) reply(id string, m proto.Message) {
+	if p := c.pending[id]; p != nil {
+		delete(c.pending, id)
+		p.ch <- m
+	}
+}
+
+func (c *Client) request(ctx context.Context, build func(id string) proto.Message, sub *ClientSubscription) (proto.Message, error) {
+	c.mu.Lock()
+	if c.err != nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, c.err)
+	}
+	c.nextID++
+	id := "r" + strconv.Itoa(c.nextID)
+	p := &pending{ch: make(chan proto.Message, 1), sub: sub}
+	c.pending[id] = p
+	c.mu.Unlock()
+	if err := c.w.Write(build(id)); err != nil {
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, err)
+	}
+	select {
+	case m, ok := <-p.ch:
+		if !ok {
+			return nil, fmt.Errorf("%w : connexion perdue", ErrDaemonUnreachable)
+		}
+		if e, isErr := m.(*proto.Error); isErr {
+			return nil, &RemoteError{Code: e.Code, Message: e.Message}
+		}
+		return m, nil
+	case <-ctx.Done():
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+// Status rend l'état du démon.
+func (c *Client) Status(ctx context.Context) (*proto.Status, error) {
+	m, err := c.request(ctx, func(id string) proto.Message { return &proto.GetStatus{ID: id} }, nil)
+	if err != nil {
+		return nil, err
+	}
+	return m.(*proto.Status), nil
+}
+
+// Sessions rend la liste des sessions.
+func (c *Client) Sessions(ctx context.Context) ([]proto.SessionInfo, error) {
+	m, err := c.request(ctx, func(id string) proto.Message { return &proto.ListSessions{ID: id} }, nil)
+	if err != nil {
+		return nil, err
+	}
+	return m.(*proto.Sessions).Sessions, nil
+}
+
+// ClientSubscription reçoit les événements d'une session.
+type ClientSubscription struct {
+	Session proto.SessionInfo
+	Gap     bool
+	records chan proto.Record
+	once    sync.Once
+	err     error
+}
+
+// Records livre les événements, dans l'ordre. Le canal est fermé à la fin
+// de l'abonnement ; Err en donne la cause.
+func (s *ClientSubscription) Records() <-chan proto.Record { return s.records }
+
+// Err rend la cause de la fin de l'abonnement.
+func (s *ClientSubscription) Err() error { return s.err }
+
+func (s *ClientSubscription) finish(err error) {
+	s.once.Do(func() {
+		s.err = err
+		close(s.records)
+	})
+}
+
+// Subscribe s'abonne à une session, désignée par son identifiant ou un
+// préfixe, à partir du numéro qui suit afterSeq.
+func (c *Client) Subscribe(ctx context.Context, ref string, afterSeq uint64) (*ClientSubscription, error) {
+	sub := &ClientSubscription{records: make(chan proto.Record, 256)}
+	_, err := c.request(ctx, func(id string) proto.Message {
+		return &proto.Subscribe{ID: id, SessionID: ref, AfterSeq: afterSeq}
+	}, sub)
+	if err != nil {
+		return nil, err
+	}
+	return sub, nil
+}
+
+// Prompt soumet une instruction. Le canal rendu livre les accusés, puis se
+// ferme après l'accusé final (acceptée ou rejetée), ou à la perte de la
+// connexion.
+func (c *Client) Prompt(p proto.Prompt) (<-chan proto.CommandAck, error) {
+	if p.CommandID == "" {
+		return nil, errors.New("instruction sans identifiant de commande")
+	}
+	ch := make(chan proto.CommandAck, 4)
+	c.mu.Lock()
+	if c.err != nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, c.err)
+	}
+	c.acks[p.CommandID] = ch
+	c.mu.Unlock()
+	if err := c.w.Write(&p); err != nil {
+		c.mu.Lock()
+		delete(c.acks, p.CommandID)
+		c.mu.Unlock()
+		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, err)
+	}
+	return ch, nil
+}
