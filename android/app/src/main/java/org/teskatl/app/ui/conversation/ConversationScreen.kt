@@ -184,8 +184,9 @@ fun ConversationScreen(state: ConversationUiState, autoLimit: Long, actions: Con
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             TimelineList(state, composer, agent, autoLimit, actions)
-            state.message?.let { Snack(it, actions.dismiss, Modifier.align(Alignment.BottomCenter)) }
         }
+        // Sous le fil, pas par-dessus : le dernier événement reste visible.
+        state.message?.let { Snack(it, actions.dismiss, Modifier) }
         val approval = state.timeline.pendingApproval
         if (approval != null && composer.approvalPending) {
             ApprovalBanner(approval, state.deciding, actions)
