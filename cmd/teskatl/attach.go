@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/privdir"
 	"github.com/bornholm/teskatl/internal/store"
@@ -30,6 +31,10 @@ Une ligne finie par \ continue sur la suivante.
   /accept [demande]  accepte la demande d'approbation en attente
   /deny [demande]    refuse la demande d'approbation en attente
   /abort             interrompt le tour en cours (si la session le permet)
+  /file <chemin> [texte]   envoie un fichier à l'agent, avec une instruction
+  /save [fichier] [destination]   récupère un fichier offert (le dernier,
+                     ou celui dont l'identifiant commence ainsi) ; rien
+                     n'est écrasé
   /help              rappelle ces commandes
 Une demande se désigne par son identifiant ou un préfixe ; sans précision,
 /accept et /deny visent la seule demande en attente. Une décision ou une
@@ -96,6 +101,9 @@ func runAttach(args []string) int {
 	// cours : les cibles de /accept, /deny et /abort.
 	pending := newApprovalSet(info.Approvals)
 	turn := info.TurnID
+	// offered suit les fichiers de la session, cibles de /save.
+	offered := newFileSet()
+	refreshFiles(c, info.ID, offered)
 	if !*asJSON {
 		out.header(info)
 		for _, ap := range info.Approvals {
@@ -220,6 +228,10 @@ func runAttach(args []string) int {
 				turn = ""
 			case proto.EventApprovalRequested, proto.EventApprovalResolved:
 				pending.update(ev)
+			case proto.EventFileOffered:
+				if ev.File != nil {
+					offered.add(*ev.File)
+				}
 			}
 
 		case ack := <-acks:
@@ -279,6 +291,42 @@ func runAttach(args []string) int {
 					continue
 				}
 				others[commandID] = kindDecision
+			case actionFile:
+				// L'envoi se fait d'abord, vérifié ; l'instruction ne part
+				// qu'avec un fichier complet (F14-11).
+				f, err := uploadPath(c, info.ID, act.arg, proto.DirectionToAgent, "")
+				if err != nil {
+					out.line(ansiRed, "fichier non envoyé : %v", err)
+					continue
+				}
+				out.line(ansiDim, "  fichier %s envoyé et vérifié : %s, sha256 %s", f.Name, files.FormatSize(f.Size), f.SHA256)
+				content := []proto.Content{{Type: proto.ContentFile, File: &proto.FileInfo{ID: f.ID}}}
+				if act.text != "" {
+					content = append([]proto.Content{{Type: proto.ContentText, Text: act.text}}, content...)
+				}
+				p := proto.Prompt{CommandID: commandID, SessionID: info.ID, Content: content}
+				if ch, err = c.Prompt(p); err != nil {
+					out.line(ansiRed, "instruction non envoyée : %v", err)
+					continue
+				}
+				cmds.sent(commandID, contentText(content, false))
+			case actionSave:
+				f, err := offered.target(act.arg)
+				if err != nil {
+					refreshFiles(c, info.ID, offered)
+					f, err = offered.target(act.arg)
+				}
+				if err != nil {
+					out.line(ansiRed, "%v", err)
+					continue
+				}
+				path, err := saveFile(c, f, act.text)
+				if err != nil {
+					out.line(ansiRed, "fichier %s non enregistré : %v", f.Name, err)
+					continue
+				}
+				out.line(ansiGreen, "  %s enregistré : %s (%s, empreinte vérifiée)", f.Name, path, files.FormatSize(f.Size))
+				continue
 			case actionAbort:
 				if turn == "" {
 					out.line(ansiRed, "aucun tour en cours à interrompre")
@@ -453,6 +501,8 @@ const (
 	actionAccept
 	actionDeny
 	actionAbort
+	actionFile
+	actionSave
 )
 
 // Genres de commandes autres que les instructions, pour leurs accusés.
@@ -464,8 +514,11 @@ const (
 type action struct {
 	kind   int
 	prompt *proto.Prompt
-	// arg désigne la demande visée par /accept ou /deny.
+	// arg désigne la demande visée par /accept ou /deny, le fichier de
+	// /file ou celui de /save.
 	arg string
+	// text accompagne le fichier de /file ; c'est la destination de /save.
+	text string
 }
 
 // parseInput transforme une saisie en action.
@@ -491,6 +544,15 @@ func parseInput(in string) (action, error) {
 				return action{}, fmt.Errorf("/abort ne prend pas d'argument : il vise le tour en cours")
 			}
 			return action{kind: actionAbort}, nil
+		case "/file":
+			path, text, _ := strings.Cut(rest, " ")
+			if path == "" {
+				return action{}, fmt.Errorf("/file attend un chemin : /file <chemin> [texte]")
+			}
+			return action{kind: actionFile, arg: path, text: strings.TrimSpace(text)}, nil
+		case "/save":
+			id, dest, _ := strings.Cut(rest, " ")
+			return action{kind: actionSave, arg: id, text: strings.TrimSpace(dest)}, nil
 		default:
 			// Le texte part tel quel : il peut viser une commande de l'agent.
 		}

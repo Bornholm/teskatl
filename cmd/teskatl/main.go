@@ -39,6 +39,7 @@ func init() {
 		{name: "status", summary: "affiche l'état du démon", run: runStatus},
 		{name: "sessions", summary: "liste les sessions, avec leur agent et leur état", run: runSessions},
 		{name: "attach", summary: "suit une session et envoie chaque ligne saisie comme instruction", run: runAttach},
+		{name: "send", summary: "offre un fichier aux clients d'une session, ou l'envoie à l'agent (--to-agent)", run: runSend},
 		{name: "version", summary: "affiche la version", run: func([]string) int { fmt.Println(version); return exitOK }},
 		{name: "testadapter", hidden: true, run: runTestAdapter},
 	}

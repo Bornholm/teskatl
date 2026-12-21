@@ -6,8 +6,18 @@ import (
 	"io"
 	"strings"
 
+	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/proto"
 )
+
+// shortFileID rend un préfixe d'identifiant de fichier, assez pour /save.
+func shortFileID(id string) string {
+	s := strings.TrimPrefix(id, "f-")
+	if len(s) > 8 {
+		s = s[:8]
+	}
+	return s
+}
 
 // renderer affiche les événements d'une session pour un humain. Il ne
 // connaît que le modèle commun et ignore les types qu'il ne connaît pas.
@@ -82,6 +92,17 @@ func contentText(cs []proto.Content, withThoughts bool) string {
 			parts = append(parts, c.Text)
 		case proto.ContentImage:
 			parts = append(parts, "[image "+c.MimeType+"]")
+		case proto.ContentFile:
+			if c.File != nil {
+				name := c.File.Name
+				if c.File.Path != "" {
+					name = c.File.Path
+				}
+				if name == "" {
+					name = c.File.ID
+				}
+				parts = append(parts, "[fichier "+name+"]")
+			}
 		case proto.ContentThought:
 			if withThoughts {
 				parts = append(parts, "(réflexion) "+c.Text)
@@ -179,6 +200,23 @@ func (r *renderer) record(rec proto.Record) {
 			} else {
 				r.line(ansiGreen, "  ✓ %s %s", name, clip(firstLine(ev.ToolCall.Output), 120))
 			}
+		}
+	case proto.EventFileOffered:
+		if f := ev.File; f != nil {
+			who := "l'agent"
+			if ev.Origin != nil && ev.Origin.Kind == proto.OriginClient {
+				who = "la machine"
+			}
+			r.line(ansiBold+ansiCyan, "⇩ fichier offert par %s : %s (%s, %s)", who, f.Name, files.FormatSize(f.Size), f.MimeType)
+			details := []string{"fichier " + f.ID, "sha256 " + f.SHA256}
+			if f.Caption != "" {
+				details = append([]string{f.Caption}, details...)
+			}
+			r.line(ansiCyan, "  %s · /save %s", strings.Join(details, " · "), shortFileID(f.ID))
+		}
+	case proto.EventFileReceived:
+		if f := ev.File; f != nil {
+			r.line(ansiCyan, "⇧ fichier déposé pour l'agent : %s (%s)", f.Path, files.FormatSize(f.Size))
 		}
 	case proto.EventHistoryGap:
 		if ev.Missing > 0 {
