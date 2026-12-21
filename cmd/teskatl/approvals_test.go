@@ -198,3 +198,54 @@ func TestApprovalTarget(t *testing.T) {
 		t.Fatal(id)
 	}
 }
+
+// Entrée close : attach attend la fin du tour en cours, même quand ce tour
+// est bloqué sur une demande d'approbation (aide d'attach), qu'il vienne
+// d'attach ou d'un autre client.
+func TestAttachClosedInputWaitsForApproval(t *testing.T) {
+	env := conformance.NewEnv(t)
+	a := serveScripted(t, env)
+	c := env.Dial(t)
+	if _, err := c.Prompt(proto.Prompt{CommandID: "p1", SessionID: a.SessionID, Content: proto.TextContent("approve ceci")}); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	deadline := time.Now().Add(5 * time.Second)
+	for id == "" {
+		if info, _ := env.Registry.Get(a.SessionID); len(info.Approvals) == 1 {
+			id = info.Approvals[0].ID
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("aucune demande en attente")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	type result struct {
+		out  string
+		code int
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, code := capture(t, "", "attach", "--socket", env.Socket, a.SessionID)
+		done <- result{out, code}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("attach a quitté pendant le tour en attente d'approbation :\n%s", r.out)
+	case <-time.After(300 * time.Millisecond):
+	}
+	acks, err := c.Reply(proto.ApprovalReply{CommandID: "r1", SessionID: a.SessionID, ApprovalID: id, Decision: proto.DecisionAccept})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range acks {
+	}
+	select {
+	case r := <-done:
+		if r.code != exitOK || !strings.Contains(r.out, "fin du tour") {
+			t.Fatalf("code %d, sortie :\n%s", r.code, r.out)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("attach ne quitte pas après la fin du tour")
+	}
+}

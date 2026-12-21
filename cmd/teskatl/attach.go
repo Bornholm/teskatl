@@ -161,7 +161,13 @@ func runAttach(args []string) int {
 	caughtUp := until <= cursor
 
 	for {
-		if inputClosed && caughtUp && cmds.settled() && len(others) == 0 && state != proto.StateRunning {
+		// Un tour est en cours tant qu'il n'est pas fini, qu'il calcule ou
+		// qu'il attende une décision : l'état de session seul ne suffit
+		// pas, il passe à awaiting_approval au milieu du tour. Le tour d'un
+		// adaptateur parti (unavailable) n'est plus attendu : sa fin
+		// pourrait ne jamais venir.
+		busy := (turn != "" && state != proto.StateUnavailable) || state == proto.StateRunning || state == proto.StateAwaitingApproval
+		if inputClosed && caughtUp && cmds.settled() && len(others) == 0 && !busy {
 			return exitOK
 		}
 		select {
