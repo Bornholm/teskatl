@@ -146,6 +146,8 @@ type sessionState struct {
 	current *proto.Writer
 	// keyPrefix rend uniques les clés des entrées de cette instance.
 	keyPrefix string
+	// history est l'historique d'un adaptateur sans flux numéroté.
+	history []proto.Event
 }
 
 type numbered struct {
@@ -163,9 +165,14 @@ func newState(cfg Config) *sessionState {
 		cfg.History = append(append([]proto.Event(nil), cfg.History...), loaded...)
 	}
 	if len(cfg.History) > 0 {
-		// L'historique ouvre le flux : il part en tête à chaque connexion
-		// qui ne l'a pas encore journalisé.
-		st.number(func(seq uint64) proto.Message { return &proto.History{Seq: seq, Events: cfg.History} })
+		if st.stream == "" {
+			// Sans flux, l'historique part à chaque connexion.
+			st.history = cfg.History
+		} else {
+			// L'historique ouvre le flux : il part en tête à chaque
+			// connexion qui ne l'a pas encore journalisé.
+			st.number(func(seq uint64) proto.Message { return &proto.History{Seq: seq, Events: cfg.History} })
+		}
 	}
 	return st
 }
@@ -203,6 +210,9 @@ func (st *sessionState) resume(w *proto.Writer, received uint64) error {
 	defer st.out.Unlock()
 	st.current = w
 	if st.stream == "" {
+		if len(st.history) > 0 {
+			return w.Write(&proto.History{Events: st.history})
+		}
 		return nil
 	}
 	if received > st.seq {

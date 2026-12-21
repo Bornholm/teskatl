@@ -117,3 +117,44 @@ func TestGapBeyondReserve(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// Un adaptateur sans flux numéroté envoie aussi son historique, que le
+// démon ne duplique pas quand il se reconnecte.
+func TestHistoryWithoutStream(t *testing.T) {
+	env := conformance.NewEnv(t)
+	hist := []proto.Event{
+		{Kind: proto.EventMessageStarted, MessageID: "h1", Role: proto.RoleUser, Content: proto.TextContent("avant"), Key: "k1"},
+		{Kind: proto.EventMessageEnded, MessageID: "h1", Role: proto.RoleUser, Content: proto.TextContent("avant"), Key: "k1"},
+	}
+	cfg := Config{Socket: env.Socket, Cwd: "/w", AgentSessionID: "conv", History: hist}
+	for i := 0; i < 2; i++ {
+		a, err := Connect(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Un message quelconque : quand il est journalisé, l'historique
+		// envoyé avant lui l'est aussi.
+		a.Emit(proto.Event{Kind: proto.EventSessionUpdated, Title: "x"})
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			recs := journal(t, env, a.SessionID)
+			if recs[len(recs)-1].Event.Kind == proto.EventSessionUpdated {
+				n := 0
+				for _, r := range recs {
+					if r.Event.Key == "k1" {
+						n++
+					}
+				}
+				if n != 2 {
+					t.Fatalf("connexion %d : %d événements d'historique, 2 attendus", i, n)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("journal incomplet")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		a.Close()
+	}
+}
