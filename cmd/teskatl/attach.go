@@ -252,9 +252,17 @@ func newCommandID() string {
 	return "cli-" + hex.EncodeToString(b[:])
 }
 
+// isTerminal indique un terminal : un périphérique caractère qui n'est pas
+// /dev/null.
 func isTerminal(f *os.File) bool {
 	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+	if err != nil || st.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(st, null) {
+		return false
+	}
+	return true
 }
 
 func useColor(f *os.File) bool {
