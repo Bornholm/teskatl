@@ -55,3 +55,45 @@ func TestTrackerRejected(t *testing.T) {
 		t.Fatal("rejet non réglé")
 	}
 }
+
+// Un message de même texte venu d'ailleurs (interface locale, autre client)
+// n'est pas attribué à une commande encore sans accusé.
+func TestTrackerTextMatchIgnoresForeignMessages(t *testing.T) {
+	for _, origin := range []*proto.Origin{
+		{Kind: proto.OriginLocalUI},
+		{Kind: proto.OriginClient, Client: "autre"},
+	} {
+		var tr commandTracker
+		tr.sent("c1", "bonjour")
+		tr.ack(proto.CommandAck{CommandID: "c1", Status: proto.AckReceived})
+		ev := userMessage("", "bonjour")
+		ev.Origin = origin
+		tr.event(ev)
+		if tr.seen["c1"] || tr.inTurn {
+			t.Fatalf("%+v : message étranger attribué à la commande en attente", origin)
+		}
+		// La commande rejetée ensuite est réglée : attach peut quitter.
+		tr.ack(proto.CommandAck{CommandID: "c1", Status: proto.AckRejected})
+		if !tr.settled() {
+			t.Fatalf("%+v : non réglé après le rejet", origin)
+		}
+	}
+	// Une commande acceptée peut recevoir un message client sans
+	// identifiant, mais jamais un message de l'interface locale.
+	var tr commandTracker
+	tr.sent("c1", "x")
+	tr.ack(proto.CommandAck{CommandID: "c1", Status: proto.AckAccepted})
+	local := userMessage("", "x")
+	local.Origin = &proto.Origin{Kind: proto.OriginLocalUI}
+	tr.event(local)
+	if tr.inTurn {
+		t.Fatal("message de l'interface locale attribué à la commande acceptée")
+	}
+	client := userMessage("", "x")
+	client.Origin = &proto.Origin{Kind: proto.OriginClient}
+	tr.event(client)
+	tr.event(proto.Event{Kind: proto.EventTurnEnded})
+	if !tr.settled() {
+		t.Fatal("commande acceptée non réglée après son tour")
+	}
+}

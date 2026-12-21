@@ -5,14 +5,19 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/local"
+	"github.com/bornholm/teskatl/internal/store"
 	"github.com/bornholm/teskatl/proto"
 )
 
@@ -25,7 +30,8 @@ Fin de saisie (Ctrl-D) : attend la fin du tour en cours puis quitte.`
 
 func runAttach(args []string) int {
 	fs, socket := newFlags("attach", "<session>")
-	from := fs.Uint64("from", 0, "rejouer le journal après ce numéro de séquence")
+	from := fs.Uint64("from", 0, "rejouer le journal après ce numéro de séquence (curseur)")
+	resume := fs.Bool("resume", false, "reprendre après le dernier événement affiché par un attach précédent")
 	asJSON := fs.Bool("json", false, "sortie JSONL : événements et accusés bruts")
 	if code, stop := parse(fs, args); stop {
 		return code
@@ -48,7 +54,11 @@ func runAttach(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	defer c.Close()
+	defer func() {
+		if c != nil {
+			c.Close()
+		}
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	sub, err := c.Subscribe(ctx, ref, *from)
 	cancel()
@@ -56,17 +66,45 @@ func runAttach(args []string) int {
 		return fail(err)
 	}
 	info := sub.Session
+	cursor := *from
+	if *resume {
+		if saved, ok := loadCursor(info.ID); ok && saved > cursor {
+			cursor = saved
+			// L'abonnement repart du curseur enregistré.
+			c.Close()
+			if c, sub, err = resubscribe(*socket, info.ID, cursor); err != nil {
+				return fail(err)
+			}
+		}
+	}
 
 	out := newRenderer(os.Stdout, useColor(os.Stdout))
 	if !*asJSON {
 		out.header(info)
-		if sub.Gap {
-			out.line(ansiYellow, "… le début du journal n'est plus disponible")
-		}
 		if isTerminal(os.Stdin) {
 			out.line(ansiDim, "%s", attachHelp)
 		}
 	}
+	// Le curseur est le dernier événement affiché : il est enregistré pour
+	// --resume et rappelé à la sortie.
+	defer func() {
+		saveCursor(info.ID, cursor)
+		if !*asJSON {
+			out.endLine()
+			fmt.Fprintf(os.Stderr, "Dernier événement affiché : %d. Pour reprendre : teskatl attach %s --from %d\n", cursor, info.ID, cursor)
+		}
+	}()
+	gap := func(s *local.ClientSubscription) {
+		if !s.Gap {
+			return
+		}
+		if *asJSON {
+			jsonLine(os.Stdout, &proto.Subscribed{Session: s.Session, Gap: true})
+			return
+		}
+		out.line(ansiYellow, "… historique incomplet : les événements %d à %d ne sont plus conservés, le journal reprend à %d", cursor+1, s.Session.FirstSeq-1, s.Session.FirstSeq)
+	}
+	gap(sub)
 
 	lines := readInstructions(os.Stdin)
 	acks := make(chan proto.CommandAck, 16)
@@ -78,7 +116,8 @@ func runAttach(args []string) int {
 	var cmds commandTracker
 	inputClosed := false
 	// caughtUp : le journal connu à l'abonnement est affiché.
-	caughtUp := info.LastSeq <= *from
+	until := sub.Session.LastSeq
+	caughtUp := until <= cursor
 
 	for {
 		if inputClosed && caughtUp && cmds.settled() && state != proto.StateRunning {
@@ -86,15 +125,36 @@ func runAttach(args []string) int {
 		}
 		select {
 		case <-sigs:
-			out.endLine()
 			return exitOK
 
 		case rec, ok := <-sub.Records():
 			if !ok {
-				out.endLine()
-				return fail(fmt.Errorf("abonnement interrompu : %v", sub.Err()))
+				err := sub.Err()
+				if !retryable(err) {
+					return fail(fmt.Errorf("abonnement interrompu : %v", err))
+				}
+				// Coupure : réabonnement depuis le curseur, sans trou ni
+				// doublon (F12-08 à F12-12).
+				if !*asJSON {
+					out.line(ansiDim, "· abonnement interrompu (%v) : reprise après %d", err, cursor)
+				}
+				c.Close()
+				var stopped bool
+				c, sub, stopped = reconnect(*socket, info.ID, cursor, sigs)
+				if stopped {
+					return exitOK
+				}
+				gap(sub)
+				until = sub.Session.LastSeq
+				caughtUp = until <= cursor
+				continue
 			}
-			if rec.Seq >= info.LastSeq {
+			if rec.Seq <= cursor {
+				// Déjà affiché (F12-12).
+				continue
+			}
+			cursor = rec.Seq
+			if rec.Seq >= until {
 				caughtUp = true
 			}
 			if *asJSON {
@@ -107,7 +167,6 @@ func runAttach(args []string) int {
 			case proto.EventStateChanged:
 				state = ev.State
 			case proto.EventSessionEnded:
-				out.endLine()
 				return exitOK
 			}
 
@@ -141,7 +200,8 @@ func runAttach(args []string) int {
 			p.CommandID = newCommandID()
 			ch, err := c.Prompt(*p)
 			if err != nil {
-				return fail(err)
+				out.line(ansiRed, "instruction non envoyée : %v", err)
+				continue
 			}
 			cmds.sent(p.CommandID, contentText(p.Content, false))
 			go func() {
@@ -156,6 +216,80 @@ func runAttach(args []string) int {
 				}
 			}()
 		}
+	}
+}
+
+// retryable indique une fin d'abonnement après laquelle un réabonnement
+// avec le curseur reprend le fil : abonné trop lent, rejeu rattrapé par la
+// purge, démon perdu.
+func retryable(err error) bool {
+	var re *local.RemoteError
+	if errors.As(err, &re) {
+		return re.Code == proto.CodeLagging || re.Code == proto.CodeCursorExpired
+	}
+	return errors.Is(err, local.ErrDaemonUnreachable)
+}
+
+// resubscribe ouvre une connexion et s'abonne après le curseur.
+func resubscribe(socket, id string, cursor uint64) (*local.Client, *local.ClientSubscription, error) {
+	c, err := dial(socket)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sub, err := c.Subscribe(ctx, id, cursor)
+	if err != nil {
+		c.Close()
+		return nil, nil, err
+	}
+	return c, sub, nil
+}
+
+// reconnect réessaie jusqu'au succès ou à un signal d'arrêt, avec un délai
+// croissant : le démon peut redémarrer.
+func reconnect(socket, id string, cursor uint64, sigs <-chan os.Signal) (*local.Client, *local.ClientSubscription, bool) {
+	delay := 100 * time.Millisecond
+	for {
+		c, sub, err := resubscribe(socket, id, cursor)
+		if err == nil {
+			return c, sub, false
+		}
+		select {
+		case <-sigs:
+			return nil, nil, true
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, 3*time.Second)
+	}
+}
+
+// cursorPath rend le fichier où attach garde son curseur pour une session,
+// à côté du fichier d'état du démon.
+func cursorPath(id string) string {
+	return filepath.Join(filepath.Dir(store.DefaultPath()), "cursors", id)
+}
+
+func loadCursor(id string) (uint64, bool) {
+	b, err := os.ReadFile(cursorPath(id))
+	if err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+	return n, err == nil
+}
+
+func saveCursor(id string, cursor uint64) {
+	if cursor == 0 {
+		return
+	}
+	p := cursorPath(id)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return
+	}
+	tmp := p + ".tmp"
+	if os.WriteFile(tmp, []byte(strconv.FormatUint(cursor, 10)+"\n"), 0o600) == nil {
+		_ = os.Rename(tmp, p)
 	}
 }
 
@@ -288,8 +422,8 @@ func (t *commandTracker) event(ev proto.Event) {
 			id = ev.Origin.CommandID
 		} else {
 			// Un adaptateur qui ne relie pas le message à sa commande : on
-			// se rabat sur le texte.
-			id = t.byText(contentText(ev.Content, false))
+			// se rabat sur le texte, avec prudence (voir byText).
+			id = t.byText(contentText(ev.Content, false), ev.Origin)
 		}
 		if id == "" {
 			return
@@ -304,11 +438,23 @@ func (t *commandTracker) event(ev proto.Event) {
 	}
 }
 
-func (t *commandTracker) byText(text string) string {
+// byText attribue par son texte un message utilisateur sans identifiant de
+// commande. Un message dont l'origine est connue et n'est pas un client
+// (l'interface locale de l'agent, par exemple) n'est jamais le nôtre. Une
+// commande encore sans accusé ne reçoit un message que s'il ne porte aucune
+// origine : sinon un message tapé ailleurs avec le même texte lui serait
+// attribué à tort.
+func (t *commandTracker) byText(text string, origin *proto.Origin) string {
+	if origin != nil && origin.Kind != proto.OriginClient {
+		return ""
+	}
 	for id, s := range t.unseen {
 		if s == text {
 			return id
 		}
+	}
+	if origin != nil {
+		return ""
 	}
 	for id, s := range t.pending {
 		if s == text && !t.seen[id] {

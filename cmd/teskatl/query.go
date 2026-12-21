@@ -73,7 +73,7 @@ func runSessions(args []string) int {
 		return exitOK
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "SESSION\tAGENT\tÉTAT\tRÉPERTOIRE\tMODÈLE\tACTIVITÉ")
+	fmt.Fprintln(tw, "SESSION\tAGENT\tÉTAT\tRÉPERTOIRE\tMODÈLE\tACTIVITÉ\tLIEN")
 	for _, s := range shown {
 		agent := s.Agent.Name
 		if s.Agent.Version != "" {
@@ -83,10 +83,31 @@ func runSessions(args []string) int {
 		if s.State == proto.StateEnded && s.EndReason != "" {
 			state += " (" + s.EndReason + ")"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, agent, state, shortPath(s.Cwd), dash(s.Model), since(s.LastActivity))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, agent, state, shortPath(s.Cwd), dash(s.Model), since(s.LastActivity), linkLabel(s.Link))
 	}
 	tw.Flush()
 	return exitOK
+}
+
+// linkLabel décrit le lien d'une session vers celle qu'elle suit, reprend
+// ou dérive.
+func linkLabel(l *proto.Link) string {
+	if l == nil {
+		return "-"
+	}
+	target := l.SessionID
+	if target == "" {
+		target = l.AgentSessionID + " (hors journal)"
+	}
+	switch l.Relation {
+	case proto.RelationFollows:
+		return "suit " + target
+	case proto.RelationResumes:
+		return "reprend " + target
+	case proto.RelationForks:
+		return "dérive de " + target
+	}
+	return l.Relation + " " + target
 }
 
 func printJSON(v any) int {

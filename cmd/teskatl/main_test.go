@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bornholm/teskatl/internal/conformance"
 	"github.com/bornholm/teskatl/internal/testadapter"
@@ -143,5 +145,186 @@ func TestParseSize(t *testing.T) {
 	}
 	if _, err := parseSize("beaucoup"); err == nil {
 		t.Error("taille illisible acceptée")
+	}
+}
+
+// records relit la sortie JSONL d'attach et rend les événements.
+func records(t *testing.T, out string) []proto.Record {
+	t.Helper()
+	var recs []proto.Record
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		if l == "" {
+			continue
+		}
+		m, err := proto.Unmarshal([]byte(l))
+		if err != nil {
+			t.Fatalf("ligne illisible %q : %v", l, err)
+		}
+		if r, ok := m.(*proto.RecordMsg); ok {
+			recs = append(recs, r.Record)
+		}
+	}
+	return recs
+}
+
+func contiguous(t *testing.T, recs []proto.Record, after uint64) {
+	t.Helper()
+	for i, r := range recs {
+		if r.Seq != after+uint64(i)+1 {
+			t.Fatalf("position %d : numéro %d après %d, trou ou doublon", i, r.Seq, after)
+		}
+	}
+}
+
+// attach --from rejoue la suite du curseur, sans ce qui précède ; --resume
+// reprend après le dernier événement affiché.
+func TestAttachFromCursor(t *testing.T) {
+	env := conformance.NewEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	ready := make(chan *testadapter.Adapter, 1)
+	go func() {
+		defer close(done)
+		testadapter.Serve(ctx, testadapter.Config{Socket: env.Socket, Cwd: "/w"}, func(a *testadapter.Adapter) { ready <- a })
+	}()
+	defer func() { cancel(); <-done }()
+	a := <-ready
+
+	out, code := capture(t, "un\n", "attach", "--socket", env.Socket, "--json", a.SessionID)
+	if code != exitOK {
+		t.Fatalf("attach : %d", code)
+	}
+	first := records(t, out)
+	contiguous(t, first, 0)
+	cut := first[len(first)/2].Seq
+
+	out, code = capture(t, "deux\n", "attach", "--socket", env.Socket, "--json", "--from", fmt.Sprint(cut), a.SessionID)
+	if code != exitOK {
+		t.Fatalf("attach --from : %d", code)
+	}
+	second := records(t, out)
+	contiguous(t, second, cut)
+	if len(second) <= len(first)-len(first)/2 {
+		t.Fatalf("le second tour manque : %d événements", len(second))
+	}
+
+	// --resume : rien n'est rejoué deux fois.
+	last := second[len(second)-1].Seq
+	out, code = capture(t, "trois\n", "attach", "--socket", env.Socket, "--json", "--resume", a.SessionID)
+	if code != exitOK {
+		t.Fatalf("attach --resume : %d", code)
+	}
+	third := records(t, out)
+	contiguous(t, third, last)
+	if len(third) == 0 {
+		t.Fatal("rien après la reprise")
+	}
+}
+
+// Un redémarrage du démon pendant un tour ne coupe pas attach : il se
+// réabonne avec son curseur et affiche la suite sans trou ni doublon.
+func TestAttachSurvivesDaemonRestart(t *testing.T) {
+	env := conformance.NewEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	ready := make(chan *testadapter.Adapter, 4)
+	go func() {
+		defer close(done)
+		testadapter.Serve(ctx, testadapter.Config{Socket: env.Socket, Cwd: "/w", Step: 20 * time.Millisecond}, func(a *testadapter.Adapter) { ready <- a })
+	}()
+	defer func() { cancel(); <-done }()
+	a := <-ready
+
+	type result struct {
+		out  string
+		code int
+	}
+	res := make(chan result, 1)
+	go func() {
+		out, code := capture(t, "slow bonjour\n", "attach", "--socket", env.Socket, "--json", a.SessionID)
+		res <- result{out, code}
+	}()
+	// Le tour lent dure plus d'une seconde : le démon redémarre en plein tour.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		info, _ := env.Registry.Get(a.SessionID)
+		if info.State == proto.StateRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("le tour ne commence pas")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(150 * time.Millisecond)
+	env.Restart(t)
+
+	var r result
+	select {
+	case r = <-res:
+	case <-time.After(15 * time.Second):
+		t.Fatal("attach ne se termine pas après le redémarrage")
+	}
+	if r.code != exitOK {
+		t.Fatalf("attach : %d\n%s", r.code, r.out)
+	}
+	recs := records(t, r.out)
+	contiguous(t, recs, 0)
+	ended, restarted := false, false
+	for _, rec := range recs {
+		if rec.Event.Kind == proto.EventTurnEnded {
+			ended = true
+		}
+		if rec.Event.State == proto.StateUnavailable && !ended {
+			restarted = true
+		}
+	}
+	if !restarted {
+		t.Fatalf("le redémarrage n'a pas eu lieu pendant le tour :\n%s", r.out)
+	}
+	if !ended {
+		t.Fatalf("fin du tour absente après le redémarrage :\n%s", r.out)
+	}
+}
+
+// Les liens entre sessions survivent au redémarrage du démon et sortent
+// dans sessions --json (F05-09).
+func TestSessionsJSONShowsLinksAfterRestart(t *testing.T) {
+	env := conformance.NewEnv(t)
+	ctx := context.Background()
+	first, err := testadapter.Connect(ctx, testadapter.Config{Socket: env.Socket, Cwd: "/w", AgentSessionID: "conv-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Bye(proto.EndFork)
+	second, err := testadapter.Connect(ctx, testadapter.Config{Socket: env.Socket, Cwd: "/w", AgentSessionID: "conv-b",
+		Link: &proto.Link{Relation: proto.RelationForks, AgentSessionID: "conv-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Close()
+	env.Restart(t)
+
+	out, code := capture(t, "", "sessions", "--socket", env.Socket, "--all", "--json")
+	if code != exitOK {
+		t.Fatalf("sessions : %d", code)
+	}
+	var list []proto.SessionInfo
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]proto.SessionInfo{}
+	for _, s := range list {
+		byID[s.ID] = s
+	}
+	a, b := byID[first.SessionID], byID[second.SessionID]
+	if a.State != proto.StateEnded || a.EndReason != proto.EndFork {
+		t.Errorf("session d'origine : %+v", a)
+	}
+	if b.State != proto.StateUnavailable {
+		t.Errorf("session dérivée après redémarrage : %s, indisponible attendu", b.State)
+	}
+	if b.Link == nil || b.Link.Relation != proto.RelationForks || b.Link.SessionID != first.SessionID || b.Link.AgentSessionID != "conv-a" {
+		t.Errorf("lien : %+v", b.Link)
 	}
 }
