@@ -710,6 +710,10 @@ class FakeTeskatlRepository(
     override suspend fun purgeLocalData() {
         storageState.value = StorageUsage(0, 0)
         draftState.value = emptyMap()
+        // Historique en cache : celui des machines connectées est aussitôt
+        // resynchronisé depuis la machine ; les autres le perdent.
+        val connected = machineState.value.filter { it.connection.isConnected }.map { it.id }.toSet()
+        journals.filterKeys { it.machineId !in connected }.values.forEach { it.value = emptyList() }
         // Copies sortantes : toutes, y compris celles d'un partage pas encore
         // envoyé ; les envois en cours qu'elles portaient sont retirés.
         copies.keys.toList().forEach(::dropCopy)

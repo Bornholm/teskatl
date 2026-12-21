@@ -24,26 +24,6 @@ class RepositoryTest {
     private fun TestScope.repo() = FakeTeskatlRepository(backgroundScope, clock = { now }, chunkDelayMs = 10)
 
     @Test
-    fun purgeRemovesDrafts() = runTest {
-        val r = repo()
-        r.saveDraft(site, "Brouillon sensible")
-        r.saveDraft(backups, "Autre brouillon")
-        r.purgeLocalData()
-        assertEquals("", r.draft(site).first())
-        assertEquals("", r.draft(backups).first())
-    }
-
-    @Test
-    fun forgetMachineRemovesItsDraftsOnly() = runTest {
-        val r = repo()
-        r.saveDraft(site, "Brouillon de la station")
-        r.saveDraft(backups, "Brouillon du serveur")
-        r.forgetMachine(Demo.STATION, requestRevocation = false)
-        assertEquals("", r.draft(site).first())
-        assertEquals("Brouillon du serveur", r.draft(backups).first())
-    }
-
-    @Test
     fun receivedFileStaysInsideItsDirectory() {
         val dir = Files.createTempDirectory("received").toFile()
         try {

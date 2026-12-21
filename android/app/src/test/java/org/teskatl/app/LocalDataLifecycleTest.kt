@@ -22,6 +22,8 @@ import org.teskatl.app.data.FakeTeskatlRepository
 import org.teskatl.app.data.outgoingDir
 import org.teskatl.app.model.AttachmentSource
 import org.teskatl.app.model.DeliveryMode
+import org.teskatl.app.model.NetworkState
+import org.teskatl.app.model.StorageUsage
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.TransferDirection
@@ -58,6 +60,28 @@ class LocalDataLifecycleTest {
         (importContent(outgoingDir(files), name, size.toLong(), null) { ByteArrayInputStream(ByteArray(size)) } as Imported.Copied).source
 
     private fun outgoing() = outgoingDir(files).walkTopDown().filter { it != outgoingDir(files) }.toList()
+
+    // --- Brouillons ---------------------------------------------------------
+
+    @Test
+    fun purgeRemovesDrafts() = runTest {
+        val r = repo()
+        r.saveDraft(site, "Brouillon sensible")
+        r.saveDraft(backups, "Autre brouillon")
+        r.purgeLocalData()
+        assertEquals("", r.draft(site).first())
+        assertEquals("", r.draft(backups).first())
+    }
+
+    @Test
+    fun forgetMachineRemovesItsDraftsOnly() = runTest {
+        val r = repo()
+        r.saveDraft(site, "Brouillon de la station")
+        r.saveDraft(backups, "Brouillon du serveur")
+        r.forgetMachine(Demo.STATION, requestRevocation = false)
+        assertEquals("", r.draft(site).first())
+        assertEquals("Brouillon du serveur", r.draft(backups).first())
+    }
 
     // --- Copies sortantes ---------------------------------------------------
 
@@ -147,5 +171,55 @@ class LocalDataLifecycleTest {
         r.purgeLocalData()
         assertFalse(other.exists())
         assertEquals(emptySet<String>(), received())
+    }
+
+    // --- Historique en cache ----------------------------------------------------
+
+    @Test
+    fun purgeDropsCachedHistoryOfUnreachableMachines() = runTest {
+        val r = repo()
+        val nightly = SessionRef(Demo.BUILD, "s-nightly-4b02")
+        assertTrue(snapshot(r, nightly).isNotEmpty())
+        r.purgeLocalData()
+        // Machine injoignable : son historique n'existait qu'en cache.
+        assertEquals(emptyList<SessionEvent>(), snapshot(r, nightly))
+        // Machine connectée : l'historique est aussitôt resynchronisé.
+        assertTrue(snapshot(r, site).isNotEmpty())
+        assertEquals(StorageUsage(0, 0), r.storage.first())
+    }
+
+    // --- File d'envoi -------------------------------------------------------------
+
+    @Test
+    fun outboxIsKeptByPurgeAndDroppedPerForgottenMachine() = runTest {
+        val r = repo()
+        r.setNetwork(NetworkState.OFFLINE)
+        r.sendInstruction(site, "q-station", "Plus tard.", DeliveryMode.STANDARD, null, emptyList())
+        r.sendInstruction(backups, "q-serveur", "Plus tard aussi.", DeliveryMode.STANDARD, null, emptyList())
+        r.purgeLocalData()
+        assertTrue(r.outbox.first().map { it.id }.containsAll(listOf("q-station", "q-serveur")))
+        r.forgetMachine(Demo.STATION, requestRevocation = false)
+        val left = r.outbox.first().map { it.id }
+        assertFalse("q-station" in left)
+        assertTrue("q-serveur" in left)
+    }
+
+    // --- Révocation seule -----------------------------------------------------------
+
+    @Test
+    fun revocationAloneKeepsLocalData() = runTest {
+        val r = repo()
+        r.saveDraft(site, "Brouillon")
+        r.setNetwork(NetworkState.OFFLINE)
+        r.sendInstruction(site, "q-1", "Plus tard.", DeliveryMode.STANDARD, null, emptyList())
+        val report = r.localFile("f-rapport")!!
+        val before = snapshot(r, site)
+        // La révocation demande à la machine de retirer l'autorisation ; la
+        // machine reste dans la liste et ses données locales restent lisibles.
+        r.requestRevocation(Demo.STATION)
+        assertEquals("Brouillon", r.draft(site).first())
+        assertTrue(r.outbox.first().any { it.id == "q-1" })
+        assertTrue(report.exists())
+        assertEquals(before, snapshot(r, site))
     }
 }
