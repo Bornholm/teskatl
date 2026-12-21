@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -177,30 +178,63 @@ func (n *Node) Close() error {
 // maxSharedAddrs borne les adresses remises à un appareil (QR code).
 const maxSharedAddrs = 8
 
-// sharedAddrs rend les adresses à remettre à un appareil : circuits
-// d'abord, puis adresses routables, la boucle locale seulement à défaut.
+// sharedAddrs rend les adresses à remettre à un appareil, par ordre de
+// préférence : circuits, adresses de l'interface de la route par défaut
+// (le réseau local réel, plutôt que les ponts de conteneurs), adresses
+// publiques, autres adresses privées ; la boucle locale seulement à
+// défaut d'autre chose.
 func (n *Node) sharedAddrs() []string {
-	var circuit, routable, loop []string
-	for _, a := range n.tr.Addrs() {
+	return rankAddrs(n.tr.Addrs(), outboundIPs(), maxSharedAddrs)
+}
+
+func rankAddrs(addrs []string, preferred map[string]bool, max int) []string {
+	var groups [5][]string
+	for _, a := range addrs {
 		m, err := ma.NewMultiaddr(a)
 		if err != nil {
 			continue
 		}
+		ip, _ := manet.ToIP(m)
 		switch {
 		case strings.Contains(a, "/p2p-circuit"):
-			circuit = append(circuit, a)
+			groups[0] = append(groups[0], a)
+		case ip != nil && preferred[ip.String()]:
+			groups[1] = append(groups[1], a)
 		case manet.IsIPLoopback(m):
-			loop = append(loop, a)
+			groups[4] = append(groups[4], a)
+		case manet.IsPublicAddr(m):
+			groups[2] = append(groups[2], a)
 		default:
-			routable = append(routable, a)
+			groups[3] = append(groups[3], a)
 		}
 	}
-	out := append(circuit, routable...)
-	if len(out) == 0 {
-		out = loop
+	var out []string
+	for _, g := range groups[:4] {
+		out = append(out, g...)
 	}
-	if len(out) > maxSharedAddrs {
-		out = out[:maxSharedAddrs]
+	if len(out) == 0 {
+		out = groups[4]
+	}
+	if len(out) > max {
+		out = out[:max]
+	}
+	return out
+}
+
+// outboundIPs rend les adresses locales des routes par défaut, IPv4 et
+// IPv6. Une « connexion » UDP n'envoie rien : elle choisit seulement
+// l'adresse source.
+func outboundIPs() map[string]bool {
+	out := map[string]bool{}
+	for _, target := range []string{"192.0.2.1:9", "[2001:db8::1]:9"} {
+		c, err := net.Dial("udp", target)
+		if err != nil {
+			continue
+		}
+		if a, ok := c.LocalAddr().(*net.UDPAddr); ok {
+			out[a.IP.String()] = true
+		}
+		c.Close()
 	}
 	return out
 }

@@ -639,3 +639,21 @@ func TestThroughRelay(t *testing.T) {
 		t.Fatalf("état du relais : %+v", st.Relays)
 	}
 }
+
+func TestRankAddrs(t *testing.T) {
+	addrs := []string{
+		"/ip4/127.0.0.1/tcp/1/p2p/12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+		"/ip4/172.17.0.1/tcp/1/p2p/12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+		"/ip4/192.168.1.19/tcp/1/p2p/12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+		"/ip4/93.184.216.34/udp/1/quic-v1/p2p/12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+		"/ip4/198.51.100.1/tcp/2/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB/p2p-circuit/p2p/12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+	}
+	got := rankAddrs(addrs, map[string]bool{"192.168.1.19": true}, 3)
+	want := []string{addrs[4], addrs[2], addrs[3]}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("%v", got)
+	}
+	if got := rankAddrs(addrs[:1], nil, 3); len(got) != 1 {
+		t.Fatalf("boucle locale seule : %v", got)
+	}
+}
