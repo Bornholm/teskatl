@@ -8,6 +8,7 @@ import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.AttachmentSource
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.DeviceIdentity
+import org.teskatl.app.model.Failure
 import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.NetworkState
@@ -37,6 +38,10 @@ import org.teskatl.app.model.Transfer
  *   les données en cache (F-13).
  * - Les fonctions suspendues ne lèvent pas d'exception pour un refus
  *   fonctionnel : le résultat le décrit. Une exception signale une panne.
+ * - Un motif d'échec est un [Failure] : un code, jamais une phrase à
+ *   afficher. Les codes du contrat du démon (proto, Code*) passent tels
+ *   quels ; un code inconnu arrive en [Failure.Other] avec le message de la
+ *   machine, pour le diagnostic. L'interface traduit le code.
  * - Rien ici ne dépend d'un agent : l'agent d'une session et ses capacités
  *   sont des données (PF-09).
  */
@@ -216,5 +221,5 @@ interface TeskatlRepository {
 sealed interface RevocationResult {
     data object Confirmed : RevocationResult
     data object NotRequested : RevocationResult
-    data class NotConfirmed(val reason: String) : RevocationResult
+    data class NotConfirmed(val reason: Failure) : RevocationResult
 }

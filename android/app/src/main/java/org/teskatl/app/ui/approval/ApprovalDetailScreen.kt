@@ -26,6 +26,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.Duration
 import kotlinx.coroutines.launch
 import org.teskatl.app.R
+import org.teskatl.app.ui.failureText
 import org.teskatl.app.ui.Destination
 import org.teskatl.app.conversation.TimelineItem
 import org.teskatl.app.data.TeskatlRepository
@@ -143,7 +144,7 @@ fun ApprovalDetailScreen(
             }
             val reason = when (error) {
                 is ApprovalReplyResult.Rejected -> org.teskatl.app.ui.conversation.lateReason(error.effective, error.decider)
-                is ApprovalReplyResult.Failed -> error.reason
+                is ApprovalReplyResult.Failed -> failureText(error.reason)
                 else -> null
             }
             if (reason != null) Text(stringResource(R.string.approval_not_applied, reason), style = Teskatl.type.label, color = c.error)

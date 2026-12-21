@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.teskatl.app.R
+import org.teskatl.app.ui.failureText
 import org.teskatl.app.data.RevocationResult
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.ConnectionState
@@ -152,7 +153,7 @@ fun MachineSettingsScreen(
                         when (r) {
                             RevocationResult.Confirmed -> stringResource(R.string.revocation_confirmed)
                             RevocationResult.NotRequested -> stringResource(R.string.revocation_not_requested)
-                            is RevocationResult.NotConfirmed -> stringResource(R.string.revocation_not_confirmed, r.reason)
+                            is RevocationResult.NotConfirmed -> stringResource(R.string.revocation_not_confirmed, failureText(r.reason))
                         },
                         style = Teskatl.type.labelStrong, color = if (r == RevocationResult.Confirmed) c.primary else c.error,
                     )

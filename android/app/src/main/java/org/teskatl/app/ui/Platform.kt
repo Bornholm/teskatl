@@ -12,7 +12,7 @@ import org.teskatl.app.model.AttachmentSource
 
 // Lit le nom, la taille et le type d'un contenu partagé ou choisi.
 fun attachmentSource(context: Context, uri: Uri): AttachmentSource? = runCatching {
-    var name = uri.lastPathSegment ?: "fichier"
+    var name = uri.lastPathSegment ?: context.getString(org.teskatl.app.R.string.file_unnamed)
     var size = 0L
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
         if (c.moveToFirst()) {

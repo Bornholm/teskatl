@@ -5,8 +5,37 @@ import androidx.compose.ui.res.stringResource
 import org.teskatl.app.R
 import org.teskatl.app.model.Agent
 import org.teskatl.app.model.ConnectionState
+import org.teskatl.app.model.Failure
+import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.NetworkState
 import org.teskatl.app.model.SessionState
+
+// Texte d'un motif d'échec, dans la langue de l'interface. Un code inconnu
+// s'affiche avec le message brut de la machine, pour le diagnostic.
+@Composable
+fun failureText(f: Failure): String = when (f) {
+    is Failure.Known -> stringResource(failureRes(f.kind))
+    is Failure.Other -> stringResource(R.string.failure_other, f.code, f.message ?: "").trim()
+}
+
+fun failureRes(code: FailureCode): Int = when (code) {
+        FailureCode.BAD_REQUEST -> R.string.failure_bad_request
+        FailureCode.UNSUPPORTED_VERSION -> R.string.failure_unsupported_version
+        FailureCode.UNKNOWN_SESSION -> R.string.failure_unknown_session
+        FailureCode.AMBIGUOUS_SESSION -> R.string.failure_ambiguous_session
+        FailureCode.SESSION_ENDED -> R.string.failure_session_ended
+        FailureCode.SESSION_UNAVAILABLE -> R.string.failure_session_unavailable
+        FailureCode.CAPABILITY_MISSING -> R.string.failure_capability_missing
+        FailureCode.AGENT_REJECTED -> R.string.failure_agent_rejected
+        FailureCode.NOT_CONFIRMED -> R.string.failure_not_confirmed
+        FailureCode.LAGGING -> R.string.failure_lagging
+        FailureCode.COMMAND_TIMEOUT -> R.string.failure_command_timeout
+        FailureCode.INTERNAL -> R.string.failure_internal
+        FailureCode.MACHINE_UNREACHABLE -> R.string.failure_machine_unreachable
+        FailureCode.UNKNOWN_APPROVAL -> R.string.failure_unknown_approval
+        FailureCode.TURN_ENDED -> R.string.failure_turn_ended
+        FailureCode.FILE_TOO_LARGE -> R.string.failure_file_too_large
+}
 
 // Puce d'état d'une session : icône et libellé, jamais la couleur seule.
 @Composable

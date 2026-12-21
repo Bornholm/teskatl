@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.teskatl.app.R
+import org.teskatl.app.ui.failureText
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.Machine
@@ -155,7 +156,7 @@ private fun QueueCard(e: QueueEntry, onDelete: (String) -> Unit) {
                 Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (cmd.undeliverable) {
                         Icon(TkIcons.Warning, null, Modifier.size(14.dp), tint = c.error)
-                        Text(cmd.failure ?: stringResource(R.string.queue_undeliverable), style = Teskatl.type.labelStrong, color = c.error)
+                        Text(cmd.failure?.let { failureText(it) } ?: stringResource(R.string.queue_undeliverable), style = Teskatl.type.labelStrong, color = c.error)
                     } else {
                         Icon(TkIcons.Hourglass, null, Modifier.size(14.dp), tint = c.onSurfaceVariant)
                         Text("${stringResource(R.string.cmd_queued)} · ${queueDetail(e)}", style = Teskatl.type.label, color = c.onSurfaceVariant)

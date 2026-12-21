@@ -3,6 +3,8 @@ package org.teskatl.app.data
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
+import org.teskatl.app.model.Failure
+import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.Agent
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
@@ -297,7 +299,7 @@ object Demo {
             )
             commands += OutgoingCommand(
                 "c-bk-3", SERVER, "s-backups-08d3", "Ouvre une demande de fusion.", DeliveryMode.STANDARD,
-                state = CommandState.FAILED, createdAt = at(13, 5), failure = "Rejeté par la machine : session occupée.",
+                state = CommandState.FAILED, createdAt = at(13, 5), failure = Failure.Known(FailureCode.AGENT_REJECTED, "session busy"),
             )
         }
         session(SERVER, "s-backups-08d3", PI, FULL, "~/srv/sauvegardes", SessionState.IDLE, at(13, 5), backups)
@@ -314,7 +316,7 @@ object Demo {
         session(SERVER, "s-archives-5f61", PI, FULL, "~/srv/archives", SessionState.ENDED, at(16, 50, daysAgo = 1), archives, endedAt = at(16, 50, daysAgo = 1))
         commands += OutgoingCommand(
             "c-arch-1", SERVER, "s-archives-5f61", "Liste les sauvegardes de plus de 30 jours.", DeliveryMode.STANDARD,
-            state = CommandState.QUEUED, createdAt = at(16, 44), failure = "Non distribuable : session terminée", undeliverable = true,
+            state = CommandState.QUEUED, createdAt = at(16, 44), failure = Failure.Known(FailureCode.SESSION_ENDED), undeliverable = true,
         )
 
         // --- Portable, en reconnexion : sessions en cache.

@@ -284,12 +284,69 @@ data class ApprovalRequest(
     val decidedAt: Instant? = null,
 )
 
+// --- Motifs d'échec ---------------------------------------------------------
+
+// Codes d'échec connus du téléphone. Les premiers sont les codes stables du
+// contrat du démon (proto/model.go, Code*), même nom sur le fil. Les
+// suivants sont constatés par le téléphone lui-même, ou propres à un
+// échange que le contrat ne couvre pas encore ; ils gardent la même forme
+// pour pouvoir y entrer tels quels.
+enum class FailureCode(val wire: String) {
+    BAD_REQUEST("bad_request"),
+    UNSUPPORTED_VERSION("unsupported_version"),
+    UNKNOWN_SESSION("unknown_session"),
+    AMBIGUOUS_SESSION("ambiguous_session"),
+    SESSION_ENDED("session_ended"),
+    SESSION_UNAVAILABLE("session_unavailable"),
+    CAPABILITY_MISSING("capability_missing"),
+    AGENT_REJECTED("agent_rejected"),
+    NOT_CONFIRMED("not_confirmed"),
+    LAGGING("lagging"),
+    COMMAND_TIMEOUT("command_timeout"),
+    INTERNAL("internal"),
+
+    // La machine ne répond pas, ou le téléphone est hors ligne.
+    MACHINE_UNREACHABLE("machine_unreachable"),
+    // La demande d'approbation n'existe pas sur la machine.
+    UNKNOWN_APPROVAL("unknown_approval"),
+    // Le tour visé par une interruption est déjà terminé.
+    TURN_ENDED("turn_ended"),
+    // Le fichier dépasse la taille acceptée par la machine.
+    FILE_TOO_LARGE("file_too_large"),
+    ;
+
+    companion object {
+        private val byWire = entries.associateBy { it.wire }
+        fun of(wire: String): FailureCode? = byWire[wire]
+    }
+}
+
+// Failure est le motif d'un échec. Il porte un code, jamais de prose à
+// afficher : l'interface le traduit. Le message de la machine, quand il y
+// en a un, sert au diagnostic.
+sealed interface Failure {
+    val code: String
+    val message: String?
+
+    data class Known(val kind: FailureCode, override val message: String? = null) : Failure {
+        override val code get() = kind.wire
+    }
+
+    // Code que ce téléphone ne connaît pas : gardé brut, avec le message.
+    data class Other(override val code: String, override val message: String?) : Failure
+
+    companion object {
+        fun of(code: String, message: String? = null): Failure =
+            FailureCode.of(code)?.let { Known(it, message) } ?: Other(code, message)
+    }
+}
+
 // Résultat d'une réponse à une demande d'approbation.
 sealed interface ApprovalReplyResult {
     data class Applied(val state: ApprovalState) : ApprovalReplyResult
     // Décision tardive : la demande était déjà terminale (F11-13).
     data class Rejected(val effective: ApprovalState, val decider: Decider?) : ApprovalReplyResult
-    data class Failed(val reason: String) : ApprovalReplyResult
+    data class Failed(val reason: Failure) : ApprovalReplyResult
 }
 
 // --- Commandes sortantes (13.8, 10.3) --------------------------------------
@@ -312,7 +369,7 @@ data class OutgoingCommand(
     val state: CommandState,
     val createdAt: Instant,
     // Motif d'échec ou d'impossibilité de distribution.
-    val failure: String? = null,
+    val failure: Failure? = null,
     // Vrai si la session visée est terminée : la commande ne partira jamais.
     val undeliverable: Boolean = false,
 ) {
@@ -321,7 +378,7 @@ data class OutgoingCommand(
 
 sealed interface InterruptResult {
     data object Requested : InterruptResult
-    data class Refused(val reason: String) : InterruptResult
+    data class Refused(val reason: Failure) : InterruptResult
 }
 
 // --- Transferts (13.9, 10.5) -----------------------------------------------
@@ -344,7 +401,8 @@ data class Transfer(
     val state: TransferState,
     // Avancement entre 0 et 1, pendant un transfert.
     val progress: Float = 0f,
-    val failure: String? = null,
+    // Motif d'un transfert refusé ou échoué.
+    val failure: Failure? = null,
     val createdAt: Instant,
     // Vrai si le fichier dépasse le seuil de téléchargement automatique et
     // attend une action de l'utilisateur (F15-08).

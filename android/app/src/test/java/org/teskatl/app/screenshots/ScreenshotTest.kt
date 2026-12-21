@@ -10,6 +10,8 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.teskatl.app.data.Demo
+import org.teskatl.app.model.Failure
+import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.Capability
 import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.NetworkState
@@ -142,7 +144,7 @@ class ScreenshotTest {
             attachments = listOf(
                 upload("u1", "capture-accueil.png", 482_000, "image/png", TransferState.VERIFIED, 1f),
                 upload("u2", "maquette-v2.pdf", 3_400_000, "application/pdf", TransferState.IN_PROGRESS, 0.62f),
-                upload("u3", "journal-build.zip", 48_000_000, "application/zip", TransferState.FAILED, 0f, "Refusé : dépasse la taille maximale de 25 Mo"),
+                upload("u3", "journal-build.zip", 48_000_000, "application/zip", TransferState.FAILED, 0f, Failure.Known(FailureCode.FILE_TOO_LARGE)),
             ),
         ),
     )
@@ -233,6 +235,6 @@ class ScreenshotTest {
         )
     }
 
-    private fun upload(id: String, name: String, size: Long, mime: String, state: TransferState, progress: Float, failure: String? = null) =
+    private fun upload(id: String, name: String, size: Long, mime: String, state: TransferState, progress: Float, failure: Failure? = null) =
         Transfer(id, TransferDirection.TO_AGENT, Demo.STATION, SITE.sessionId, name, size, mime, state = state, progress = progress, failure = failure, createdAt = now)
 }

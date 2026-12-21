@@ -391,4 +391,22 @@
         <item quantity="other">Full output, %1$d lines</item>
     </plurals>
     <string name="hint_no_turn_instruction_wait">This session accepts no instruction during a turn. Wait for the turn to end.</string>
+    <string name="failure_bad_request">The machine did not understand the request.</string>
+    <string name="failure_unsupported_version">The Teskatl version on the machine is not compatible with this app.</string>
+    <string name="failure_unknown_session">The machine does not know this session.</string>
+    <string name="failure_ambiguous_session">Several sessions match on the machine.</string>
+    <string name="failure_session_ended">Undeliverable: session ended</string>
+    <string name="failure_session_unavailable">The session is unavailable: the agent is disconnected.</string>
+    <string name="failure_capability_missing">The agent of this session does not support this action.</string>
+    <string name="failure_agent_rejected">The agent rejected the instruction.</string>
+    <string name="failure_not_confirmed">The agent did not confirm receipt. The instruction may still be processed.</string>
+    <string name="failure_lagging">This phone fell too far behind the session. Reopen the conversation.</string>
+    <string name="failure_command_timeout">The machine did not answer in time. The instruction may still be processed.</string>
+    <string name="failure_internal">Internal error on the machine.</string>
+    <string name="failure_machine_unreachable">The machine cannot be reached.</string>
+    <string name="failure_unknown_approval">The machine does not know this request.</string>
+    <string name="failure_turn_ended">The targeted turn has already ended.</string>
+    <string name="failure_file_too_large">Refused: exceeds the maximum size accepted by the machine</string>
+    <string name="failure_other">Failure (%1$s) %2$s</string>
+    <string name="file_unnamed">file</string>
 </resources>

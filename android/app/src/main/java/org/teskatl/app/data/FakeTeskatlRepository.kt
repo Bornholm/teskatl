@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.teskatl.app.model.Failure
+import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.ApprovalDecision
 import org.teskatl.app.model.ApprovalReplyResult
 import org.teskatl.app.model.ApprovalRequest
@@ -174,7 +176,7 @@ class FakeTeskatlRepository(
         return if (m.connection.isConnected && networkState.value == NetworkState.ONLINE) {
             RevocationResult.Confirmed
         } else {
-            RevocationResult.NotConfirmed("La machine n'est pas joignable.")
+            RevocationResult.NotConfirmed(UNREACHABLE)
         }
     }
 
@@ -313,7 +315,7 @@ class FakeTeskatlRepository(
         )
         val session = sessionState.value[ref]
         if (session == null || session.state == SessionState.ENDED) {
-            commandState.update { it + cmd.copy(state = CommandState.FAILED, failure = "Non distribuable : session terminée", undeliverable = true) }
+            commandState.update { it + cmd.copy(state = CommandState.FAILED, failure = Failure.Known(FailureCode.SESSION_ENDED), undeliverable = true) }
             return cmd
         }
         commandState.update { it + cmd }
@@ -347,7 +349,7 @@ class FakeTeskatlRepository(
             // Mise à la suite : acceptée quand le tour en cours se termine.
             sessionState.first { it[cmd.ref]?.state == SessionState.IDLE || it[cmd.ref]?.state == SessionState.ENDED }
             if (sessionState.value[cmd.ref]?.state == SessionState.ENDED) {
-                updateCommand(id) { it.copy(state = CommandState.FAILED, failure = "Session terminée avant la remise.") }
+                updateCommand(id) { it.copy(state = CommandState.FAILED, failure = Failure.Known(FailureCode.SESSION_ENDED)) }
                 return
             }
         }
@@ -406,7 +408,7 @@ class FakeTeskatlRepository(
         for (c in queued.sortedBy { it.createdAt }) {
             val s = sessionState.value[c.ref]
             if (s == null || s.state == SessionState.ENDED) {
-                updateCommand(c.id) { it.copy(undeliverable = true, failure = "Non distribuable : session terminée") }
+                updateCommand(c.id) { it.copy(undeliverable = true, failure = Failure.Known(FailureCode.SESSION_ENDED)) }
                 continue
             }
             if (!canDeliver(c.ref)) continue
@@ -416,8 +418,8 @@ class FakeTeskatlRepository(
     }
 
     override suspend fun interrupt(ref: SessionRef, turnId: String): InterruptResult {
-        if (!canDeliver(ref)) return InterruptResult.Refused("La machine n'est pas joignable.")
-        if (currentTurn(ref) != turnId) return InterruptResult.Refused("Le tour visé est déjà terminé.")
+        if (!canDeliver(ref)) return InterruptResult.Refused(UNREACHABLE)
+        if (currentTurn(ref) != turnId) return InterruptResult.Refused(Failure.Known(FailureCode.TURN_ENDED))
         interrupting.update { it + ref }
         scope.launch {
             delay(800)
@@ -468,10 +470,10 @@ class FakeTeskatlRepository(
     override suspend fun replyApproval(machineId: String, approvalId: String, decision: ApprovalDecision): ApprovalReplyResult {
         val entry = journals.entries.firstOrNull { (ref, j) ->
             ref.machineId == machineId && j.value.any { it is SessionEvent.ApprovalRequested && it.request.id == approvalId }
-        } ?: return ApprovalReplyResult.Failed("Demande inconnue.")
+        } ?: return ApprovalReplyResult.Failed(Failure.Known(FailureCode.UNKNOWN_APPROVAL))
         val ref = entry.key
         resolution(entry.value.value, approvalId)?.let { return ApprovalReplyResult.Rejected(it.first, it.second) }
-        if (!canDeliver(ref)) return ApprovalReplyResult.Failed("La machine n'est pas joignable.")
+        if (!canDeliver(ref)) return ApprovalReplyResult.Failed(UNREACHABLE)
         delay(400)
         resolution(journal(ref).value, approvalId)?.let { return ApprovalReplyResult.Rejected(it.first, it.second) }
         val request = pendingIn(journal(ref).value).first { it.id == approvalId }
@@ -581,8 +583,8 @@ class FakeTeskatlRepository(
             source.name, source.size, source.mimeType, state = TransferState.IN_PROGRESS, createdAt = clock(),
         )
         val refused = when {
-            source.size > MAX_UPLOAD -> "Refusé : dépasse la taille maximale de 25 Mo"
-            sessionState.value[ref]?.state == SessionState.ENDED -> "Refusé : session terminée"
+            source.size > MAX_UPLOAD -> Failure.Known(FailureCode.FILE_TOO_LARGE)
+            sessionState.value[ref]?.state == SessionState.ENDED -> Failure.Known(FailureCode.SESSION_ENDED)
             else -> null
         }
         val created = if (refused != null) t.copy(state = TransferState.FAILED, failure = refused) else t
@@ -673,6 +675,7 @@ class FakeTeskatlRepository(
         const val PAIRING_CODE = "482-cactus-violon-sable"
         const val MAX_ATTEMPTS = 3
         const val MAX_UPLOAD = 25L * 1000 * 1000
+        private val UNREACHABLE = Failure.Known(FailureCode.MACHINE_UNREACHABLE)
 
         private val CONSOLE_REPLY = """
             La fonction est en place. J'ajoute maintenant les tests du module :

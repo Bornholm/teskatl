@@ -396,4 +396,22 @@
         <item quantity="other">Sortie complète, %1$d lignes</item>
     </plurals>
     <string name="hint_no_turn_instruction_wait">Cette session n\'accepte pas d\'instruction pendant un tour. Attendez la fin du tour.</string>
+    <string name="failure_bad_request">La machine n\'a pas compris la demande.</string>
+    <string name="failure_unsupported_version">La version de Teskatl sur la machine n\'est pas compatible avec cette application.</string>
+    <string name="failure_unknown_session">La machine ne connaît pas cette session.</string>
+    <string name="failure_ambiguous_session">Plusieurs sessions correspondent sur la machine.</string>
+    <string name="failure_session_ended">Non distribuable : session terminée</string>
+    <string name="failure_session_unavailable">La session n\'est pas disponible : l\'agent est déconnecté.</string>
+    <string name="failure_capability_missing">L\'agent de cette session ne prend pas en charge cette action.</string>
+    <string name="failure_agent_rejected">L\'agent a refusé l\'instruction.</string>
+    <string name="failure_not_confirmed">L\'agent n\'a pas confirmé la prise en compte. L\'instruction peut encore être traitée.</string>
+    <string name="failure_lagging">Le téléphone a pris trop de retard sur la session. Rouvrez la conversation.</string>
+    <string name="failure_command_timeout">La machine n\'a pas répondu à temps. L\'instruction peut encore être traitée.</string>
+    <string name="failure_internal">Erreur interne de la machine.</string>
+    <string name="failure_machine_unreachable">La machine n\'est pas joignable.</string>
+    <string name="failure_unknown_approval">La machine ne connaît pas cette demande.</string>
+    <string name="failure_turn_ended">Le tour visé est déjà terminé.</string>
+    <string name="failure_file_too_large">Refusé : dépasse la taille maximale acceptée par la machine</string>
+    <string name="failure_other">Échec (%1$s) %2$s</string>
+    <string name="file_unnamed">fichier</string>
 </resources>

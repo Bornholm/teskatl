@@ -51,6 +51,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.time.Duration
 import org.teskatl.app.R
+import org.teskatl.app.ui.failureText
 import org.teskatl.app.conversation.TimelineItem
 import org.teskatl.app.markdown.MarkdownView
 import org.teskatl.app.model.ApprovalRequest
@@ -147,10 +148,10 @@ fun UserMessageView(
         }
         if (cmd != null) {
             val note = when {
-                cmd.undeliverable -> cmd.failure ?: stringResource(R.string.cmd_undeliverable)
+                cmd.undeliverable -> cmd.failure?.let { failureText(it) } ?: stringResource(R.string.cmd_undeliverable)
                 cmd.state == CommandState.QUEUED -> stringResource(if (offline) R.string.cmd_queued_note_offline else R.string.cmd_queued_note)
                 cmd.state == CommandState.UNKNOWN -> stringResource(R.string.cmd_unknown_note)
-                cmd.state == CommandState.FAILED -> cmd.failure ?: stringResource(R.string.cmd_failed_note)
+                cmd.state == CommandState.FAILED -> cmd.failure?.let { failureText(it) } ?: stringResource(R.string.cmd_failed_note)
                 cmd.state == CommandState.RECEIVED_BY_MACHINE && cmd.mode == DeliveryMode.FOLLOW_UP -> stringResource(R.string.cmd_follow_up_note)
                 cmd.state == CommandState.RECEIVED_BY_MACHINE && cmd.mode == DeliveryMode.STEER -> stringResource(R.string.cmd_steer_note)
                 else -> null
@@ -423,7 +424,7 @@ fun FileEntry(
             t.awaitingUser -> Look(stringResource(R.string.file_waiting_threshold, fileSize(autoLimit)), TkIcons.Hourglass, c.attention)
             t.state == TransferState.PROPOSED -> Look(stringResource(R.string.file_proposed), TkIcons.Hourglass, c.onSurfaceVariant)
             t.state == TransferState.EXPIRED -> Look(stringResource(R.string.file_expired), TkIcons.Clock, c.onSurfaceVariant)
-            t.state == TransferState.FAILED -> Look(t.failure ?: stringResource(R.string.file_failed), TkIcons.Warning, c.error)
+            t.state == TransferState.FAILED -> Look(t.failure?.let { failureText(it) } ?: stringResource(R.string.file_failed), TkIcons.Warning, c.error)
             else -> null
         }
         if (status != null) {

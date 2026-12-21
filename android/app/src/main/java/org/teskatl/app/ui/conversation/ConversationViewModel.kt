@@ -134,7 +134,7 @@ fun composerModel(
 // Message temporaire affiché en bas de la conversation.
 sealed interface UiMessage {
     data class LateDecision(val effective: ApprovalState, val decider: Decider?) : UiMessage
-    data class Error(val reason: String) : UiMessage
+    data class Error(val reason: org.teskatl.app.model.Failure) : UiMessage
     data object Copied : UiMessage
 }
 

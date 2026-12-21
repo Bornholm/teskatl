@@ -61,6 +61,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.Duration
 import kotlinx.coroutines.launch
 import org.teskatl.app.R
+import org.teskatl.app.ui.failureText
 import org.teskatl.app.conversation.TimelineItem
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.ApprovalDecision
@@ -371,7 +372,7 @@ private fun Snack(m: UiMessage, onDismiss: () -> Unit, modifier: Modifier) {
     val c = Teskatl.colors
     val text = when (m) {
         UiMessage.Copied -> stringResource(R.string.copied)
-        is UiMessage.Error -> m.reason
+        is UiMessage.Error -> failureText(m.reason)
         is UiMessage.LateDecision -> stringResource(R.string.late_decision, lateReason(m.effective, m.decider))
     }
     Row(
@@ -598,7 +599,7 @@ private fun AttachmentRow(t: Transfer, onRemove: (String) -> Unit) {
             )
             val (icon, label, color) = when (t.state) {
                 TransferState.VERIFIED -> Triple(TkIcons.Check, stringResource(R.string.attachment_verified), c.primary)
-                TransferState.FAILED -> Triple(TkIcons.Warning, t.failure ?: stringResource(R.string.file_failed), c.error)
+                TransferState.FAILED -> Triple(TkIcons.Warning, t.failure?.let { failureText(it) } ?: stringResource(R.string.file_failed), c.error)
                 else -> Triple(TkIcons.Spinner, stringResource(R.string.attachment_sending, (t.progress * 100).toInt()), c.onSurfaceVariant)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
