@@ -18,6 +18,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { DeltaCoalescer } from "./src/coalesce.ts";
 import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "./src/connection.ts";
 import { PromptHandler } from "./src/prompts.ts";
 import { Capabilities, PROTOCOL_VERSIONS, type ByeReason, type Event, type Hello, type Link } from "./src/protocol.ts";
@@ -68,6 +69,7 @@ class Runtime {
 	readonly translator: Translator;
 	readonly prompts: PromptHandler;
 	private readonly link: DaemonLink;
+	private readonly deltas: DeltaCoalescer;
 	private readonly pi: ExtensionAPI;
 	private ctx: ExtensionContext;
 	private readonly startLink: Link | undefined;
@@ -89,6 +91,7 @@ class Runtime {
 			onStatus: (s, detail) => this.showStatus(s, detail),
 			log,
 		});
+		this.deltas = new DeltaCoalescer((ev) => this.link.event(ev));
 		this.prompts = new PromptHandler({
 			sendAck: (ack) => this.link.send(ack),
 			agent: { sendUserMessage: (content, options) => this.pi.sendUserMessage(content, options) },
@@ -139,7 +142,7 @@ class Runtime {
 	}
 
 	emit(events: Event[]): void {
-		for (const ev of events) this.link.event(ev);
+		for (const ev of events) this.deltas.push(ev);
 	}
 
 	private model(): string | undefined {
@@ -203,6 +206,7 @@ class Runtime {
 	}
 
 	async shutdown(reason: string): Promise<void> {
+		this.deltas.flush();
 		this.prompts.dispose();
 		const sm = this.ctx.sessionManager;
 		try {
