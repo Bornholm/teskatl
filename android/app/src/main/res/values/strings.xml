@@ -224,7 +224,7 @@
     <string name="files_empty">Aucun fichier reçu dans cette session.</string>
     <string name="files_title">Fichiers reçus</string>
     <string name="forget_also_revoke">Demander aussi à la machine de révoquer ce téléphone</string>
-    <string name="forget_body">L\'historique et les fichiers reçus de cette machine seront supprimés de ce téléphone. Cette action est irréversible.</string>
+    <string name="forget_body">L\'historique, les fichiers reçus et les brouillons de cette machine seront supprimés de ce téléphone. Cette action est irréversible.</string>
     <string name="forget_confirm">Oublier</string>
     <string name="forget_help">Retire la machine et ses données de ce téléphone.</string>
     <string name="forget_title">Oublier %1$s ?</string>
@@ -372,8 +372,8 @@
     <string name="unavailable_body">La session n\'est pas terminée. Vous pouvez préparer une instruction : elle sera mise en file et partira si la session revient.</string>
     <string name="version">Version</string>
     <plurals name="forget_body_queued">
-        <item quantity="one">L\'historique, les fichiers reçus et l\'instruction en file pour cette machine seront supprimés de ce téléphone. Cette action est irréversible.</item>
-        <item quantity="other">L\'historique, les fichiers reçus et les %1$d instructions en file pour cette machine seront supprimés de ce téléphone. Cette action est irréversible.</item>
+        <item quantity="one">L\'historique, les fichiers reçus, les brouillons et l\'instruction en file pour cette machine seront supprimés de ce téléphone. Cette action est irréversible.</item>
+        <item quantity="other">L\'historique, les fichiers reçus, les brouillons et les %1$d instructions en file pour cette machine seront supprimés de ce téléphone. Cette action est irréversible.</item>
     </plurals>
     <plurals name="new_events">
         <item quantity="one">%1$d nouvel événement</item>

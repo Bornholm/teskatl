@@ -207,7 +207,7 @@
     <string name="files_empty">No file received in this session.</string>
     <string name="files_title">Received files</string>
     <string name="forget_also_revoke">Also ask the machine to revoke this phone</string>
-    <string name="forget_body">The history and received files of this machine will be deleted from this phone. This cannot be undone.</string>
+    <string name="forget_body">The history, received files and drafts of this machine will be deleted from this phone. This cannot be undone.</string>
     <string name="forget_confirm">Forget</string>
     <string name="forget_help">Removes the machine and its data from this phone.</string>
     <string name="forget_title">Forget %1$s?</string>
@@ -367,8 +367,8 @@
         <item quantity="other">%1$d sessions</item>
     </plurals>
     <plurals name="forget_body_queued">
-        <item quantity="one">The history, received files and the queued instruction for this machine will be deleted from this phone. This cannot be undone.</item>
-        <item quantity="other">The history, received files and the %1$d queued instructions for this machine will be deleted from this phone. This cannot be undone.</item>
+        <item quantity="one">The history, received files, drafts and the queued instruction for this machine will be deleted from this phone. This cannot be undone.</item>
+        <item quantity="other">The history, received files, drafts and the %1$d queued instructions for this machine will be deleted from this phone. This cannot be undone.</item>
     </plurals>
     <plurals name="new_events">
         <item quantity="one">%1$d new event</item>
