@@ -414,4 +414,7 @@
     <string name="failure_file_too_large">Refusé : dépasse la taille maximale acceptée par la machine</string>
     <string name="failure_other">Échec (%1$s) %2$s</string>
     <string name="file_unnamed">fichier</string>
+    <string name="time_today_bare">aujourd\'hui %1$s</string>
+    <string name="time_yesterday_bare">hier %1$s</string>
+    <string name="time_date_bare">%1$s %2$s</string>
 </resources>

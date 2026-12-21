@@ -409,4 +409,7 @@
     <string name="failure_file_too_large">Refused: exceeds the maximum size accepted by the machine</string>
     <string name="failure_other">Failure (%1$s) %2$s</string>
     <string name="file_unnamed">file</string>
+    <string name="time_today_bare">today %1$s</string>
+    <string name="time_yesterday_bare">yesterday %1$s</string>
+    <string name="time_date_bare">%1$s %2$s</string>
 </resources>

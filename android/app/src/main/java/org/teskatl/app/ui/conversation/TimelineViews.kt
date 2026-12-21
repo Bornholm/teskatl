@@ -75,6 +75,7 @@ import org.teskatl.app.ui.TextAction
 import org.teskatl.app.ui.TkIcons
 import org.teskatl.app.ui.atTime
 import org.teskatl.app.ui.dayTime
+import org.teskatl.app.ui.gapTime
 import org.teskatl.app.ui.duration
 import org.teskatl.app.ui.eventTime
 import org.teskatl.app.ui.fileSize
@@ -514,9 +515,6 @@ fun GapView(item: TimelineItem.Gap) {
     }
 }
 
-// « hier 22:10 », « aujourd'hui 08:30 ».
-@Composable
-private fun gapTime(at: java.time.Instant): String = dayTime(at).replace(" à ", " ")
 
 @Composable
 fun HistoryStartView() = LabeledDivider(stringResource(R.string.history_start), TkIcons.Clock)

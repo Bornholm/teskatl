@@ -105,6 +105,20 @@ fun dayTime(at: Instant): String {
     }
 }
 
+// Jour et heure sans préposition, pour une borne : « hier 22:10 »,
+// « aujourd'hui 08:30 », « 19 déc. 09:15 ».
+@Composable
+fun gapTime(at: Instant): String {
+    val zone = LocalZone.current
+    val today = LocalNow.current.atZone(zone).toLocalDate()
+    val day = at.atZone(zone).toLocalDate()
+    return when {
+        day == today -> stringResource(R.string.time_today_bare, hhmm(at))
+        day == today.minusDays(1) -> stringResource(R.string.time_yesterday_bare, hhmm(at))
+        else -> stringResource(R.string.time_date_bare, shortDate(at), hhmm(at))
+    }
+}
+
 // Moment d'un fichier : « à 14:31 », « hier à 18:04 », « le 18 déc. ».
 @Composable
 fun eventTimeAt(at: Instant): String {
