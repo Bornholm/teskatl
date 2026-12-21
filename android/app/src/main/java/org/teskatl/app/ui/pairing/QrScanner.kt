@@ -22,6 +22,7 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -32,7 +33,6 @@ fun QrScanner(modifier: Modifier, onCode: (String) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val done = remember { AtomicBoolean(false) }
-    val executor = remember { Executors.newSingleThreadExecutor() }
     val reader = remember {
         MultiFormatReader().apply {
             setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE), DecodeHintType.TRY_HARDER to true))
@@ -40,30 +40,54 @@ fun QrScanner(modifier: Modifier, onCode: (String) -> Unit) {
     }
     val view = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
     DisposableEffect(owner) {
+        // L'exécuteur appartient à ce passage de l'effet : un changement de
+        // cycle de vie en crée un neuf, au lieu de réutiliser un arrêté.
+        val session = ScanSession()
         val future = ProcessCameraProvider.getInstance(context)
-        future.addListener({
-            val provider = future.get()
-            val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-            val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-            analysis.setAnalyzer(executor) { image ->
-                decode(image, reader)?.let {
-                    if (done.compareAndSet(false, true)) ContextCompat.getMainExecutor(context).execute { onCode(it) }
-                }
+        val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
+        val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+        analysis.setAnalyzer(session.executor) { image ->
+            decode(image, reader)?.let {
+                if (done.compareAndSet(false, true)) ContextCompat.getMainExecutor(context).execute { onCode(it) }
             }
-            try {
-                provider.unbindAll()
-                provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-            } catch (e: Exception) {
-                Log.w("teskatl", "caméra indisponible", e)
+        }
+        future.addListener({
+            session.bind {
+                try {
+                    future.get().bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                } catch (e: Exception) {
+                    Log.w("teskatl", "caméra indisponible", e)
+                }
             }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
-            runCatching { future.get().unbindAll() }
-            executor.shutdown()
+            analysis.clearAnalyzer()
+            if (future.isDone) runCatching { future.get().unbind(preview, analysis) }
+            session.close()
         }
     }
     CameraFrame(modifier) {
         AndroidView({ view }, Modifier.fillMaxSize())
+    }
+}
+
+// Un passage de l'effet de la caméra : son exécuteur d'analyse, et la
+// liaison de la caméra, refusée une fois le passage terminé (le fournisseur
+// peut répondre après).
+internal class ScanSession {
+    val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private var closed = false
+
+    // Exécute [block] si le passage est encore ouvert ; à appeler sur le fil principal.
+    fun bind(block: () -> Unit): Boolean {
+        if (closed) return false
+        block()
+        return true
+    }
+
+    fun close() {
+        closed = true
+        executor.shutdown()
     }
 }
 
