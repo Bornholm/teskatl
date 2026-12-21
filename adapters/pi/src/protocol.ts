@@ -106,10 +106,10 @@ export interface CommandAck {
 
 export type ByeReason = "closed" | "new" | "resume" | "fork" | "reload";
 
+/** Fin de session : le motif seul. Le lien voyage dans le hello suivant. */
 export interface Bye {
 	type: "bye";
 	reason: ByeReason;
-	link?: Link;
 }
 
 export type Outgoing = Hello | EventMsg | CommandAck | Bye;

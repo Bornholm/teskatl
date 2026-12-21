@@ -92,11 +92,11 @@ type History struct {
 	Events []Event `json:"events"`
 }
 
-// Bye annonce le départ d'un adaptateur, avec son motif.
+// Bye annonce le départ d'un adaptateur, avec son seul motif. Le lien vers
+// la session qui suit voyage dans le hello de celle-ci (Hello.Link), seul
+// moment où le démon connaît les deux sessions.
 type Bye struct {
 	Reason string `json:"reason"`
-	// Link annonce la session qui suit, quand l'agent la connaît déjà.
-	Link *Link `json:"link,omitempty"`
 }
 
 // Prompt est une instruction. Un client la vise sur une session ; le démon

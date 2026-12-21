@@ -57,7 +57,7 @@ var samples = []struct {
 	{"event_turn_ended", &EventMsg{Event: Event{Kind: EventTurnEnded, TurnID: "t1", StopReason: StopEndTurn}}},
 	{"event_history_gap", &EventMsg{Event: Event{Kind: EventHistoryGap, Missing: 12}}},
 	{"history", &History{Events: []Event{{Kind: EventMessageEnded, MessageID: "h1", Role: RoleUser, Content: TextContent("avant")}}}},
-	{"bye", &Bye{Reason: EndFork, Link: &Link{Relation: RelationForks, AgentSessionID: "f00d"}}},
+	{"bye", &Bye{Reason: EndFork}},
 	{"prompt", &Prompt{
 		CommandID: "cmd-1", SessionID: "a1b2c3d4e5f6", Delivery: DeliverySteer,
 		Content: []Content{{Type: ContentText, Text: "Regarde ça"}, {Type: ContentImage, Data: "iVBORw0KGgo=", MimeType: "image/png"}},
@@ -194,5 +194,13 @@ func TestEmptyMessage(t *testing.T) {
 	}
 	if string(b) != `{"type":"history","events":null}` {
 		t.Fatalf("got %s", b)
+	}
+}
+
+// Le départ d'un adaptateur ne porte que son motif (SPEC 14.2) : un champ
+// que le démon ne lirait pas n'a pas sa place dans le contrat.
+func TestByeCarriesOnlyReason(t *testing.T) {
+	if n := reflect.TypeOf(Bye{}).NumField(); n != 1 {
+		t.Fatalf("Bye a %d champs, seul le motif est attendu", n)
 	}
 }
