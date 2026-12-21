@@ -277,7 +277,9 @@ private fun ReadOnlyFooter(link: Link) {
         Modifier.fillMaxWidth().background(c.surfaceContainer).padding(16.dp).semantics(mergeDescendants = true) {},
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(if (link == Link.DENIED) TkIcons.Lock else TkIcons.Lock, null, Modifier.size(20.dp), tint = c.onSurfaceVariant)
+        // Même cadenas dans les deux cas, comme les maquettes : le texte dit
+        // pourquoi la saisie est fermée.
+        Icon(TkIcons.Lock, null, Modifier.size(20.dp), tint = c.onSurfaceVariant)
         Text(
             stringResource(if (link == Link.DENIED) R.string.readonly_denied else R.string.readonly_ended),
             style = Teskatl.type.body, color = c.onSurfaceVariant,
