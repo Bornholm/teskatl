@@ -229,8 +229,9 @@ func TestEndThenNewSessionLinked(t *testing.T) {
 	if resumed || s3.ID == s1.ID {
 		t.Fatal("session terminée rouverte")
 	}
-	if s3.Link != nil {
-		t.Fatal("lien inattendu")
+	// La nouvelle session reprend la conversation de la session terminée.
+	if s3.Link == nil || s3.Link.Relation != proto.RelationResumes || s3.Link.SessionID != s1.ID {
+		t.Fatalf("lien %+v", s3.Link)
 	}
 }
 
