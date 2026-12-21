@@ -1,0 +1,1 @@
+{"type":"command_ack","command_id":"cmd-5","session_id":"a1b2c3d4e5f6","status":"rejected","code":"approval_resolved","message":"la demande est déjà tranchée","resolution":{"outcome":"expired","decided_by":{"kind":"expiry"}}}

@@ -3,7 +3,7 @@
 // part, entre un client local (le CLI) et le démon d'autre part.
 //
 // Le contrat n'emploie que le vocabulaire du modèle commun : session, tour,
-// message, appel d'outil, état. Aucun nom propre à un agent n'y figure ; ce
+// message, appel d'outil, demande d'approbation, état. Aucun nom propre à un agent n'y figure ; ce
 // qui n'a pas d'équivalent voyage dans le champ Extra, sous une clé au nom
 // de l'agent, et tout lecteur peut l'ignorer.
 //
@@ -30,7 +30,8 @@
 // L'adaptateur envoie ensuite des "event" (un événement du modèle commun),
 // des "history" (événements antérieurs au raccordement), des "command_ack"
 // (acceptation ou rejet d'une commande) et termine par "bye" avec un motif.
-// Le démon lui envoie des "prompt", chacun avec un identifiant d'idempotence.
+// Le démon lui envoie des "prompt", des "approval_reply" et des "cancel",
+// chacun avec un identifiant d'idempotence.
 //
 // # Reprise d'un adaptateur
 //
@@ -49,12 +50,53 @@
 // refuse un événement d'historique sans clé, qui serait dupliqué à chaque
 // raccordement.
 //
+// # Approbations
+//
+// Un adaptateur dont la session déclare la capacité "approvals" envoie un
+// "approval_request" (numéroté dans son flux) quand un appel d'outil attend
+// une décision, que la demande vienne du mécanisme de l'agent ou de la
+// politique de l'adaptateur (champ source). Le démon la journalise
+// (événement approval_requested, de clé l'identifiant de la demande), la
+// range parmi les demandes en attente de la session (SessionInfo.Approvals)
+// et met la session dans l'état "awaiting_approval".
+//
+// Un client répond par un "approval_reply" (accept ou deny). Le démon
+// transmet à l'adaptateur la première décision reçue pour une demande ; les
+// suivantes attendent l'issue. L'adaptateur arbitre seul entre cette
+// décision, son interface locale, l'échéance et l'interruption du tour : il
+// applique une seule décision et la rend par un "approval_result", avec son
+// origine. C'est alors seulement que la décision est effective : le démon
+// journalise approval_resolved, accepte la commande du client dont la
+// décision a été appliquée et rejette les autres (code approval_resolved,
+// avec l'issue effective). Une décision qui arrive après l'issue est
+// rejetée de même (ERR-04, ERR-05). Une décision que l'adaptateur
+// n'applique pas reçoit un "command_ack" rejeté. Rien n'est jamais accepté
+// sans décision explicite : ni une coupure, ni une échéance, ni un
+// redémarrage ne produisent d'acceptation (PF-08).
+//
+// Les demandes en attente survivent à une coupure ou à un redémarrage du
+// démon tant que l'adaptateur revient sur le même flux : il les maintient,
+// et son flux renvoie ce que le démon n'a pas journalisé. Un adaptateur qui
+// revient sur un autre flux (nouvelle instance) ne les maintient plus : le
+// démon les clôt comme annulées, de même à la fin de la session.
+//
+// # Interruption
+//
+// Un client envoie un "cancel" qui nomme le tour à interrompre. Le démon le
+// rejette (code turn_ended) si ce tour n'est plus celui en cours, sinon le
+// transmet à l'adaptateur, qui vérifie à son tour, interrompt et accuse. Le
+// tour se termine ensuite avec le motif "cancelled" ; la session reste
+// ouverte. Une commande d'approbation ou d'interruption qui vise une
+// session sans la capacité correspondante ("approvals", "cancel") est
+// rejetée (capability_missing).
+//
 // # Client
 //
 // Un client envoie des requêtes portant un identifiant "id", que la réponse
 // reprend : "get_status", "list_sessions", "subscribe", "unsubscribe". Il
-// envoie aussi des "prompt" visant une session, que le démon accuse par
-// "command_ack" : reçue, puis acceptée par l'agent ou rejetée.
+// envoie aussi des commandes visant une session ("prompt", "approval_reply",
+// "cancel"), que le démon accuse par "command_ack" : reçue, puis acceptée
+// par l'agent ou rejetée.
 // Un abonnement reçoit des "record" : un événement de session avec son numéro
 // de séquence, croissant et sans réutilisation dans la session, y compris
 // d'un redémarrage du démon à l'autre. Un abonnement part d'un curseur (le

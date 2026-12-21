@@ -1,0 +1,1 @@
+{"type":"event","event":{"kind":"tool_call_ended","turn_id":"t1","tool_call":{"id":"call-2","status":"refused","output":"refusé"},"key":"call-2"}}

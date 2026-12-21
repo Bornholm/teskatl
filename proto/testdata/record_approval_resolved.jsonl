@@ -1,0 +1,1 @@
+{"type":"record","session_id":"a1b2c3d4e5f6","seq":44,"time":"2026-12-21T10:00:00Z","event":{"kind":"approval_resolved","turn_id":"t1","approval":{"id":"ap-7f3a","turn_id":"t1","tool_call":{"id":"call-2","name":"write"},"source":"agent","resolution":{"outcome":"denied","decided_by":{"kind":"local_ui"}}},"key":"ap-7f3a","origin":{"kind":"daemon"}}}

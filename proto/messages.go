@@ -16,11 +16,22 @@ const (
 	TypeHistory    = "history"
 	TypeCommandAck = "command_ack" // aussi démon vers client
 	TypeBye        = "bye"
+	// TypeApprovalRequest : l'adaptateur demande une décision sur un appel
+	// d'outil.
+	TypeApprovalRequest = "approval_request"
+	// TypeApprovalResult : l'adaptateur rend la décision effectivement
+	// appliquée, quelle que soit son origine.
+	TypeApprovalResult = "approval_result"
 
 	// Démon vers adaptateur ou client.
 	TypeWelcome = "welcome"
 	TypeRefused = "refused"
 	TypePrompt  = "prompt" // aussi client vers démon
+	// TypeApprovalReply : décision d'un client sur une demande d'approbation.
+	// Aussi client vers démon.
+	TypeApprovalReply = "approval_reply"
+	// TypeCancel : interruption d'un tour précis. Aussi client vers démon.
+	TypeCancel = "cancel"
 
 	// Client vers démon.
 	TypeClientHello  = "client_hello"
@@ -51,6 +62,10 @@ type Hello struct {
 	Title          string `json:"title,omitempty"`
 	// State vaut "running" si l'adaptateur se (re)connecte pendant un tour.
 	State string `json:"state,omitempty"`
+	// TurnID est le tour en cours quand State vaut "running", s'il est
+	// connu : le démon peut alors refuser seul une interruption qui vise un
+	// autre tour.
+	TurnID string `json:"turn_id,omitempty"`
 	// Link relie la session à celle qu'elle remplace, reprend ou dérive.
 	Link *Link `json:"link,omitempty"`
 	// Stream identifie le flux d'événements de cette instance de
@@ -141,6 +156,57 @@ type CommandAck struct {
 	Status  string `json:"status"`
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
+	// Resolution est l'issue effective de la demande d'approbation visée
+	// par une décision : celle du client si elle a été appliquée, une autre
+	// si la demande était déjà tranchée (code approval_resolved).
+	Resolution *Resolution `json:"resolution,omitempty"`
+}
+
+// ApprovalRequest annonce une demande d'approbation, de l'adaptateur vers le
+// démon. Le démon la journalise (approval_requested), la garde parmi les
+// demandes en attente de la session et la présente aux clients.
+type ApprovalRequest struct {
+	// Seq numérote le message dans le flux de l'adaptateur, comme EventMsg :
+	// une demande émise pendant une coupure est renvoyée à la reconnexion.
+	Seq      uint64   `json:"seq,omitempty"`
+	Approval Approval `json:"approval"`
+}
+
+// ApprovalResult rend l'issue effective d'une demande, de l'adaptateur vers
+// le démon : la décision appliquée et son origine. C'est la seule source de
+// vérité sur une demande (F11-12) ; le démon la journalise
+// (approval_resolved) et répond aux décisions des clients en conséquence.
+type ApprovalResult struct {
+	Seq        uint64     `json:"seq,omitempty"`
+	ApprovalID string     `json:"approval_id"`
+	Resolution Resolution `json:"resolution"`
+}
+
+// ApprovalReply est la décision d'un client sur une demande d'approbation.
+// Un client la vise sur une session ; le démon transmet à l'adaptateur la
+// première reçue, sans SessionID et avec son origine. L'adaptateur y répond
+// par un approval_result s'il l'applique, par un command_ack rejeté sinon.
+type ApprovalReply struct {
+	CommandID  string `json:"command_id"`
+	SessionID  string `json:"session_id,omitempty"`
+	ApprovalID string `json:"approval_id"`
+	// Decision vaut "accept" ou "deny".
+	Decision string `json:"decision"`
+	// Origin est fixé par le démon.
+	Origin *Origin `json:"origin,omitempty"`
+}
+
+// Cancel demande l'interruption d'un tour précis. Un client la vise sur une
+// session ; le démon la transmet à l'adaptateur sans SessionID. Une
+// interruption qui arrive après la fin du tour visé est rejetée (code
+// turn_ended) et n'interrompt aucun autre tour (F09-11). L'interruption ne
+// ferme pas la session.
+type Cancel struct {
+	CommandID string `json:"command_id"`
+	SessionID string `json:"session_id,omitempty"`
+	TurnID    string `json:"turn_id"`
+	// Origin est fixé par le démon.
+	Origin *Origin `json:"origin,omitempty"`
 }
 
 // GetStatus demande l'état du démon.
@@ -218,44 +284,52 @@ type Unknown struct {
 	Raw  []byte
 }
 
-func (Hello) MessageType() string        { return TypeHello }
-func (ClientHello) MessageType() string  { return TypeClientHello }
-func (Welcome) MessageType() string      { return TypeWelcome }
-func (Refused) MessageType() string      { return TypeRefused }
-func (EventMsg) MessageType() string     { return TypeEvent }
-func (History) MessageType() string      { return TypeHistory }
-func (Bye) MessageType() string          { return TypeBye }
-func (Prompt) MessageType() string       { return TypePrompt }
-func (CommandAck) MessageType() string   { return TypeCommandAck }
-func (GetStatus) MessageType() string    { return TypeGetStatus }
-func (Status) MessageType() string       { return TypeStatus }
-func (ListSessions) MessageType() string { return TypeListSessions }
-func (Sessions) MessageType() string     { return TypeSessions }
-func (Subscribe) MessageType() string    { return TypeSubscribe }
-func (Subscribed) MessageType() string   { return TypeSubscribed }
-func (Unsubscribe) MessageType() string  { return TypeUnsubscribe }
-func (RecordMsg) MessageType() string    { return TypeRecord }
-func (Error) MessageType() string        { return TypeError }
-func (u Unknown) MessageType() string    { return u.Type }
+func (Hello) MessageType() string           { return TypeHello }
+func (ClientHello) MessageType() string     { return TypeClientHello }
+func (Welcome) MessageType() string         { return TypeWelcome }
+func (Refused) MessageType() string         { return TypeRefused }
+func (EventMsg) MessageType() string        { return TypeEvent }
+func (History) MessageType() string         { return TypeHistory }
+func (Bye) MessageType() string             { return TypeBye }
+func (Prompt) MessageType() string          { return TypePrompt }
+func (CommandAck) MessageType() string      { return TypeCommandAck }
+func (ApprovalRequest) MessageType() string { return TypeApprovalRequest }
+func (ApprovalResult) MessageType() string  { return TypeApprovalResult }
+func (ApprovalReply) MessageType() string   { return TypeApprovalReply }
+func (Cancel) MessageType() string          { return TypeCancel }
+func (GetStatus) MessageType() string       { return TypeGetStatus }
+func (Status) MessageType() string          { return TypeStatus }
+func (ListSessions) MessageType() string    { return TypeListSessions }
+func (Sessions) MessageType() string        { return TypeSessions }
+func (Subscribe) MessageType() string       { return TypeSubscribe }
+func (Subscribed) MessageType() string      { return TypeSubscribed }
+func (Unsubscribe) MessageType() string     { return TypeUnsubscribe }
+func (RecordMsg) MessageType() string       { return TypeRecord }
+func (Error) MessageType() string           { return TypeError }
+func (u Unknown) MessageType() string       { return u.Type }
 
 // decoders associe à chaque type connu une fonction qui crée sa valeur.
 var decoders = map[string]func() Message{
-	TypeHello:        func() Message { return &Hello{} },
-	TypeClientHello:  func() Message { return &ClientHello{} },
-	TypeWelcome:      func() Message { return &Welcome{} },
-	TypeRefused:      func() Message { return &Refused{} },
-	TypeEvent:        func() Message { return &EventMsg{} },
-	TypeHistory:      func() Message { return &History{} },
-	TypeBye:          func() Message { return &Bye{} },
-	TypePrompt:       func() Message { return &Prompt{} },
-	TypeCommandAck:   func() Message { return &CommandAck{} },
-	TypeGetStatus:    func() Message { return &GetStatus{} },
-	TypeStatus:       func() Message { return &Status{} },
-	TypeListSessions: func() Message { return &ListSessions{} },
-	TypeSessions:     func() Message { return &Sessions{} },
-	TypeSubscribe:    func() Message { return &Subscribe{} },
-	TypeSubscribed:   func() Message { return &Subscribed{} },
-	TypeUnsubscribe:  func() Message { return &Unsubscribe{} },
-	TypeRecord:       func() Message { return &RecordMsg{} },
-	TypeError:        func() Message { return &Error{} },
+	TypeHello:           func() Message { return &Hello{} },
+	TypeClientHello:     func() Message { return &ClientHello{} },
+	TypeWelcome:         func() Message { return &Welcome{} },
+	TypeRefused:         func() Message { return &Refused{} },
+	TypeEvent:           func() Message { return &EventMsg{} },
+	TypeHistory:         func() Message { return &History{} },
+	TypeBye:             func() Message { return &Bye{} },
+	TypePrompt:          func() Message { return &Prompt{} },
+	TypeCommandAck:      func() Message { return &CommandAck{} },
+	TypeApprovalRequest: func() Message { return &ApprovalRequest{} },
+	TypeApprovalResult:  func() Message { return &ApprovalResult{} },
+	TypeApprovalReply:   func() Message { return &ApprovalReply{} },
+	TypeCancel:          func() Message { return &Cancel{} },
+	TypeGetStatus:       func() Message { return &GetStatus{} },
+	TypeStatus:          func() Message { return &Status{} },
+	TypeListSessions:    func() Message { return &ListSessions{} },
+	TypeSessions:        func() Message { return &Sessions{} },
+	TypeSubscribe:       func() Message { return &Subscribe{} },
+	TypeSubscribed:      func() Message { return &Subscribed{} },
+	TypeUnsubscribe:     func() Message { return &Unsubscribe{} },
+	TypeRecord:          func() Message { return &RecordMsg{} },
+	TypeError:           func() Message { return &Error{} },
 }

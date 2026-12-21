@@ -1,0 +1,1 @@
+{"type":"hello","versions":[1],"agent":{"name":"example-agent"},"capabilities":["cancel"],"cwd":"/w","agent_session_id":"c0ffee","state":"running","turn_id":"t3"}

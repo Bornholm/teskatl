@@ -1,0 +1,1 @@
+{"type":"sessions","id":"r7","sessions":[{"id":"a1b2c3d4e5f6","agent":{"name":"example-agent"},"capabilities":["approvals","cancel"],"cwd":"/w","state":"awaiting_approval","started_at":"2026-12-21T10:00:00Z","last_activity":"2026-12-21T10:00:00Z","first_seq":1,"last_seq":9,"approvals":[{"id":"ap-7f3a","turn_id":"t1","tool_call":{"id":"call-2","name":"bash"},"source":"policy"}]}]}

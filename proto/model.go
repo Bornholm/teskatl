@@ -185,6 +185,78 @@ const (
 	ToolInProgress = "in_progress"
 	ToolCompleted  = "completed"
 	ToolFailed     = "failed"
+	// ToolRefused : l'appel n'a pas été exécuté, faute d'approbation
+	// (refus, expiration ou annulation de la demande). Absent d'ACP, qui
+	// n'a que failed ; le modèle commun le distingue (F10-07).
+	ToolRefused = "refused"
+)
+
+// Approval est une demande d'approbation d'un appel d'outil (voir 13.7).
+type Approval struct {
+	// ID est unique sur la machine : l'adaptateur le tire au hasard.
+	ID     string `json:"id"`
+	TurnID string `json:"turn_id,omitempty"`
+	// ToolCall décrit l'appel visé : identifiant, nom, arguments.
+	ToolCall *ToolCall `json:"tool_call,omitempty"`
+	// Source vaut "agent" (mécanisme d'approbation de l'agent) ou "policy"
+	// (politique de l'adaptateur, pour un agent qui n'en a pas).
+	Source string `json:"source"`
+	// Deadline est l'échéance, si une expiration est configurée. À
+	// l'échéance, l'adaptateur refuse l'appel (RG-023).
+	Deadline *time.Time `json:"deadline,omitempty"`
+	// Resolution est l'issue de la demande, une fois tranchée.
+	Resolution *Resolution `json:"resolution,omitempty"`
+	Extra      Extra       `json:"extra,omitempty"`
+}
+
+// Sources d'une demande d'approbation.
+const (
+	ApprovalSourceAgent  = "agent"
+	ApprovalSourcePolicy = "policy"
+)
+
+// Décisions d'un client.
+const (
+	DecisionAccept = "accept"
+	DecisionDeny   = "deny"
+)
+
+// Resolution est l'issue d'une demande d'approbation (voir 10.4). Une issue
+// est définitive.
+type Resolution struct {
+	// Outcome vaut "accepted", "denied", "expired" ou "cancelled".
+	Outcome   string  `json:"outcome"`
+	DecidedBy Decider `json:"decided_by"`
+	// Reason précise une annulation, en clair.
+	Reason string `json:"reason,omitempty"`
+}
+
+// Issues d'une demande d'approbation. Seule "accepted" autorise l'appel.
+const (
+	OutcomeAccepted  = "accepted"
+	OutcomeDenied    = "denied"
+	OutcomeExpired   = "expired"
+	OutcomeCancelled = "cancelled"
+)
+
+// Decider dit qui a tranché une demande.
+type Decider struct {
+	// Kind vaut "local_ui" (interface locale de l'agent), "client" (un
+	// client Teskatl), "expiry" (échéance dépassée) ou "cancellation"
+	// (demande devenue sans objet : tour interrompu, session close).
+	Kind string `json:"kind"`
+	// Client nomme le client qui a décidé.
+	Client string `json:"client,omitempty"`
+	// CommandID est la commande du client qui a décidé.
+	CommandID string `json:"command_id,omitempty"`
+}
+
+// Décideurs possibles.
+const (
+	DeciderLocalUI      = "local_ui"
+	DeciderClient       = "client"
+	DeciderExpiry       = "expiry"
+	DeciderCancellation = "cancellation"
 )
 
 // ToolCall décrit un appel d'outil, ou la partie qui en change.
@@ -223,6 +295,12 @@ const (
 	EventToolCallUpdated = "tool_call_updated"
 	EventToolCallEnded   = "tool_call_ended"
 
+	// Approbation, émis par le démon à réception d'un approval_request et
+	// d'un approval_result de l'adaptateur. La clé de l'événement est
+	// l'identifiant de la demande.
+	EventApprovalRequested = "approval_requested"
+	EventApprovalResolved  = "approval_resolved"
+
 	// Journal : des événements manquent, par exemple pendant une coupure
 	// entre l'adaptateur et le démon.
 	EventHistoryGap = "history_gap"
@@ -251,6 +329,8 @@ type Event struct {
 	Error string `json:"error,omitempty"`
 
 	ToolCall *ToolCall `json:"tool_call,omitempty"`
+	// Approval d'une demande d'approbation, avec son issue une fois résolue.
+	Approval *Approval `json:"approval,omitempty"`
 
 	// State d'une session, pour state_changed.
 	State string `json:"state,omitempty"`
@@ -305,7 +385,10 @@ type SessionInfo struct {
 	// FirstSeq = LastSeq + 1 ; les numéros ne repartent jamais de zéro.
 	FirstSeq uint64 `json:"first_seq"`
 	LastSeq  uint64 `json:"last_seq"`
-	Extra    Extra  `json:"extra,omitempty"`
+	// Approvals sont les demandes d'approbation en attente, dans l'ordre de
+	// leur arrivée : un client qui se (re)connecte les retrouve (F11-18).
+	Approvals []Approval `json:"approvals,omitempty"`
+	Extra     Extra      `json:"extra,omitempty"`
 }
 
 // HasCapability indique si la session déclare la capacité.
@@ -357,6 +440,14 @@ const (
 	// CodeCommandTimeout : l'adaptateur n'a pas accusé la commande à temps.
 	// Résultat inconnu, comme not_confirmed.
 	CodeCommandTimeout = "command_timeout"
+	// CodeApprovalResolved : la demande d'approbation est déjà tranchée ;
+	// l'accusé porte l'issue effective (ERR-04, ERR-05).
+	CodeApprovalResolved = "approval_resolved"
+	// CodeUnknownApproval : aucune demande de ce nom dans la session.
+	CodeUnknownApproval = "unknown_approval"
+	// CodeTurnEnded : le tour visé par une interruption est terminé ; rien
+	// n'a été interrompu (ERR-06).
+	CodeTurnEnded = "turn_ended"
 	// CodeCursorExpired : la purge du journal a rattrapé un rejeu en cours.
 	// Le client se réabonne avec son curseur et reçoit la lacune.
 	CodeCursorExpired = "cursor_expired"

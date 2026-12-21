@@ -17,6 +17,8 @@ var update = flag.Bool("update", false, "réécrit les fichiers de référence")
 
 var t0 = time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 
+var deadline = t0.Add(5 * time.Minute)
+
 // samples donne un exemple de chaque message. Chaque exemple a son fichier
 // de référence dans testdata, qui fixe le format sur le fil.
 var samples = []struct {
@@ -71,6 +73,38 @@ var samples = []struct {
 	}},
 	{"command_ack_received", &CommandAck{CommandID: "cmd-1", SessionID: "a1b2c3d4e5f6", Status: AckReceived}},
 	{"command_ack_rejected", &CommandAck{CommandID: "cmd-2", Status: AckRejected, Code: CodeCapabilityMissing, Message: "la session ne déclare pas steer"}},
+	{"approval_request", &ApprovalRequest{Seq: 19, Approval: Approval{
+		ID: "ap-7f3a", TurnID: "t1", Source: ApprovalSourcePolicy, Deadline: &deadline,
+		ToolCall: &ToolCall{ID: "call-2", Name: "bash", Arguments: json.RawMessage(`{"command":"rm -r build"}`)},
+	}}},
+	{"approval_result", &ApprovalResult{Seq: 20, ApprovalID: "ap-7f3a", Resolution: Resolution{
+		Outcome: OutcomeAccepted, DecidedBy: Decider{Kind: DeciderClient, Client: "teskatl-cli", CommandID: "cmd-3"},
+	}}},
+	{"approval_result_local", &ApprovalResult{ApprovalID: "ap-7f3a", Resolution: Resolution{Outcome: OutcomeDenied, DecidedBy: Decider{Kind: DeciderLocalUI}}}},
+	{"approval_result_cancelled", &ApprovalResult{ApprovalID: "ap-7f3a", Resolution: Resolution{Outcome: OutcomeCancelled, DecidedBy: Decider{Kind: DeciderCancellation}, Reason: "tour interrompu"}}},
+	{"approval_reply", &ApprovalReply{CommandID: "cmd-3", SessionID: "a1b2c3d4e5f6", ApprovalID: "ap-7f3a", Decision: DecisionAccept}},
+	{"approval_reply_adapter", &ApprovalReply{CommandID: "cmd-3", ApprovalID: "ap-7f3a", Decision: DecisionDeny, Origin: &Origin{Kind: OriginClient, Client: "teskatl-cli"}}},
+	{"cancel", &Cancel{CommandID: "cmd-4", SessionID: "a1b2c3d4e5f6", TurnID: "t1"}},
+	{"command_ack_approval_resolved", &CommandAck{CommandID: "cmd-5", SessionID: "a1b2c3d4e5f6", Status: AckRejected, Code: CodeApprovalResolved,
+		Message: "la demande est déjà tranchée", Resolution: &Resolution{Outcome: OutcomeExpired, DecidedBy: Decider{Kind: DeciderExpiry}}}},
+	{"command_ack_turn_ended", &CommandAck{CommandID: "cmd-6", Status: AckRejected, Code: CodeTurnEnded, Message: "le tour t1 est terminé"}},
+	{"record_approval_requested", &RecordMsg{Record{SessionID: "a1b2c3d4e5f6", Seq: 43, Time: t0, Event: Event{Kind: EventApprovalRequested, TurnID: "t1", Key: "ap-7f3a", Approval: &Approval{
+		ID: "ap-7f3a", TurnID: "t1", Source: ApprovalSourceAgent,
+		ToolCall: &ToolCall{ID: "call-2", Name: "write", Arguments: json.RawMessage(`{"path":"a.txt"}`)},
+	}, Origin: &Origin{Kind: OriginDaemon}}}}},
+	{"record_approval_resolved", &RecordMsg{Record{SessionID: "a1b2c3d4e5f6", Seq: 44, Time: t0, Event: Event{Kind: EventApprovalResolved, TurnID: "t1", Key: "ap-7f3a", Approval: &Approval{
+		ID: "ap-7f3a", TurnID: "t1", Source: ApprovalSourceAgent,
+		ToolCall:   &ToolCall{ID: "call-2", Name: "write"},
+		Resolution: &Resolution{Outcome: OutcomeDenied, DecidedBy: Decider{Kind: DeciderLocalUI}},
+	}, Origin: &Origin{Kind: OriginDaemon}}}}},
+	{"event_tool_call_pending", &EventMsg{Event: Event{Kind: EventToolCallStarted, TurnID: "t1", Key: "call-2", ToolCall: &ToolCall{ID: "call-2", Name: "bash", Status: ToolPending, Arguments: json.RawMessage(`{"command":"ls"}`)}}}},
+	{"event_tool_call_refused", &EventMsg{Event: Event{Kind: EventToolCallEnded, TurnID: "t1", Key: "call-2", ToolCall: &ToolCall{ID: "call-2", Status: ToolRefused, Output: "refusé"}}}},
+	{"sessions_awaiting_approval", &Sessions{ID: "r7", Sessions: []SessionInfo{{
+		ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent"}, Capabilities: []string{CapApprovals, CapCancel}, Cwd: "/w",
+		State: StateAwaitingApproval, StartedAt: t0, LastActivity: t0, FirstSeq: 1, LastSeq: 9,
+		Approvals: []Approval{{ID: "ap-7f3a", TurnID: "t1", Source: ApprovalSourcePolicy, ToolCall: &ToolCall{ID: "call-2", Name: "bash"}}},
+	}}}},
+	{"hello_running", &Hello{Versions: []int{1}, Agent: Agent{Name: "example-agent"}, Capabilities: []string{CapCancel}, Cwd: "/w", AgentSessionID: "c0ffee", State: StateRunning, TurnID: "t3"}},
 	{"get_status", &GetStatus{ID: "r1"}},
 	{"status", &Status{ID: "r1", Version: "dev", ProtocolVersion: 1, PID: 4242, Socket: "/run/user/1000/teskatl/daemon.sock", StartedAt: t0, Sessions: 3, ActiveSessions: 2, Adapters: 2, Clients: 1}},
 	{"list_sessions", &ListSessions{ID: "r2"}},
