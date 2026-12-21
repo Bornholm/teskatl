@@ -23,6 +23,9 @@ const (
 	// appliquée, quelle que soit son origine.
 	TypeApprovalResult = "approval_result"
 
+	// TypeFileOffer : l'agent offre un fichier aux clients.
+	TypeFileOffer = "file_offer"
+
 	// Démon vers adaptateur ou client.
 	TypeWelcome = "welcome"
 	TypeRefused = "refused"
@@ -39,6 +42,14 @@ const (
 	TypeListSessions = "list_sessions"
 	TypeSubscribe    = "subscribe"
 	TypeUnsubscribe  = "unsubscribe"
+	// Fichiers : annonce, écriture et lecture par morceaux, liste.
+	TypeFileAnnounce = "file_announce"
+	TypeFileWrite    = "file_write"
+	TypeFileRead     = "file_read"
+	TypeListFiles    = "list_files"
+
+	// Démon vers adaptateur.
+	TypeFileOfferResult = "file_offer_result"
 
 	// Démon vers client.
 	TypeStatus     = "status"
@@ -46,6 +57,9 @@ const (
 	TypeSubscribed = "subscribed"
 	TypeRecord     = "record"
 	TypeError      = "error"
+	TypeFileStatus = "file_status"
+	TypeFileData   = "file_data"
+	TypeFiles      = "files"
 )
 
 // Hello annonce une session : premier message d'un adaptateur.
@@ -284,6 +298,98 @@ type Error struct {
 	Message   string `json:"message"`
 }
 
+// FileAnnounce annonce un fichier qu'un client va écrire, ou reprend un
+// envoi interrompu. Pour une annonce, File donne le nom, la taille,
+// l'empreinte, le type et le sens ; le démon assainit le nom, vérifie la
+// capacité de la session, la taille maximale, le quota et l'espace disque,
+// puis répond par un file_status avec l'identifiant du fichier. Pour une
+// reprise, File.ID nomme le fichier : le démon répond par son état, dont
+// File.Received, l'octet où reprendre.
+type FileAnnounce struct {
+	ID        string   `json:"id"`
+	SessionID string   `json:"session_id"`
+	File      FileInfo `json:"file"`
+}
+
+// FileWrite écrit un morceau d'un fichier annoncé, à partir de Offset. Un
+// morceau doit commencer au plus à File.Received : sans trou, mais un
+// morceau renvoyé après une coupure est réécrit sans dommage. Quand la
+// taille annoncée est atteinte, le démon vérifie l'empreinte : la réponse
+// porte alors l'état "verified" ou "failed".
+type FileWrite struct {
+	ID     string `json:"id"`
+	FileID string `json:"file_id"`
+	Offset int64  `json:"offset"`
+	// Data est le contenu du morceau, en base64 sur le fil.
+	Data []byte `json:"data"`
+}
+
+// FileRead lit un morceau d'un fichier vérifié, à partir de Offset, d'au
+// plus Length octets.
+type FileRead struct {
+	ID     string `json:"id"`
+	FileID string `json:"file_id"`
+	Offset int64  `json:"offset"`
+	Length int    `json:"length"`
+}
+
+// FileStatus répond à FileAnnounce et FileWrite : l'état du fichier.
+type FileStatus struct {
+	ID   string   `json:"id"`
+	File FileInfo `json:"file"`
+}
+
+// FileData répond à FileRead. EOF signale la fin du fichier.
+type FileData struct {
+	ID     string `json:"id"`
+	FileID string `json:"file_id"`
+	Offset int64  `json:"offset"`
+	Data   []byte `json:"data"`
+	EOF    bool   `json:"eof,omitempty"`
+}
+
+// ListFiles demande les fichiers d'une session, dans les deux sens.
+type ListFiles struct {
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+}
+
+// Files répond à ListFiles, des plus anciens aux plus récents.
+type Files struct {
+	ID    string     `json:"id"`
+	Files []FileInfo `json:"files"`
+}
+
+// FileOffer offre aux clients un fichier de l'agent, de l'adaptateur vers
+// le démon (outil d'envoi fourni à l'agent). L'adaptateur a vérifié le
+// périmètre : Path est absolu, sans lien symbolique, et désigne un fichier
+// ordinaire. Le démon le copie dans son stockage, vérifie taille et
+// empreinte, journalise file_offered et répond par file_offer_result.
+type FileOffer struct {
+	// OfferID relie l'offre à son résultat ; l'adaptateur le tire.
+	OfferID string `json:"offer_id"`
+	Path    string `json:"path"`
+	// Name est le nom présenté aux clients ; par défaut, celui du chemin.
+	Name     string `json:"name,omitempty"`
+	Caption  string `json:"caption,omitempty"`
+	MimeType string `json:"mime_type,omitempty"`
+	// Size et SHA256, calculés par l'adaptateur au moment du contrôle : un
+	// fichier modifié entre-temps est refusé.
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// FileOfferResult rend l'issue d'une offre : acceptée, avec la description
+// du fichier disponible, ou refusée avec un code et un motif (F15-15).
+type FileOfferResult struct {
+	OfferID string `json:"offer_id"`
+	// Status vaut "accepted" ou "rejected".
+	Status  string    `json:"status"`
+	Code    string    `json:"code,omitempty"`
+	Message string    `json:"message,omitempty"`
+	File    *FileInfo `json:"file,omitempty"`
+}
+
 // Unknown est un message d'un type inconnu, gardé brut.
 type Unknown struct {
 	Type string
@@ -312,6 +418,15 @@ func (Subscribed) MessageType() string      { return TypeSubscribed }
 func (Unsubscribe) MessageType() string     { return TypeUnsubscribe }
 func (RecordMsg) MessageType() string       { return TypeRecord }
 func (Error) MessageType() string           { return TypeError }
+func (FileAnnounce) MessageType() string    { return TypeFileAnnounce }
+func (FileWrite) MessageType() string       { return TypeFileWrite }
+func (FileRead) MessageType() string        { return TypeFileRead }
+func (FileStatus) MessageType() string      { return TypeFileStatus }
+func (FileData) MessageType() string        { return TypeFileData }
+func (ListFiles) MessageType() string       { return TypeListFiles }
+func (Files) MessageType() string           { return TypeFiles }
+func (FileOffer) MessageType() string       { return TypeFileOffer }
+func (FileOfferResult) MessageType() string { return TypeFileOfferResult }
 func (u Unknown) MessageType() string       { return u.Type }
 
 // decoders associe à chaque type connu une fonction qui crée sa valeur.
@@ -338,4 +453,13 @@ var decoders = map[string]func() Message{
 	TypeUnsubscribe:     func() Message { return &Unsubscribe{} },
 	TypeRecord:          func() Message { return &RecordMsg{} },
 	TypeError:           func() Message { return &Error{} },
+	TypeFileAnnounce:    func() Message { return &FileAnnounce{} },
+	TypeFileWrite:       func() Message { return &FileWrite{} },
+	TypeFileRead:        func() Message { return &FileRead{} },
+	TypeFileStatus:      func() Message { return &FileStatus{} },
+	TypeFileData:        func() Message { return &FileData{} },
+	TypeListFiles:       func() Message { return &ListFiles{} },
+	TypeFiles:           func() Message { return &Files{} },
+	TypeFileOffer:       func() Message { return &FileOffer{} },
+	TypeFileOfferResult: func() Message { return &FileOfferResult{} },
 }
