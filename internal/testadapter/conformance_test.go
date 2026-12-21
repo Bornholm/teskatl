@@ -27,8 +27,26 @@ func launcher(cfg testadapter.Config) conformance.Launcher {
 	}
 }
 
+// scripted règle les scénarios d'approbation et d'interruption pour l'agent
+// scénarisé.
+func scripted(o conformance.Options) conformance.Options {
+	o.ApprovalPrompt = "approve ceci"
+	o.ExpiryPrompt = "approve expire"
+	o.CancelPrompt = "slow, très lentement"
+	o.Repeat = 20
+	return o
+}
+
 func TestConformance(t *testing.T) {
-	conformance.Run(t, launcher(testadapter.Config{Cwd: "/tmp/projet"}), conformance.Options{Timeout: 5 * time.Second, Prompt: "dis bonjour avec un tool"})
+	conformance.Run(t, launcher(testadapter.Config{Cwd: "/tmp/projet"}), scripted(conformance.Options{Timeout: 5 * time.Second, Prompt: "dis bonjour avec un tool"}))
+}
+
+// Les demandes venues du mécanisme de l'agent suivent le même chemin.
+func TestConformanceAgentApprovals(t *testing.T) {
+	o := scripted(conformance.Options{Timeout: 5 * time.Second})
+	o.ApprovalPrompt = "agent-approval"
+	o.ExpiryPrompt = "agent-approval expire"
+	conformance.Run(t, launcher(testadapter.Config{Cwd: "/tmp/projet"}), o)
 }
 
 // Avec une conversation gardée, l'agent fermé puis relancé transmet

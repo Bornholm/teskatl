@@ -11,7 +11,21 @@
 //   - "tool" : le tour contient un appel d'outil ;
 //   - "fail" : le tour se termine en erreur ;
 //   - "unknown" : le tour contient un événement d'un type inconnu ;
-//   - "slow" : les fragments arrivent lentement, pour tester la réorientation.
+//   - "slow" : les fragments arrivent lentement, pour tester la réorientation
+//     et l'interruption ;
+//   - "approve" : le tour contient un appel d'outil soumis à approbation,
+//     ajoutée par la politique de l'adaptateur ; "agent-approval" : la
+//     demande vient du mécanisme de l'agent ;
+//   - "expire" : la demande expire vite (Config.ApprovalTimeout, ou 300 ms) ;
+//   - "local-accept", "local-deny" : l'interface locale simulée décide
+//     après quelques pas.
+//
+// Une demande d'approbation est arbitrée ici, comme dans un vrai
+// adaptateur : la première issue l'emporte, qu'elle vienne d'un client, de
+// l'interface locale simulée (DecideLocally), de l'échéance ou de
+// l'interruption du tour. L'appel d'outil s'annonce « en attente », puis
+// passe « en cours » ou « refusé ». Une interruption (cancel) vise un tour :
+// l'adaptateur la rejette si ce tour est fini.
 //
 // Comme un vrai adaptateur, il numérote ses messages dans un flux (Serve),
 // garde les derniers envoyés et renvoie à la reconnexion ce que le démon
@@ -64,6 +78,9 @@ type Config struct {
 	// ByeOnStop : à l'arrêt de Serve, l'adaptateur annonce son départ
 	// (fermeture de l'agent) au lieu de disparaître.
 	ByeOnStop bool
+	// ApprovalTimeout est l'échéance des demandes d'approbation ; 0 : sans
+	// échéance, sauf pour le mot "expire".
+	ApprovalTimeout time.Duration
 	// Transcript est un fichier où l'agent garde sa conversation, comme un
 	// agent réel garde ses sessions : chaque tour fini y est ajouté, et
 	// une nouvelle instance le rejoue en historique à l'ouverture.
@@ -79,6 +96,7 @@ func (c *Config) defaults() {
 		c.Capabilities = []string{
 			proto.CapStreaming, proto.CapSteer, proto.CapFollowUp,
 			proto.CapToolDetails, proto.CapSessionLinks,
+			proto.CapApprovals, proto.CapCancel,
 		}
 		if c.Transcript != "" || len(c.History) > 0 {
 			c.Capabilities = append(c.Capabilities, proto.CapHistory)
@@ -135,6 +153,13 @@ type sessionState struct {
 	busy  bool
 	turnN int
 	msgN  int
+	// turnID est le tour en cours, cancel l'interrompt.
+	turnID string
+	cancel context.CancelFunc
+	// approvals sont les demandes en attente ; resolved, les issues.
+	approvals map[string]*pendingApproval
+	resolved  map[string]proto.Resolution
+	approvalN int
 
 	// out sérialise les envois : numérotation, réserve, écriture.
 	out    sync.Mutex
@@ -156,7 +181,10 @@ type numbered struct {
 }
 
 func newState(cfg Config) *sessionState {
-	st := &sessionState{stream: cfg.Stream, max: cfg.Buffer, keyPrefix: fmt.Sprintf("k%d-", time.Now().UnixNano())}
+	st := &sessionState{
+		stream: cfg.Stream, max: cfg.Buffer, keyPrefix: fmt.Sprintf("k%d-", time.Now().UnixNano()),
+		approvals: map[string]*pendingApproval{}, resolved: map[string]proto.Resolution{},
+	}
 	if cfg.Transcript != "" {
 		loaded, err := readTranscript(cfg.Transcript)
 		if err != nil {
@@ -250,10 +278,10 @@ func (st *sessionState) resume(w *proto.Writer, received uint64) error {
 // Connect ouvre la connexion et annonce la session.
 func Connect(ctx context.Context, cfg Config) (*Adapter, error) {
 	cfg.defaults()
-	return connect(ctx, cfg, newState(cfg), "")
+	return connect(ctx, cfg, newState(cfg), "", "")
 }
 
-func connect(ctx context.Context, cfg Config, st *sessionState, state string) (*Adapter, error) {
+func connect(ctx context.Context, cfg Config, st *sessionState, state, turnID string) (*Adapter, error) {
 	var d net.Dialer
 	nc, err := d.DialContext(ctx, "unix", cfg.Socket)
 	if err != nil {
@@ -263,7 +291,7 @@ func connect(ctx context.Context, cfg Config, st *sessionState, state string) (*
 	_ = nc.SetDeadline(time.Now().Add(10 * time.Second))
 	err = a.w.Write(&proto.Hello{
 		Versions: cfg.Versions, Agent: cfg.Agent, Capabilities: cfg.Capabilities,
-		Cwd: cfg.Cwd, AgentSessionID: cfg.AgentSessionID, Link: cfg.Link, State: state,
+		Cwd: cfg.Cwd, AgentSessionID: cfg.AgentSessionID, Link: cfg.Link, State: state, TurnID: turnID,
 		Model: "scripted/echo", Stream: st.stream,
 		Extra: proto.Extra{cfg.Agent.Name: json.RawMessage(`{"scripted":true}`)},
 	})
@@ -329,6 +357,10 @@ func (a *Adapter) Run(ctx context.Context) error {
 		switch m := m.(type) {
 		case *proto.Prompt:
 			a.onPrompt(m)
+		case *proto.ApprovalReply:
+			a.onReply(m)
+		case *proto.Cancel:
+			a.onCancel(m)
 		case *proto.Error:
 			a.cfg.Logger.Warn("erreur du démon", "code", m.Code, "message", m.Message)
 		default:
@@ -402,15 +434,32 @@ func (a *Adapter) play(p *proto.Prompt) {
 
 func (a *Adapter) turn(p *proto.Prompt) {
 	st := a.state
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	st.mu.Lock()
 	turnID := a.next("t", &st.turnN)
 	userID := a.next("m", &st.msgN)
 	agentID := a.next("m", &st.msgN)
+	st.turnID, st.cancel = turnID, cancel
 	st.mu.Unlock()
+	defer func() {
+		st.mu.Lock()
+		st.turnID, st.cancel = "", nil
+		st.mu.Unlock()
+	}()
 	text := promptText(p)
 	step := a.cfg.Step
 	if strings.Contains(text, "slow") {
 		step *= 20
+	}
+	// sleep attend un pas ; faux si le tour est interrompu.
+	sleep := func(d time.Duration) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(d):
+			return true
+		}
 	}
 	// Un flux numéroté garde ce qui n'a pas pu partir : l'agent continue
 	// sans le démon (ERR-01). Sans flux, le tour s'arrête à la coupure.
@@ -429,13 +478,32 @@ func (a *Adapter) turn(p *proto.Prompt) {
 		return
 	}
 	entries = append(entries, userStart, userEnd)
+	agentStart := proto.Event{Kind: proto.EventMessageStarted, MessageID: agentID, Role: proto.RoleAgent, Key: agentKey}
+	agentOpen := false
+	// interrupted clôt un tour interrompu : message ouvert annulé, fin du
+	// tour au motif cancelled.
+	interrupted := func() {
+		if agentOpen {
+			emit(proto.Event{Kind: proto.EventMessageEnded, MessageID: agentID, Role: proto.RoleAgent, Status: proto.MessageCancelled, Key: agentKey})
+		}
+		emit(proto.Event{Kind: proto.EventTurnEnded, StopReason: proto.StopCancelled})
+	}
+	if strings.Contains(text, "approve") || strings.Contains(text, "agent-approval") {
+		if !a.approvalStep(ctx, turnID, text, step, emit) {
+			interrupted()
+			return
+		}
+	}
 	if strings.Contains(text, "tool") {
 		args, _ := json.Marshal(map[string]string{"text": text})
 		key := st.keyPrefix + "call-" + turnID
 		call := proto.ToolCall{ID: "call-" + turnID, Name: "echo", Status: proto.ToolInProgress, Arguments: args}
 		started := proto.Event{Kind: proto.EventToolCallStarted, ToolCall: &call, Key: key}
 		emit(started)
-		time.Sleep(step)
+		if !sleep(step) {
+			interrupted()
+			return
+		}
 		emit(proto.Event{Kind: proto.EventToolCallUpdated, ToolCall: &proto.ToolCall{ID: call.ID, Output: "en cours"}})
 		ended := proto.Event{Kind: proto.EventToolCallEnded, ToolCall: &proto.ToolCall{ID: call.ID, Status: proto.ToolCompleted, Output: text}, Key: key}
 		emit(ended)
@@ -445,11 +513,18 @@ func (a *Adapter) turn(p *proto.Prompt) {
 		emit(proto.Event{Kind: "x_future_event", Extra: proto.Extra{a.cfg.Agent.Name: json.RawMessage(`{"note":"à ignorer"}`)}})
 	}
 	reply := "echo: " + text
-	agentStart := proto.Event{Kind: proto.EventMessageStarted, MessageID: agentID, Role: proto.RoleAgent, Key: agentKey}
 	emit(agentStart)
+	agentOpen = true
 	emit(proto.Event{Kind: proto.EventMessageDelta, MessageID: agentID, Part: proto.PartThought, Text: "je répète"})
-	for _, chunk := range chunks(reply, 3) {
-		time.Sleep(step)
+	n := 3
+	if strings.Contains(text, "slow") {
+		n = 10
+	}
+	for _, chunk := range chunks(reply, n) {
+		if !sleep(step) {
+			interrupted()
+			return
+		}
 		if !emit(proto.Event{Kind: proto.EventMessageDelta, MessageID: agentID, Part: proto.PartText, Text: chunk}) {
 			return
 		}
@@ -542,12 +617,12 @@ func Serve(ctx context.Context, cfg Config, onConnect func(*Adapter)) error {
 	backoff := 50 * time.Millisecond
 	for {
 		st.mu.Lock()
-		state := ""
+		state, turnID := "", ""
 		if st.busy {
-			state = proto.StateRunning
+			state, turnID = proto.StateRunning, st.turnID
 		}
 		st.mu.Unlock()
-		a, err := connect(ctx, cfg, st, state)
+		a, err := connect(ctx, cfg, st, state, turnID)
 		if err != nil {
 			var refused *RefusedError
 			if errors.As(err, &refused) {
