@@ -609,6 +609,26 @@ func TestPurgeCutsStuckOpenMessage(t *testing.T) {
 	}
 }
 
+// Limite documentée : le lien « reprend » disparaît avec la session
+// précédente, une fois celle-ci effacée par la rétention.
+func TestRelaunchAfterPreviousSessionDeleted(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	r := newReg(t, session.Options{Now: func() time.Time { return now }, Retention: session.Retention{EndedTTL: time.Hour, Interval: -1}})
+	a := adapter{}
+	o1, _ := r.Attach(helloStream("conv", ""), a)
+	r.End(o1.Info.ID, a, proto.EndClosed)
+	now = now.Add(2 * time.Hour)
+	r.Purge()
+	if _, ok := r.Get(o1.Info.ID); ok {
+		t.Fatal("session terminée non effacée")
+	}
+	o2, err := r.Attach(helloStream("conv", ""), adapter{})
+	must(t, err)
+	if o2.Info.Link != nil {
+		t.Fatalf("lien vers une session effacée : %+v", o2.Info.Link)
+	}
+}
+
 // Une session terminée est effacée après son délai de conservation ; ses
 // abonnés l'apprennent.
 func TestEndedSessionDeleted(t *testing.T) {

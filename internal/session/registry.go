@@ -298,6 +298,12 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		// La conversation a déjà été suivie sous une session terminée :
 		// l'agent la reprend (relancé sur la même conversation), même sans
 		// le dire (F05-09).
+		//
+		// Limite : le lien n'existe que tant que la session précédente est
+		// conservée. Une fois effacée par la rétention (EndedTTL), aucune
+		// trace n'en reste et la nouvelle session n'a pas de lien. Garder
+		// une pierre tombale par conversation pour un lien vers une session
+		// qu'on ne peut plus ouvrir n'apporterait rien au client.
 		info.Link = &proto.Link{Relation: proto.RelationResumes, AgentSessionID: h.AgentSessionID, SessionID: prev}
 	}
 	e := newEntry(info)
@@ -396,6 +402,12 @@ func (r *Registry) Publish(sessionID string, a Adapter, ev proto.Event) error {
 
 // numbered rend la position d'un message numéroté du flux de l'adaptateur,
 // nil pour un message sans numéro, et dup pour un numéro déjà journalisé.
+//
+// Invariant du contrat : dans un flux (Hello.Stream), un numéro ne désigne
+// qu'un seul contenu. Un message qui revient avec un numéro déjà journalisé
+// est un renvoi à l'identique et il est ignoré en bloc, sans examen. Un
+// adaptateur qui réutiliserait un numéro pour un autre contenu le perdrait
+// sans signal : il doit changer de flux (useStream repart alors de zéro).
 func (e *entry) numbered(seq uint64) (src *Source, dup bool) {
 	if seq == 0 || e.source.Stream == "" {
 		return nil, false
