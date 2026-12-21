@@ -76,7 +76,7 @@ func runAttach(args []string) int {
 		}
 		cursorKey = func(id string) string { return "remote-" + m.ID + "-" + id }
 		connect = remoteDialer(rc, m, func(msg string) {
-			if !*asJSON && isTerminal(os.Stderr) {
+			if !*asJSON {
 				fmt.Fprintf(os.Stderr, "· %s\n", msg)
 			}
 		})

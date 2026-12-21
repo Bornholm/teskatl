@@ -176,15 +176,23 @@ func (n *Node) Close() error {
 }
 
 // maxSharedAddrs borne les adresses remises à un appareil (QR code).
-const maxSharedAddrs = 8
+const maxSharedAddrs = 6
 
 // sharedAddrs rend les adresses à remettre à un appareil, par ordre de
 // préférence : circuits, adresses de l'interface de la route par défaut
 // (le réseau local réel, plutôt que les ponts de conteneurs), adresses
 // publiques, autres adresses privées ; la boucle locale seulement à
 // défaut d'autre chose.
+//
+// Le suffixe /p2p/<identité> est retiré : l'identité voyage à part, et le
+// QR code reste petit.
 func (n *Node) sharedAddrs() []string {
-	return rankAddrs(n.tr.Addrs(), outboundIPs(), maxSharedAddrs)
+	suffix := "/p2p/" + string(n.tr.LocalPeer())
+	out := rankAddrs(n.tr.Addrs(), outboundIPs(), maxSharedAddrs)
+	for i, a := range out {
+		out[i] = strings.TrimSuffix(a, suffix)
+	}
+	return out
 }
 
 func rankAddrs(addrs []string, preferred map[string]bool, max int) []string {

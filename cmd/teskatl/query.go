@@ -121,7 +121,7 @@ func runSessions(args []string) int {
 			return fail(err)
 		}
 		connect = remoteDialer(rc, m, func(msg string) {
-			if !*asJSON && isTerminal(os.Stderr) {
+			if !*asJSON {
 				fmt.Fprintf(os.Stderr, "· %s\n", msg)
 			}
 		})
