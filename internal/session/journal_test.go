@@ -339,7 +339,13 @@ func TestReplayToLiveUnderConcurrency(t *testing.T) {
 			const n = 600
 			var wg sync.WaitGroup
 			wg.Add(1)
+			// done : tout est publié. La remise aux abonnés est synchrone :
+			// passé ce point, chaque événement est dans le canal de l'abonné
+			// ou ce canal est fermé (abonné en retard). Aucune attente
+			// minutée n'est donc nécessaire pour conclure.
+			done := make(chan struct{})
 			go func() {
+				defer close(done)
 				defer wg.Done()
 				for i := 0; i < n; i++ {
 					if err := r.Publish(id, a, proto.Event{Kind: proto.EventMessageDelta, MessageID: "m", Text: "x"}); err != nil {
@@ -381,17 +387,23 @@ func TestReplayToLiveUnderConcurrency(t *testing.T) {
 				budget := rand.IntN(40)
 			live:
 				for budget > 0 && cursor < last {
+					var rec proto.Record
+					var ok bool
 					select {
-					case rec, ok := <-sub.C():
-						if !ok {
-							break live
+					case rec, ok = <-sub.C():
+					case <-done:
+						select {
+						case rec, ok = <-sub.C():
+						default:
+							info, _ := r.Get(id)
+							t.Fatalf("événement perdu : direct vide et ouvert au curseur %d, journal jusqu'à %d", cursor, info.LastSeq)
 						}
-						take(rec)
-						budget--
-					case <-time.After(5 * time.Second):
-						info, _ := r.Get(id)
-						t.Fatalf("direct muet au curseur %d ; journal jusqu'à %d", cursor, info.LastSeq)
 					}
+					if !ok {
+						break live
+					}
+					take(rec)
+					budget--
 				}
 				r.Unsubscribe(sub)
 			}
