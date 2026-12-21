@@ -102,7 +102,7 @@ interface Numbered {
 export const MAX_HISTORY_CHUNK = 1 << 20;
 
 /** Nombre maximal de messages non numérotés (accusés) gardés pendant une coupure. */
-const MAX_PENDING = 1000;
+export const MAX_PENDING = 1000;
 
 export class DaemonLink {
 	private readonly opts: Required<Omit<LinkOptions, "daemonLog" | "onStatus" | "log">> &
@@ -113,8 +113,13 @@ export class DaemonLink {
 	private reserve: Numbered[] = [];
 	private reserveBytes = 0;
 	private seq = 0;
-	/** Messages non numérotés en attente de connexion. */
-	private pending: Outgoing[] = [];
+	/**
+	 * Messages non numérotés en attente de connexion, dans l'ordre. Un
+	 * accusé est rangé sous l'identifiant de sa commande : seul le dernier
+	 * accusé d'une commande compte.
+	 */
+	private pending = new Map<string, Outgoing>();
+	private pendingN = 0;
 	private backoff: number;
 	private retryTimer: ReturnType<typeof setTimeout> | undefined;
 	private helloTimer: ReturnType<typeof setTimeout> | undefined;
@@ -198,8 +203,17 @@ export class DaemonLink {
 				this.write(JSON.stringify(msg));
 				return;
 			}
-			this.pending.push(msg);
-			if (this.pending.length > MAX_PENDING) this.pending.shift();
+			const key = msg.type === "command_ack" ? `ack:${msg.command_id}` : `msg:${++this.pendingN}`;
+			// Un nouvel accusé de la même commande remplace l'ancien, à sa
+			// place de dernier arrivé.
+			this.pending.delete(key);
+			this.pending.set(key, msg);
+			while (this.pending.size > MAX_PENDING) {
+				const [oldest, dropped] = this.pending.entries().next().value as [string, Outgoing];
+				this.pending.delete(oldest);
+				const what = dropped.type === "command_ack" ? `accusé de la commande ${dropped.command_id}` : `message ${dropped.type}`;
+				this.debug(`${what} abandonné : plus de ${MAX_PENDING} messages en attente du démon`);
+			}
 		} catch (err) {
 			this.debug(`envoi impossible : ${String(err)}`);
 		}
@@ -241,7 +255,7 @@ export class DaemonLink {
 		this.state = "closed";
 		this.reserve = [];
 		this.reserveBytes = 0;
-		this.pending = [];
+		this.pending.clear();
 		this.emitStatus("closed");
 		if (!socket) return;
 		try {
@@ -463,7 +477,7 @@ export class DaemonLink {
 					this.state = "closed";
 					this.reserve = [];
 					this.reserveBytes = 0;
-					this.pending = [];
+					this.pending.clear();
 				}
 				socket.destroy();
 				return;
@@ -500,8 +514,8 @@ export class DaemonLink {
 			this.write(JSON.stringify({ type: "event", seq: oldest - 1, event: { kind: "history_gap", missing } }));
 		}
 		for (const n of this.reserve) this.write(n.line);
-		const pending = this.pending;
-		this.pending = [];
+		const pending = [...this.pending.values()];
+		this.pending.clear();
 		for (const msg of pending) this.write(JSON.stringify(msg));
 	}
 

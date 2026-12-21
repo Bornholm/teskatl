@@ -4,7 +4,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { DaemonLink, MAX_HISTORY_CHUNK, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "../src/connection.ts";
+import { DaemonLink, MAX_HISTORY_CHUNK, MAX_PENDING, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "../src/connection.ts";
 import type { Hello, Prompt } from "../src/protocol.ts";
 
 const dirs: string[] = [];
@@ -294,6 +294,30 @@ describe("DaemonLink", () => {
 			["k0", "k1", "k2"],
 		);
 		assert.equal(hist[0].events[0].content[0].text, text);
+		await link.close();
+		await d.close();
+	});
+
+	it("replie les accusés d'une même commande et trace ceux qu'il abandonne", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		await d.listen();
+		const logs: string[] = [];
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {}, log: (m) => logs.push(m) });
+		// Avant la connexion : tout attend.
+		link.send({ type: "command_ack", command_id: "c-same", status: "accepted" });
+		for (let i = 0; i < MAX_PENDING; i++) link.send({ type: "command_ack", command_id: `c${i}`, status: "accepted" });
+		link.send({ type: "command_ack", command_id: "c-same", status: "rejected", code: "agent_rejected" });
+		link.start();
+		await d.waitFor((l) => l.filter((x) => x.type === "command_ack").length >= MAX_PENDING);
+		await new Promise((r) => setTimeout(r, 50));
+		const acks = d.lines.filter((l) => l.type === "command_ack") as { command_id: string; status: string }[];
+		assert.equal(acks.length, MAX_PENDING);
+		const same = acks.filter((a) => a.command_id === "c-same");
+		assert.deepEqual(same.map((a) => a.status), ["rejected"], "accusés d'une commande non repliés");
+		// Le plus ancien accusé d'une autre commande est abandonné, et tracé.
+		assert.ok(!acks.some((a) => a.command_id === "c0"));
+		assert.ok(logs.some((m) => m.includes("accusé de la commande c0 abandonné")), logs.join("\n"));
 		await link.close();
 		await d.close();
 	});
