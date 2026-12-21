@@ -75,18 +75,13 @@ func runAttach(args []string) int {
 	defer signal.Stop(sigs)
 
 	state := info.State
-	pending := 0 // commandes sans accusé final
-	// unseen retient les commandes acceptées dont le message n'est pas encore
-	// apparu dans la conversation, avec leur texte.
-	unseen := map[string]string{}
-	texts := map[string]string{}
-	inTurn := false // un message de nos commandes est apparu, tour non fini
+	var cmds commandTracker
 	inputClosed := false
 	// caughtUp : le journal connu à l'abonnement est affiché.
 	caughtUp := info.LastSeq <= *from
 
 	for {
-		if inputClosed && caughtUp && pending == 0 && len(unseen) == 0 && !inTurn && state != proto.StateRunning {
+		if inputClosed && caughtUp && cmds.settled() && state != proto.StateRunning {
 			return exitOK
 		}
 		select {
@@ -107,32 +102,10 @@ func runAttach(args []string) int {
 			} else {
 				out.record(rec)
 			}
+			cmds.event(rec.Event)
 			switch ev := rec.Event; ev.Kind {
 			case proto.EventStateChanged:
 				state = ev.State
-			case proto.EventMessageStarted:
-				if ev.Role != proto.RoleUser {
-					break
-				}
-				if ev.Origin != nil && ev.Origin.CommandID != "" {
-					if _, ok := unseen[ev.Origin.CommandID]; ok {
-						delete(unseen, ev.Origin.CommandID)
-						inTurn = true
-					}
-					break
-				}
-				// Un adaptateur qui ne relie pas le message à sa commande :
-				// on se rabat sur le texte.
-				text := contentText(ev.Content, false)
-				for id, t := range unseen {
-					if t == text {
-						delete(unseen, id)
-						inTurn = true
-						break
-					}
-				}
-			case proto.EventTurnEnded:
-				inTurn = false
 			case proto.EventSessionEnded:
 				out.endLine()
 				return exitOK
@@ -144,16 +117,7 @@ func runAttach(args []string) int {
 			} else {
 				out.ack(ack)
 			}
-			switch ack.Status {
-			case proto.AckAccepted:
-				pending--
-				unseen[ack.CommandID] = texts[ack.CommandID]
-			case proto.AckRejected:
-				pending--
-			}
-			if ack.Status != proto.AckReceived {
-				delete(texts, ack.CommandID)
-			}
+			cmds.ack(ack)
 
 		case in, ok := <-lines:
 			if !ok {
@@ -179,8 +143,7 @@ func runAttach(args []string) int {
 			if err != nil {
 				return fail(err)
 			}
-			pending++
-			texts[p.CommandID] = contentText(p.Content, false)
+			cmds.sent(p.CommandID, contentText(p.Content, false))
 			go func() {
 				final := false
 				for a := range ch {
@@ -267,4 +230,95 @@ func isTerminal(f *os.File) bool {
 
 func useColor(f *os.File) bool {
 	return os.Getenv("NO_COLOR") == "" && isTerminal(f)
+}
+
+// commandTracker suit les instructions envoyées par attach jusqu'à la fin du
+// tour qu'elles déclenchent. Le message d'une instruction peut apparaître
+// dans le journal avant son accusé « accepted » : l'adaptateur relaie les
+// deux sur des chemins distincts.
+type commandTracker struct {
+	// pending : commande → texte, pour les commandes sans accusé final.
+	pending map[string]string
+	// unseen : commandes acceptées dont le message n'est pas encore apparu.
+	unseen map[string]string
+	// seen : commandes encore sans accusé final dont le message est apparu.
+	seen   map[string]bool
+	inTurn bool // un message de nos commandes est apparu, tour non fini
+}
+
+func (t *commandTracker) init() {
+	if t.pending == nil {
+		t.pending, t.unseen, t.seen = map[string]string{}, map[string]string{}, map[string]bool{}
+	}
+}
+
+func (t *commandTracker) sent(id, text string) {
+	t.init()
+	t.pending[id] = text
+}
+
+func (t *commandTracker) ack(a proto.CommandAck) {
+	t.init()
+	if a.Status == proto.AckReceived {
+		return
+	}
+	text, ok := t.pending[a.CommandID]
+	if !ok {
+		return
+	}
+	delete(t.pending, a.CommandID)
+	seen := t.seen[a.CommandID]
+	delete(t.seen, a.CommandID)
+	if a.Status == proto.AckAccepted && !seen {
+		t.unseen[a.CommandID] = text
+	}
+}
+
+func (t *commandTracker) event(ev proto.Event) {
+	t.init()
+	switch ev.Kind {
+	case proto.EventTurnEnded:
+		t.inTurn = false
+	case proto.EventMessageStarted:
+		if ev.Role != proto.RoleUser {
+			return
+		}
+		id := ""
+		if ev.Origin != nil && ev.Origin.CommandID != "" {
+			id = ev.Origin.CommandID
+		} else {
+			// Un adaptateur qui ne relie pas le message à sa commande : on
+			// se rabat sur le texte.
+			id = t.byText(contentText(ev.Content, false))
+		}
+		if id == "" {
+			return
+		}
+		if _, ok := t.unseen[id]; ok {
+			delete(t.unseen, id)
+			t.inTurn = true
+		} else if _, ok := t.pending[id]; ok && !t.seen[id] {
+			t.seen[id] = true
+			t.inTurn = true
+		}
+	}
+}
+
+func (t *commandTracker) byText(text string) string {
+	for id, s := range t.unseen {
+		if s == text {
+			return id
+		}
+	}
+	for id, s := range t.pending {
+		if s == text && !t.seen[id] {
+			return id
+		}
+	}
+	return ""
+}
+
+// settled indique qu'aucune instruction n'attend d'accusé ni de tour.
+func (t *commandTracker) settled() bool {
+	return len(t.pending) == 0 && len(t.unseen) == 0 && !t.inTurn
 }
