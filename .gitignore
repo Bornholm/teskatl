@@ -1,0 +1,14 @@
+/build/
+/dist/
+*.aar
+*.test
+coverage.out
+node_modules/
+/android/app/libs/
+/android/.gradle/
+/android/.kotlin/
+/android/app/build/
+/android/local.properties
+*.jks
+/teskatl
+.teskatl/
