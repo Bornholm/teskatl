@@ -6,8 +6,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bornholm/teskatl/internal/conformance"
+	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/internal/testadapter"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -128,5 +130,60 @@ func TestAttachNoReminderWithoutTerminal(t *testing.T) {
 	}
 	if strings.Contains(string(b), "Pour reprendre") {
 		t.Fatalf("rappel écrit sur une sortie d'erreur redirigée : %q", b)
+	}
+}
+
+// Après une lacune, le curseur passe au dernier événement purgé ; un journal
+// entièrement purgé est rattrapé d'emblée.
+func TestAfterGap(t *testing.T) {
+	cases := []struct {
+		cursor, first, last, want uint64
+	}{
+		{0, 10, 20, 9},   // lacune ordinaire
+		{0, 21, 20, 20},  // tout purgé : rattrapé
+		{15, 10, 20, 15}, // curseur déjà dans le journal
+		{0, 0, 0, 0},     // journal jamais écrit
+	}
+	for _, c := range cases {
+		got := afterGap(c.cursor, proto.SessionInfo{FirstSeq: c.first, LastSeq: c.last})
+		if got != c.want {
+			t.Errorf("afterGap(%d, %d-%d) = %d, attendu %d", c.cursor, c.first, c.last, got, c.want)
+		}
+	}
+}
+
+// Un journal entièrement purgé ne bloque pas attach : la lacune est
+// signalée, le curseur recalé, et attach rend la main en fin de saisie.
+func TestAttachFullyPurgedJournalExits(t *testing.T) {
+	env := conformance.NewEnvWith(t, session.Options{Retention: session.Retention{MaxBytes: 1, Interval: -1}})
+	a, err := testadapter.Connect(context.Background(), testadapter.Config{Socket: env.Socket, Cwd: "/w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	env.Registry.Purge()
+	info, _ := env.Registry.Get(a.SessionID)
+	if info.FirstSeq != info.LastSeq+1 {
+		t.Fatalf("journal non vidé : %d-%d", info.FirstSeq, info.LastSeq)
+	}
+	type result struct {
+		out  string
+		code int
+	}
+	res := make(chan result, 1)
+	go func() {
+		out, code := capture(t, "", "attach", "--socket", env.Socket, "--json", a.SessionID)
+		res <- result{out, code}
+	}()
+	select {
+	case r := <-res:
+		if r.code != exitOK || !strings.Contains(r.out, `"gap":true`) {
+			t.Fatalf("attach : %d\n%s", r.code, r.out)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("attach ne rend pas la main sur un journal entièrement purgé")
+	}
+	if got, ok := loadCursor(a.SessionID); !ok || got != info.LastSeq {
+		t.Fatalf("curseur enregistré %d, attendu %d", got, info.LastSeq)
 	}
 }

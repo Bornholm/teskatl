@@ -45,8 +45,11 @@ type Options struct {
 // Env est l'environnement monté par la suite : un démon complet, avec son
 // stockage persistant, sur un socket et un fichier d'état temporaires.
 type Env struct {
-	Socket   string
-	State    string
+	Socket string
+	State  string
+	// Options règle le registre à chaque démarrage ; son Store est
+	// remplacé par le fichier d'état.
+	Options  session.Options
 	Registry *session.Registry
 	Server   *local.Server
 	store    *store.Bolt
@@ -55,13 +58,19 @@ type Env struct {
 // NewEnv monte un démon sur un socket temporaire, fermé à la fin du test.
 func NewEnv(t testing.TB) *Env {
 	t.Helper()
+	return NewEnvWith(t, session.Options{})
+}
+
+// NewEnvWith fait comme NewEnv avec des options de registre.
+func NewEnvWith(t testing.TB, opts session.Options) *Env {
+	t.Helper()
 	// Un chemin de socket est borné à une centaine d'octets : répertoire court.
 	dir, err := os.MkdirTemp("", "tk")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	e := &Env{Socket: filepath.Join(dir, "daemon.sock"), State: filepath.Join(dir, "state.db")}
+	e := &Env{Socket: filepath.Join(dir, "daemon.sock"), State: filepath.Join(dir, "state.db"), Options: opts}
 	e.Start(t)
 	t.Cleanup(e.Stop)
 	return e
@@ -74,7 +83,9 @@ func (e *Env) Start(t testing.TB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, err := session.New(session.Options{Store: st})
+	opts := e.Options
+	opts.Store = st
+	reg, err := session.New(opts)
 	if err != nil {
 		st.Close()
 		t.Fatal(err)

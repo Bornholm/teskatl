@@ -98,15 +98,19 @@ func runAttach(args []string) int {
 			fmt.Fprintf(os.Stderr, "Dernier événement affiché : %d. Pour reprendre : teskatl attach %s --from %d\n", cursor, info.ID, cursor)
 		}
 	}()
+	// gap signale une lacune et recale le curseur sur le premier événement
+	// conservé : la partie purgée n'est plus à attendre ni à redemander.
 	gap := func(s *local.ClientSubscription) {
 		if !s.Gap {
 			return
 		}
 		if *asJSON {
 			jsonLine(os.Stdout, &proto.Subscribed{Session: s.Session, Gap: true})
-			return
+		} else {
+			out.line(ansiYellow, "… historique incomplet : les événements %d à %d ne sont plus conservés, le journal reprend à %d", cursor+1, s.Session.FirstSeq-1, s.Session.FirstSeq)
 		}
-		out.line(ansiYellow, "… historique incomplet : les événements %d à %d ne sont plus conservés, le journal reprend à %d", cursor+1, s.Session.FirstSeq-1, s.Session.FirstSeq)
+		cursor = afterGap(cursor, s.Session)
+		saveCursor(info.ID, cursor)
 	}
 	gap(sub)
 
@@ -232,6 +236,15 @@ func retryable(err error) bool {
 		return re.Code == proto.CodeLagging || re.Code == proto.CodeCursorExpired
 	}
 	return errors.Is(err, local.ErrDaemonUnreachable)
+}
+
+// afterGap rend le curseur après une lacune : le dernier événement purgé.
+// Un journal entièrement purgé (FirstSeq = LastSeq+1) est ainsi rattrapé.
+func afterGap(cursor uint64, s proto.SessionInfo) uint64 {
+	if s.FirstSeq > 0 && s.FirstSeq-1 > cursor {
+		return s.FirstSeq - 1
+	}
+	return cursor
 }
 
 // resubscribe ouvre une connexion et s'abonne après le curseur.
