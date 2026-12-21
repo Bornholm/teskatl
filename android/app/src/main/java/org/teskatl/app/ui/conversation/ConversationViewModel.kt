@@ -200,9 +200,17 @@ class ConversationViewModel(
 
     private val context = combine(repo.session(ref), repo.machine(ref.machineId), repo.network, repo.outbox, repo.settings) { s, m, n, o, st ->
         Context(s, m, n, o.size, ref in st.mutedSessions)
-    }
+    }.combine(repo.interrupting(ref)) { c, i -> c.copy(interrupting = i) }
 
-    private data class Context(val session: Session?, val machine: Machine?, val network: NetworkState, val queued: Int, val muted: Boolean)
+    private data class Context(
+        val session: Session?,
+        val machine: Machine?,
+        val network: NetworkState,
+        val queued: Int,
+        val muted: Boolean,
+        // Tour en cours d'interruption, d'après le dépôt.
+        val interrupting: String? = null,
+    )
 
     private data class Local(val text: String, val mode: DeliveryMode?, val attachments: List<String>, val interrupt: String?, val deciding: Boolean, val message: UiMessage?)
 
@@ -220,7 +228,9 @@ class ConversationViewModel(
             text = l.text,
             chosenMode = l.mode,
             attachments = l.attachments.mapNotNull { byId[it] },
-            interruptPending = l.interrupt != null && tl.currentTurn == l.interrupt,
+            // Demande en vol sur cet écran, ou interruption connue du dépôt ;
+            // dans les deux cas, seulement tant que ce tour est en cours.
+            interruptPending = tl.currentTurn != null && (tl.currentTurn == l.interrupt || tl.currentTurn == ctx.interrupting),
             deciding = l.deciding,
             message = l.message,
             queued = ctx.queued,

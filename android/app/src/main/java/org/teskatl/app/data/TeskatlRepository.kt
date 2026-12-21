@@ -154,6 +154,13 @@ interface TeskatlRepository {
     suspend fun interrupt(ref: SessionRef, turnId: String): InterruptResult
 
     /**
+     * Tour dont l'interruption est demandée et pas encore constatée, ou null.
+     * La valeur revient à null à la fin du tour, quel que soit l'écran
+     * ouvert : une conversation rouverte entre-temps l'affiche encore.
+     */
+    fun interrupting(ref: SessionRef): Flow<String?>
+
+    /**
      * Répond à une demande d'approbation. Jamais mise en file (F13-13). Une
      * réponse tardive est rejetée avec la décision effective et son origine
      * (F11-13).

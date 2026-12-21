@@ -185,4 +185,31 @@ class ViewModelTest {
         runCurrent()
         assertNull(vm.state.value.message)
     }
+
+    // L'interruption demandée se lit dans le dépôt : une conversation rouverte
+    // pendant l'interruption l'affiche encore, jusqu'à la fin du tour.
+    @Test
+    fun interruptionPendingSurvivesReopening() = runTest(dispatcher) {
+        val r = repo()
+        val console = SessionRef(Demo.STATION, "s-console-9c41")
+        val first = ConversationViewModel(r, console)
+        val c1 = collect(first)
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals("t2", first.state.value.timeline.currentTurn)
+        first.interrupt()
+        runCurrent()
+        assertTrue(first.state.value.interruptPending)
+        c1.cancel()
+
+        val reopened = ConversationViewModel(r, console)
+        collect(reopened)
+        advanceTimeBy(100)
+        runCurrent()
+        assertTrue(reopened.state.value.interruptPending)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertNull(reopened.state.value.timeline.currentTurn)
+        assertFalse(reopened.state.value.interruptPending)
+    }
 }

@@ -78,7 +78,7 @@ class FakeTeskatlRepository(
     private val settingsState = MutableStateFlow(Settings())
     private val storageState = MutableStateFlow(StorageUsage(184L * 1024 * 1024, 96L * 1024 * 1024))
     private val networkState = MutableStateFlow(NetworkState.ONLINE)
-    private val interrupting = MutableStateFlow<Set<SessionRef>>(emptySet())
+    private val interruptingState = MutableStateFlow<Map<SessionRef, String>>(emptyMap())
 
     private val simulations = mutableMapOf<SessionRef, Job>()
     private val idCounters = mutableMapOf<SessionRef, Int>()
@@ -426,7 +426,7 @@ class FakeTeskatlRepository(
     override suspend fun interrupt(ref: SessionRef, turnId: String): InterruptResult {
         if (!canDeliver(ref)) return InterruptResult.Refused(UNREACHABLE)
         if (currentTurn(ref) != turnId) return InterruptResult.Refused(Failure.Known(FailureCode.TURN_ENDED))
-        interrupting.update { it + ref }
+        interruptingState.update { it + (ref to turnId) }
         scope.launch {
             delay(800)
             simulations.remove(ref)?.cancel()
@@ -443,10 +443,12 @@ class FakeTeskatlRepository(
                 turnEnd(clock(), turnId, TurnEndReason.INTERRUPTED)
                 state(clock(), SessionState.IDLE)
             }
-            interrupting.update { it - ref }
+            interruptingState.update { it - ref }
         }
         return InterruptResult.Requested
     }
+
+    override fun interrupting(ref: SessionRef): Flow<String?> = interruptingState.map { it[ref] }.distinctUntilChanged()
 
     private fun openMessages(events: List<SessionEvent>): List<String> {
         val open = linkedSetOf<String>()
