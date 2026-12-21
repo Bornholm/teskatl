@@ -48,7 +48,9 @@
 // événement y porte une clé stable (champ key) : le démon n'importe pas un
 // événement dont le couple (type, clé) est déjà dans le journal (F12-06), et
 // refuse un événement d'historique sans clé, qui serait dupliqué à chaque
-// raccordement.
+// raccordement. Ce refus n'annule pas le reste du message : les événements
+// à clé qui l'accompagnent sont journalisés, et l'erreur bad_request ne
+// porte que sur ceux qui ont été écartés.
 //
 // # Approbations
 //

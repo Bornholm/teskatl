@@ -467,6 +467,16 @@ func (e *entry) numbered(seq uint64) (src *Source, dup bool) {
 	return &Source{Stream: e.source.Stream, Seq: seq}, false
 }
 
+// traceDup trace un message dont le numéro est déjà journalisé. Un renvoi
+// à l'identique est ignoré à juste titre ; mais l'adaptateur ne renvoie que
+// ce qui suit Welcome.Received, et un numéro qui revient peut trahir un
+// adaptateur qui réutilise un numéro pour un autre contenu, contenu alors
+// perdu sans signal. La trace le rend visible.
+func (r *Registry) traceDup(e *entry, seq uint64) {
+	r.opts.Logger.Info("message d'adaptateur ignoré : numéro déjà journalisé dans le flux",
+		"session", e.info.ID, "stream", e.source.Stream, "seq", seq, "received", e.source.Seq)
+}
+
 // skip avance la position du flux sans rien journaliser.
 func (r *Registry) skip(e *entry, src *Source) {
 	if src == nil {
@@ -490,6 +500,7 @@ func (r *Registry) PublishSeq(sessionID string, a Adapter, ev proto.Event, seq u
 	}
 	src, dup := e.numbered(seq)
 	if dup {
+		r.traceDup(e, seq)
 		return nil
 	}
 	if err := checkEvent(ev); err != nil {
@@ -539,6 +550,7 @@ func (r *Registry) History(sessionID string, a Adapter, events []proto.Event, se
 	}
 	src, dup := e.numbered(seq)
 	if dup {
+		r.traceDup(e, seq)
 		return 0, nil
 	}
 	var bad error

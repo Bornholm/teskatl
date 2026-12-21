@@ -119,8 +119,14 @@ type EventMsg struct {
 // dans l'ordre. Un adaptateur peut l'envoyer en plusieurs messages et le
 // renvoyer à chaque connexion : le démon ignore les événements dont le
 // couple (type, clé) est déjà journalisé dans la session, et refuse ceux
-// qui n'ont pas de clé. Les événements
-// d'historique ne changent pas l'état de la session.
+// qui n'ont pas de clé. Les événements d'historique ne changent pas l'état
+// de la session.
+//
+// Le refus est partiel : dans un message qui mêle événements avec et sans
+// clé, les événements à clé sont journalisés et l'adaptateur reçoit tout de
+// même une "error" de code bad_request, qui signale les seuls événements
+// écartés. Le message est consommé : le renvoyer n'importerait rien de
+// plus, il faut corriger l'adaptateur.
 type History struct {
 	// Seq numérote le message dans le flux de l'adaptateur, comme EventMsg.
 	Seq    uint64  `json:"seq,omitempty"`

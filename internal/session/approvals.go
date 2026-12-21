@@ -132,6 +132,7 @@ func (r *Registry) RequestApproval(sessionID string, a Adapter, ap proto.Approva
 	}
 	src, dup := e.numbered(seq)
 	if dup {
+		r.traceDup(e, seq)
 		return nil
 	}
 	if err := checkApproval(e, ap); err != nil {
@@ -221,6 +222,7 @@ func (r *Registry) ResolveApproval(sessionID string, a Adapter, approvalID strin
 	}
 	src, dup := e.numbered(seq)
 	if dup {
+		r.traceDup(e, seq)
 		return nil
 	}
 	if err := checkResolution(res); err != nil {
