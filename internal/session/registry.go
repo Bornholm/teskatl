@@ -294,6 +294,11 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		l := *h.Link
 		l.SessionID = r.findByAgentSession(h.Agent.Name, l.AgentSessionID)
 		info.Link = &l
+	} else if prev := r.findByAgentSession(h.Agent.Name, h.AgentSessionID); prev != "" {
+		// La conversation a déjà été suivie sous une session terminée :
+		// l'agent la reprend (relancé sur la même conversation), même sans
+		// le dire (F05-09).
+		info.Link = &proto.Link{Relation: proto.RelationResumes, AgentSessionID: h.AgentSessionID, SessionID: prev}
 	}
 	e := newEntry(info)
 	r.sessions[info.ID] = e

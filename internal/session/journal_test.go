@@ -520,3 +520,20 @@ func TestLinksPersisted(t *testing.T) {
 		})
 	}
 }
+
+// Un agent relancé sur une conversation déjà suivie ouvre une session liée
+// à la précédente, même sans lien annoncé.
+func TestRelaunchedConversationLinked(t *testing.T) {
+	r := newReg(t, session.Options{})
+	a := adapter{}
+	o1, _ := r.Attach(helloStream("conv", ""), a)
+	r.End(o1.Info.ID, a, proto.EndClosed)
+	o2, err := r.Attach(helloStream("conv", ""), adapter{})
+	must(t, err)
+	if o2.Resumed || o2.Info.ID == o1.Info.ID {
+		t.Fatal("session terminée rouverte")
+	}
+	if l := o2.Info.Link; l == nil || l.Relation != proto.RelationResumes || l.SessionID != o1.Info.ID {
+		t.Fatalf("lien %+v", o2.Info.Link)
+	}
+}
