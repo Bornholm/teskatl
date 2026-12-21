@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bornholm/teskatl/internal/conformance"
+	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/internal/testadapter"
 	"github.com/bornholm/teskatl/proto"
@@ -185,5 +188,62 @@ func TestAttachFullyPurgedJournalExits(t *testing.T) {
 	}
 	if got, ok := loadCursor(a.SessionID); !ok || got != info.LastSeq {
 		t.Fatalf("curseur enregistré %d, attendu %d", got, info.LastSeq)
+	}
+}
+
+// Un refus définitif (session inconnue, effacée par la rétention) arrête la
+// reprise au lieu de réessayer sans fin.
+func TestReconnectStopsOnDefinitiveRefusal(t *testing.T) {
+	env := conformance.NewEnv(t)
+	type result struct {
+		stopped bool
+		err     error
+	}
+	res := make(chan result, 1)
+	go func() {
+		_, _, stopped, err := reconnect(env.Socket, "inconnue", 0, make(chan os.Signal), func(string) {})
+		res <- result{stopped, err}
+	}()
+	select {
+	case r := <-res:
+		var re *local.RemoteError
+		if r.stopped || !errors.As(r.err, &re) || re.Code != proto.CodeUnknownSession {
+			t.Fatalf("reprise : arrêt %v, erreur %v", r.stopped, r.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("la reprise réessaie sans fin sur une session inconnue")
+	}
+}
+
+// Tant que le démon reste injoignable, la reprise le dit périodiquement, et
+// un signal l'arrête.
+func TestReconnectNotifiesWhileWaiting(t *testing.T) {
+	old := waitNotice
+	waitNotice = 50 * time.Millisecond
+	defer func() { waitNotice = old }()
+	socket := filepath.Join(t.TempDir(), "absent.sock")
+	notes := make(chan string, 16)
+	sigs := make(chan os.Signal, 1)
+	done := make(chan bool, 1)
+	go func() {
+		_, _, stopped, _ := reconnect(socket, "s", 0, sigs, func(m string) { notes <- m })
+		done <- stopped
+	}()
+	select {
+	case m := <-notes:
+		if !strings.Contains(m, "toujours en attente du démon") {
+			t.Fatalf("rappel : %q", m)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("aucun rappel pendant l'attente")
+	}
+	sigs <- os.Interrupt
+	select {
+	case stopped := <-done:
+		if !stopped {
+			t.Fatal("arrêt non signalé")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("le signal n'arrête pas la reprise")
 	}
 }

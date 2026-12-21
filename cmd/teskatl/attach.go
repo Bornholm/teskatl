@@ -148,9 +148,18 @@ func runAttach(args []string) int {
 				}
 				c.Close()
 				var stopped bool
-				c, sub, stopped = reconnect(*socket, info.ID, cursor, sigs)
+				c, sub, stopped, err = reconnect(*socket, info.ID, cursor, sigs, func(msg string) {
+					if *asJSON {
+						fmt.Fprintf(os.Stderr, "teskatl : %s\n", msg)
+					} else {
+						out.line(ansiDim, "· %s", msg)
+					}
+				})
 				if stopped {
 					return exitOK
+				}
+				if err != nil {
+					return fail(fmt.Errorf("reprise de la session %s impossible : %w", info.ID, err))
 				}
 				gap(sub)
 				until = sub.Session.LastSeq
@@ -227,15 +236,17 @@ func runAttach(args []string) int {
 	}
 }
 
-// retryable indique une fin d'abonnement après laquelle un réabonnement
-// avec le curseur reprend le fil : abonné trop lent, rejeu rattrapé par la
-// purge, démon perdu.
+// retryable indique une erreur après laquelle un réabonnement avec le
+// curseur reprend le fil : abonné trop lent, rejeu rattrapé par la purge,
+// démon perdu ou qui redémarre. Les autres refus sont définitifs : session
+// inconnue (effacée par la rétention), version non supportée, requête
+// refusée.
 func retryable(err error) bool {
 	var re *local.RemoteError
 	if errors.As(err, &re) {
 		return re.Code == proto.CodeLagging || re.Code == proto.CodeCursorExpired
 	}
-	return errors.Is(err, local.ErrDaemonUnreachable)
+	return errors.Is(err, local.ErrDaemonUnreachable) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // afterGap rend le curseur après une lacune : le dernier événement purgé.
@@ -263,18 +274,32 @@ func resubscribe(socket, id string, cursor uint64) (*local.Client, *local.Client
 	return c, sub, nil
 }
 
-// reconnect réessaie jusqu'au succès ou à un signal d'arrêt, avec un délai
-// croissant : le démon peut redémarrer.
-func reconnect(socket, id string, cursor uint64, sigs <-chan os.Signal) (*local.Client, *local.ClientSubscription, bool) {
+// waitNotice sépare deux rappels pendant une attente de reconnexion.
+var waitNotice = 10 * time.Second
+
+// reconnect se réabonne avec un délai croissant tant que l'erreur est
+// passagère (le démon peut redémarrer), en le rappelant par notify toutes
+// les waitNotice. Il rend l'erreur d'un refus définitif, et stopped sur un
+// signal d'arrêt.
+func reconnect(socket, id string, cursor uint64, sigs <-chan os.Signal, notify func(string)) (c *local.Client, sub *local.ClientSubscription, stopped bool, err error) {
 	delay := 100 * time.Millisecond
+	start := time.Now()
+	next := start.Add(waitNotice)
 	for {
 		c, sub, err := resubscribe(socket, id, cursor)
 		if err == nil {
-			return c, sub, false
+			return c, sub, false, nil
+		}
+		if !retryable(err) {
+			return nil, nil, false, err
+		}
+		if now := time.Now(); !now.Before(next) {
+			notify(fmt.Sprintf("toujours en attente du démon depuis %s (%v) ; Ctrl-C pour quitter", now.Sub(start).Round(time.Second), err))
+			next = now.Add(waitNotice)
 		}
 		select {
 		case <-sigs:
-			return nil, nil, true
+			return nil, nil, true, nil
 		case <-time.After(delay):
 		}
 		delay = min(delay*2, 3*time.Second)
