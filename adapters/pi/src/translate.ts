@@ -310,13 +310,10 @@ export class Translator {
 	}
 
 	toolUpdate(e: PiToolEvent): Event[] {
-		return [
-			{
-				kind: "tool_call_updated",
-				turn_id: this.turnId,
-				tool_call: { id: e.toolCallId, ...toolOutput(e.partialResult) },
-			},
-		];
+		const output = toolOutput(e.partialResult);
+		// Une mise à jour sans sortie n'apprend rien au client.
+		if (!output.output) return [];
+		return [{ kind: "tool_call_updated", turn_id: this.turnId, tool_call: { id: e.toolCallId, ...output } }];
 	}
 
 	toolEnd(e: PiToolEvent): Event[] {

@@ -276,7 +276,7 @@ export class DaemonLink {
 				this.emitStatus("disconnected", `démarrage du démon impossible : ${err.message}`);
 			});
 			child.unref();
-			this.debug(`démon démarré : ${cmd.join(" ")}`);
+			this.debug(`démarrage du démon : ${cmd.join(" ")}`);
 			// Le démon met un instant à ouvrir son socket.
 			this.backoff = this.opts.minBackoff;
 		} catch (err) {
