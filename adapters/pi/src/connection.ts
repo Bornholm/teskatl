@@ -338,8 +338,10 @@ export class DaemonLink {
 				const r = msg as Extract<Incoming, { type: "refused" }>;
 				this.debug(`refusé par le démon : ${r.message} (${r.code})`);
 				this.emitStatus("refused", `${r.message} (${r.code})`);
-				if (r.code === "unsupported_version" || r.code === "bad_request") {
-					// Réessayer ne changerait rien (F20-13).
+				if (r.code === "unsupported_version") {
+					// Réessayer ne changerait rien (F20-13). Les autres refus
+					// (bad_request compris) suivent le délai de reconnexion :
+					// un démon mis à jour entre-temps peut accepter.
 					this.stopped = true;
 					this.clearTimers();
 					this.state = "closed";

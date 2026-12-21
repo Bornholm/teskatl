@@ -182,6 +182,23 @@ describe("DaemonLink", () => {
 		await d.close();
 	});
 
+	it("réessaie après un refus bad_request", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		let n = 0;
+		d.reply = () => (++n === 1 ? { type: "refused", code: "bad_request", message: "hello illisible" } : { type: "welcome", version: 1, session_id: "s1", resumed: false });
+		await d.listen();
+		const statuses: string[] = [];
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {}, onStatus: (s) => statuses.push(s), minBackoff: 10, maxBackoff: 20 });
+		link.start();
+		await d.waitFor((l) => l.filter((x) => x.type === "hello").length >= 2);
+		assert.ok(statuses.includes("refused"));
+		link.event({ kind: "turn_started" });
+		await d.waitFor((l) => l.some((x) => x.type === "event"));
+		await link.close();
+		await d.close();
+	});
+
 	it("démarre le démon absent, une seule fois par intervalle, sans lever", async () => {
 		const path = socketPath();
 		const spawned: string[][] = [];
