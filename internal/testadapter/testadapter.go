@@ -92,6 +92,9 @@ type Adapter struct {
 	mu    sync.Mutex
 	queue []*proto.Prompt
 	state *sessionState
+	// hookBeforeIdle est appelé à la fin de chaque tour, avant la décision
+	// de s'arrêter, pour les tests.
+	hookBeforeIdle func(*Adapter)
 }
 
 // sessionState survit aux reconnexions d'un même adaptateur (Serve).
@@ -221,22 +224,29 @@ func (a *Adapter) next(prefix string, n *int) string {
 	return prefix + strconv.Itoa(*n)
 }
 
-// play joue un tour, puis les instructions mises en attente.
+// play joue un tour, puis les instructions mises en attente. La décision de
+// s'arrêter est prise sous les deux verrous, dans le même ordre que
+// onPrompt (état puis file) : une instruction ne peut pas arriver entre le
+// constat d'une file vide et le retour à l'inactivité.
 func (a *Adapter) play(p *proto.Prompt) {
-	for p != nil {
+	for {
 		a.turn(p)
-		a.mu.Lock()
-		if len(a.queue) > 0 {
-			p = a.queue[0]
-			a.queue = a.queue[1:]
-		} else {
-			p = nil
+		if a.hookBeforeIdle != nil {
+			a.hookBeforeIdle(a)
 		}
+		a.state.mu.Lock()
+		a.mu.Lock()
+		if len(a.queue) == 0 {
+			a.state.busy = false
+			a.mu.Unlock()
+			a.state.mu.Unlock()
+			return
+		}
+		p = a.queue[0]
+		a.queue = a.queue[1:]
 		a.mu.Unlock()
+		a.state.mu.Unlock()
 	}
-	a.state.mu.Lock()
-	a.state.busy = false
-	a.state.mu.Unlock()
 }
 
 func (a *Adapter) turn(p *proto.Prompt) {
