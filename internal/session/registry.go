@@ -471,21 +471,28 @@ func (r *Registry) History(sessionID string, a Adapter, events []proto.Event, se
 	if dup {
 		return 0, nil
 	}
-	var keep []proto.Event
 	var bad error
+	var valid []proto.Event
+	var keys []EventKey
 	for _, ev := range events {
 		if err := checkEvent(ev); err != nil {
 			bad = err
 			continue
 		}
-		if ev.Key != "" {
-			known, err := r.opts.Store.HasKey(e.info.ID, ev.Kind, ev.Key)
-			if err != nil {
-				return 0, errorf(proto.CodeInternal, "lecture du journal impossible : %v", err)
-			}
-			if known {
-				continue
-			}
+		valid = append(valid, ev)
+		keys = append(keys, EventKey{ev.Kind, ev.Key})
+	}
+	// Une seule lecture des clés pour tout le message.
+	var known []bool
+	if len(keys) > 0 {
+		if known, err = r.opts.Store.HasKeys(e.info.ID, keys); err != nil {
+			return 0, errorf(proto.CodeInternal, "lecture du journal impossible : %v", err)
+		}
+	}
+	var keep []proto.Event
+	for i, ev := range valid {
+		if ev.Key != "" && known[i] {
+			continue
 		}
 		keep = append(keep, ev)
 	}

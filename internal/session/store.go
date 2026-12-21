@@ -31,6 +31,12 @@ type Stored struct {
 	Commands []proto.CommandAck
 }
 
+// EventKey est un couple (type, clé) d'événement d'historique.
+type EventKey struct {
+	Kind string
+	Key  string
+}
+
 // Sized est un événement journalisé avec sa taille encodée, telle que le
 // stockage la compte.
 type Sized struct {
@@ -39,8 +45,13 @@ type Sized struct {
 }
 
 // Store garde les sessions, leur journal et ce qu'il faut pour les reprendre
-// après un redémarrage du démon. Le registre l'appelle souvent sous son
-// verrou : un appel doit être court.
+// après un redémarrage du démon.
+//
+// Le registre l'appelle sous son verrou, qui est commun à toutes les
+// sessions : la latence d'un appel (une transaction sur disque pour un
+// stockage durable) retarde les événements de toutes les sessions, pas
+// seulement de celle qui écrit. Un appel doit donc rester court ; les
+// parcours longs (rejeu, purge) se font hors du verrou.
 //
 // Les numéros de séquence d'une session croissent à partir de 1 et ne sont
 // jamais réutilisés, même quand la purge a vidé le journal (F12-04).
@@ -63,9 +74,10 @@ type Store interface {
 	// SetSource enregistre la position du flux de l'adaptateur sans
 	// journaliser d'événement.
 	SetSource(sessionID string, src Source) error
-	// HasKey indique si un événement de ce type et de cette clé a été
-	// journalisé dans la session, même s'il a été purgé depuis.
-	HasKey(sessionID, kind, key string) (bool, error)
+	// HasKeys indique, pour chaque couple, si un événement de ce type et de
+	// cette clé a été journalisé dans la session, même s'il a été purgé
+	// depuis. Une seule lecture pour tous.
+	HasKeys(sessionID string, keys []EventKey) ([]bool, error)
 	// Read rend au plus limit événements de numéro strictement supérieur à
 	// afterSeq, dans l'ordre (limit <= 0 : sans limite).
 	Read(sessionID string, afterSeq uint64, limit int) ([]proto.Record, error)
@@ -111,7 +123,7 @@ type memSession struct {
 	size     int64
 	last     uint64
 	source   Source
-	keys     map[string]bool
+	keys     map[EventKey]uint64 // numéro de l'événement qui a apporté la clé
 	commands map[string]proto.CommandAck
 	order    map[string]int
 	n        int
@@ -136,7 +148,7 @@ func (m *MemoryStore) SaveSession(info proto.SessionInfo) error {
 	defer m.mu.Unlock()
 	s, ok := m.sessions[info.ID]
 	if !ok {
-		s = &memSession{keys: map[string]bool{}, commands: map[string]proto.CommandAck{}, order: map[string]int{}}
+		s = &memSession{keys: map[EventKey]uint64{}, commands: map[string]proto.CommandAck{}, order: map[string]int{}}
 		m.sessions[info.ID] = s
 	}
 	s.info = info
@@ -193,7 +205,7 @@ func (m *MemoryStore) Append(sessionID string, at time.Time, ev proto.Event, src
 		s.source = *src
 	}
 	if ev.Key != "" {
-		s.keys[ev.Kind+"\x00"+ev.Key] = true
+		s.keys[EventKey{ev.Kind, ev.Key}] = rec.Seq
 	}
 	return rec, nil
 }
@@ -210,15 +222,19 @@ func (m *MemoryStore) SetSource(sessionID string, src Source) error {
 	return nil
 }
 
-// HasKey implémente Store.
-func (m *MemoryStore) HasKey(sessionID, kind, key string) (bool, error) {
+// HasKeys implémente Store.
+func (m *MemoryStore) HasKeys(sessionID string, keys []EventKey) ([]bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, err := m.get(sessionID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return s.keys[kind+"\x00"+key], nil
+	out := make([]bool, len(keys))
+	for i, k := range keys {
+		_, out[i] = s.keys[k]
+	}
+	return out, nil
 }
 
 // Read implémente Store.

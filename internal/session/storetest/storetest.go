@@ -128,17 +128,20 @@ func Run(t *testing.T, f Factory) {
 		must(t, s.SaveSession(info("s1")))
 		_, err := s.Append("s1", t0, proto.Event{Kind: proto.EventMessageStarted, Key: "k1"}, &session.Source{Stream: "st", Seq: 7})
 		must(t, err)
-		ok, err := s.HasKey("s1", proto.EventMessageStarted, "k1")
+		started := session.EventKey{Kind: proto.EventMessageStarted, Key: "k1"}
+		ended := session.EventKey{Kind: proto.EventMessageEnded, Key: "k1"}
+		other := session.EventKey{Kind: proto.EventMessageStarted, Key: "k2"}
+		got, err := s.HasKeys("s1", []session.EventKey{started, ended, other})
 		must(t, err)
-		if !ok {
-			t.Fatal("clé absente")
-		}
-		if ok, _ := s.HasKey("s1", proto.EventMessageEnded, "k1"); ok {
-			t.Fatal("clé d'un autre type trouvée")
+		if len(got) != 3 || !got[0] || got[1] || got[2] {
+			t.Fatalf("HasKeys : %v, attendu [true false false]", got)
 		}
 		must(t, s.Trim("s1", 10))
-		if ok, _ := s.HasKey("s1", proto.EventMessageStarted, "k1"); !ok {
+		if got, _ := s.HasKeys("s1", []session.EventKey{started}); !got[0] {
 			t.Fatal("clé oubliée après purge")
+		}
+		if got, err := s.HasKeys("s1", nil); err != nil || len(got) != 0 {
+			t.Fatalf("HasKeys vide : %v %v", got, err)
 		}
 		if f.Reopen != nil {
 			s = f.Reopen(t, s)

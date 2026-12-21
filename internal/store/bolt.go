@@ -289,7 +289,7 @@ func (b *Bolt) Append(sessionID string, at time.Time, ev proto.Event, src *sessi
 			return err
 		}
 		if ev.Key != "" {
-			if err := s.Bucket(bKeys).Put([]byte(ev.Kind+"\x00"+ev.Key), nil); err != nil {
+			if err := s.Bucket(bKeys).Put(keyBytes(session.EventKey{Kind: ev.Kind, Key: ev.Key}), nil); err != nil {
 				return err
 			}
 		}
@@ -312,18 +312,23 @@ func (b *Bolt) SetSource(sessionID string, src session.Source) error {
 	})
 }
 
-// HasKey implémente session.Store.
-func (b *Bolt) HasKey(sessionID, kind, key string) (bool, error) {
-	var found bool
+func keyBytes(k session.EventKey) []byte { return []byte(k.Kind + "\x00" + k.Key) }
+
+// HasKeys implémente session.Store.
+func (b *Bolt) HasKeys(sessionID string, keys []session.EventKey) ([]bool, error) {
+	out := make([]bool, len(keys))
 	err := b.db.View(func(tx *bolt.Tx) error {
 		s, err := mustSession(tx, sessionID)
 		if err != nil {
 			return err
 		}
-		found = s.Bucket(bKeys).Get([]byte(kind+"\x00"+key)) != nil
+		kb := s.Bucket(bKeys)
+		for i, k := range keys {
+			out[i] = kb.Get(keyBytes(k)) != nil
+		}
 		return nil
 	})
-	return found, err
+	return out, err
 }
 
 // Read implémente session.Store.
