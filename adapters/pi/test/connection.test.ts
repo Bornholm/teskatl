@@ -4,7 +4,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "../src/connection.ts";
+import { DaemonLink, MAX_HISTORY_CHUNK, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "../src/connection.ts";
 import type { Hello, Prompt } from "../src/protocol.ts";
 
 const dirs: string[] = [];
@@ -31,6 +31,8 @@ const hello = (): Hello => ({
 class FakeDaemon {
 	server: Server;
 	lines: Record<string, unknown>[] = [];
+	/** Lignes brutes reçues, telles qu'encodées par l'adaptateur. */
+	raw: string[] = [];
 	sockets: Socket[] = [];
 	reply: (hello: Record<string, unknown>) => object = () => ({ type: "welcome", version: 1, session_id: "abc" });
 	private waiters: (() => void)[] = [];
@@ -46,7 +48,9 @@ class FakeDaemon {
 				buf += chunk;
 				let nl: number;
 				while ((nl = buf.indexOf("\n")) >= 0) {
-					const msg = JSON.parse(buf.slice(0, nl));
+					const line = buf.slice(0, nl);
+					const msg = JSON.parse(line);
+					this.raw.push(line);
 					buf = buf.slice(nl + 1);
 					this.lines.push(msg);
 					if (msg.type === "hello") s.write(JSON.stringify(this.reply(msg)) + "\n");
@@ -262,6 +266,34 @@ describe("DaemonLink", () => {
 			d.lines.filter((l) => l.type !== "hello").map((l) => l.seq),
 			hist.map((_, i) => i + 1).concat([hist.length + 1]),
 		);
+		await link.close();
+		await d.close();
+	});
+
+	it("borne les messages d'historique en octets encodés, pas en caractères", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		await d.listen();
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {} });
+		// 200 000 caractères, 400 000 octets en UTF-8 : trois tiennent en
+		// caractères dans la borne, pas en octets.
+		const text = "é".repeat(200_000);
+		const events = [0, 1, 2].map((i) => ({ kind: "message_ended", key: `k${i}`, content: [{ type: "text" as const, text }] }));
+		link.history(events);
+		link.event({ kind: "turn_started" });
+		link.start();
+		await d.waitFor((l) => l.some((x) => x.type === "event"));
+		const raw = d.raw.filter((l) => l.startsWith('{"type":"history"'));
+		assert.ok(raw.length >= 2, `${raw.length} message(s) d'historique`);
+		for (const line of raw) {
+			assert.ok(Buffer.byteLength(line) <= MAX_HISTORY_CHUNK + 1024, `message de ${Buffer.byteLength(line)} octets`);
+		}
+		const hist = d.lines.filter((l) => l.type === "history") as { events: { key: string; content: { text: string }[] }[] }[];
+		assert.deepEqual(
+			hist.flatMap((h) => h.events.map((e) => e.key)),
+			["k0", "k1", "k2"],
+		);
+		assert.equal(hist[0].events[0].content[0].text, text);
 		await link.close();
 		await d.close();
 	});

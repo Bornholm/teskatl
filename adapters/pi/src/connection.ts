@@ -94,6 +94,8 @@ type State = "idle" | "connecting" | "handshake" | "ready" | "closed";
 interface Numbered {
 	seq: number;
 	line: string;
+	/** Taille de la ligne en octets UTF-8. */
+	bytes: number;
 }
 
 /** Taille maximale d'un message d'historique, en octets encodés. */
@@ -163,26 +165,27 @@ export class DaemonLink {
 
 	/**
 	 * Envoie l'historique, en messages numérotés d'au plus MAX_HISTORY_CHUNK
-	 * octets environ. Les événements d'une même entrée (même clé) restent
-	 * ensemble.
+	 * octets encodés environ. Les événements d'une même entrée (même clé)
+	 * restent ensemble. Chaque événement n'est sérialisé qu'une fois.
 	 */
 	history(events: Event[]): void {
-		let chunk: Event[] = [];
+		let chunk: string[] = [];
 		let size = 0;
 		const flush = () => {
 			if (chunk.length === 0) return;
-			const events = chunk;
-			this.numbered((seq) => ({ type: "history", seq, events }));
+			const body = chunk.join(",");
+			this.numberedLine((seq) => `{"type":"history","seq":${seq},"events":[${body}]}`);
 			chunk = [];
 			size = 0;
 		};
 		for (let i = 0; i < events.length; i++) {
 			const ev = events[i];
-			const n = JSON.stringify(ev).length;
+			const json = JSON.stringify(ev);
+			const n = Buffer.byteLength(json);
 			const sameEntry = i > 0 && ev.key !== undefined && ev.key === events[i - 1].key;
 			if (size + n > MAX_HISTORY_CHUNK && !sameEntry) flush();
-			chunk.push(ev);
-			size += n;
+			chunk.push(json);
+			size += n + 1;
 		}
 		flush();
 	}
@@ -203,16 +206,21 @@ export class DaemonLink {
 	}
 
 	private numbered(build: (seq: number) => Outgoing): void {
+		this.numberedLine((seq) => JSON.stringify(build(seq)));
+	}
+
+	private numberedLine(build: (seq: number) => string): void {
 		try {
 			if (this.stopped) return;
 			const seq = ++this.seq;
-			const line = JSON.stringify(build(seq));
-			this.reserve.push({ seq, line });
-			this.reserveBytes += line.length;
+			const line = build(seq);
+			const bytes = Buffer.byteLength(line);
+			this.reserve.push({ seq, line, bytes });
+			this.reserveBytes += bytes;
 			// La réserve garde les plus récents ; au-delà, le renvoi signalera
 			// une lacune.
 			while (this.reserve.length > 1 && (this.reserve.length > this.opts.maxQueue || this.reserveBytes > this.opts.maxQueueBytes)) {
-				this.reserveBytes -= (this.reserve.shift() as Numbered).line.length;
+				this.reserveBytes -= (this.reserve.shift() as Numbered).bytes;
 			}
 			if (this.state === "ready" && this.socket) this.write(line);
 		} catch (err) {
@@ -481,7 +489,7 @@ export class DaemonLink {
 	private flush(received: number): void {
 		if (received > this.seq) received = this.seq;
 		while (this.reserve.length > 0 && this.reserve[0].seq <= received) {
-			this.reserveBytes -= (this.reserve.shift() as Numbered).line.length;
+			this.reserveBytes -= (this.reserve.shift() as Numbered).bytes;
 		}
 		const oldest = this.reserve.length > 0 ? this.reserve[0].seq : this.seq + 1;
 		if (oldest > received + 1) {
