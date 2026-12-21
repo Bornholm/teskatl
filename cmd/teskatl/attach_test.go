@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -109,33 +110,6 @@ func TestTrackerTextMatchIgnoresForeignMessages(t *testing.T) {
 	}
 }
 
-// Le rappel de reprise ne s'écrit que sur un terminal : une sortie
-// redirigée n'en reçoit pas.
-func TestAttachNoReminderWithoutTerminal(t *testing.T) {
-	env := conformance.NewEnv(t)
-	a, err := testadapter.Connect(context.Background(), testadapter.Config{Socket: env.Socket, Cwd: "/w"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := os.Stderr
-	os.Stderr = w
-	_, code := capture(t, "", "attach", "--socket", env.Socket, a.SessionID)
-	os.Stderr = old
-	w.Close()
-	b, _ := io.ReadAll(r)
-	if code != exitOK {
-		t.Fatalf("attach : %d", code)
-	}
-	if strings.Contains(string(b), "Pour reprendre") {
-		t.Fatalf("rappel écrit sur une sortie d'erreur redirigée : %q", b)
-	}
-}
-
 // Après une lacune, le curseur passe au dernier événement purgé ; un journal
 // entièrement purgé est rattrapé d'emblée.
 func TestAfterGap(t *testing.T) {
@@ -152,42 +126,6 @@ func TestAfterGap(t *testing.T) {
 		if got != c.want {
 			t.Errorf("afterGap(%d, %d-%d) = %d, attendu %d", c.cursor, c.first, c.last, got, c.want)
 		}
-	}
-}
-
-// Un journal entièrement purgé ne bloque pas attach : la lacune est
-// signalée, le curseur recalé, et attach rend la main en fin de saisie.
-func TestAttachFullyPurgedJournalExits(t *testing.T) {
-	env := conformance.NewEnvWith(t, session.Options{Retention: session.Retention{MaxBytes: 1, Interval: -1}})
-	a, err := testadapter.Connect(context.Background(), testadapter.Config{Socket: env.Socket, Cwd: "/w"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	env.Registry.Purge()
-	info, _ := env.Registry.Get(a.SessionID)
-	if info.FirstSeq != info.LastSeq+1 {
-		t.Fatalf("journal non vidé : %d-%d", info.FirstSeq, info.LastSeq)
-	}
-	type result struct {
-		out  string
-		code int
-	}
-	res := make(chan result, 1)
-	go func() {
-		out, code := capture(t, "", "attach", "--socket", env.Socket, "--json", a.SessionID)
-		res <- result{out, code}
-	}()
-	select {
-	case r := <-res:
-		if r.code != exitOK || !strings.Contains(r.out, `"gap":true`) {
-			t.Fatalf("attach : %d\n%s", r.code, r.out)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("attach ne rend pas la main sur un journal entièrement purgé")
-	}
-	if got, ok := loadCursor(a.SessionID); !ok || got != info.LastSeq {
-		t.Fatalf("curseur enregistré %d, attendu %d", got, info.LastSeq)
 	}
 }
 
@@ -245,5 +183,100 @@ func TestReconnectNotifiesWhileWaiting(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("le signal n'arrête pas la reprise")
+	}
+}
+
+// Un journal entièrement purgé ne bloque pas attach : la lacune est
+// signalée, le curseur recalé, et attach rend la main en fin de saisie.
+func TestAttachFullyPurgedJournalExits(t *testing.T) {
+	env := conformance.NewEnvWith(t, session.Options{Retention: session.Retention{MaxBytes: 1, Interval: -1}})
+	a, err := testadapter.Connect(context.Background(), testadapter.Config{Socket: env.Socket, Cwd: "/w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	env.Registry.Purge()
+	info, _ := env.Registry.Get(a.SessionID)
+	if info.FirstSeq != info.LastSeq+1 {
+		t.Fatalf("journal non vidé : %d-%d", info.FirstSeq, info.LastSeq)
+	}
+	type result struct {
+		out  string
+		code int
+	}
+	res := make(chan result, 1)
+	go func() {
+		out, code := capture(t, "", "attach", "--socket", env.Socket, "--json", a.SessionID)
+		res <- result{out, code}
+	}()
+	select {
+	case r := <-res:
+		if r.code != exitOK || !strings.Contains(r.out, `"gap":true`) {
+			t.Fatalf("attach : %d\n%s", r.code, r.out)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("attach ne rend pas la main sur un journal entièrement purgé")
+	}
+	if got, ok := loadCursor(a.SessionID); !ok || got != info.LastSeq {
+		t.Fatalf("curseur enregistré %d, attendu %d", got, info.LastSeq)
+	}
+}
+
+// --resume reprend au curseur enregistré, y compris avec un préfixe.
+func TestAttachResumeWithPrefix(t *testing.T) {
+	env := conformance.NewEnv(t)
+	a, err := testadapter.Connect(context.Background(), testadapter.Config{Socket: env.Socket, Cwd: "/w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for i := 0; i < 5; i++ {
+		a.Emit(proto.Event{Kind: proto.EventSessionUpdated, Title: fmt.Sprint(i)})
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if info, _ := env.Registry.Get(a.SessionID); info.LastSeq >= 6 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("événements non journalisés")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	saveCursor(a.SessionID, 4)
+	out, code := capture(t, "", "attach", "--socket", env.Socket, "--json", "--resume", a.SessionID[:6])
+	if code != exitOK {
+		t.Fatalf("attach --resume : %d", code)
+	}
+	recs := records(t, out)
+	if len(recs) == 0 || recs[0].Seq != 5 {
+		t.Fatalf("reprise : %+v", recs)
+	}
+}
+
+// Le rappel de reprise ne s'écrit que sur un terminal : une sortie
+// redirigée n'en reçoit pas.
+func TestAttachNoReminderWithoutTerminal(t *testing.T) {
+	env := conformance.NewEnv(t)
+	a, err := testadapter.Connect(context.Background(), testadapter.Config{Socket: env.Socket, Cwd: "/w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	_, code := capture(t, "", "attach", "--socket", env.Socket, a.SessionID)
+	os.Stderr = old
+	w.Close()
+	b, _ := io.ReadAll(r)
+	if code != exitOK {
+		t.Fatalf("attach : %d", code)
+	}
+	if strings.Contains(string(b), "Pour reprendre") {
+		t.Fatalf("rappel écrit sur une sortie d'erreur redirigée : %q", b)
 	}
 }

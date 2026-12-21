@@ -60,24 +60,25 @@ func runAttach(args []string) int {
 			c.Close()
 		}
 	}()
+	// --resume : le curseur enregistré est lu avant de s'abonner, pour ne
+	// pas faire rejouer au démon ce qui a déjà été affiché.
+	cursor := *from
+	target := ref
+	if *resume {
+		if id, ok := resolveRef(c, ref); ok {
+			target = id
+			if saved, ok := loadCursor(id); ok && saved > cursor {
+				cursor = saved
+			}
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	sub, err := c.Subscribe(ctx, ref, *from)
+	sub, err := c.Subscribe(ctx, target, cursor)
 	cancel()
 	if err != nil {
 		return fail(err)
 	}
 	info := sub.Session
-	cursor := *from
-	if *resume {
-		if saved, ok := loadCursor(info.ID); ok && saved > cursor {
-			cursor = saved
-			// L'abonnement repart du curseur enregistré.
-			c.Close()
-			if c, sub, err = resubscribe(*socket, info.ID, cursor); err != nil {
-				return fail(err)
-			}
-		}
-	}
 
 	out := newRenderer(os.Stdout, useColor(os.Stdout))
 	if !*asJSON {
@@ -256,6 +257,30 @@ func afterGap(cursor uint64, s proto.SessionInfo) uint64 {
 		return s.FirstSeq - 1
 	}
 	return cursor
+}
+
+// resolveRef trouve l'identifiant complet d'une session à partir d'un
+// identifiant ou d'un préfixe sans ambiguïté.
+func resolveRef(c *local.Client, ref string) (string, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	list, err := c.Sessions(ctx)
+	if err != nil {
+		return "", false
+	}
+	found := ""
+	for _, s := range list {
+		if s.ID == ref {
+			return s.ID, true
+		}
+		if ref != "" && strings.HasPrefix(s.ID, ref) {
+			if found != "" {
+				return "", false
+			}
+			found = s.ID
+		}
+	}
+	return found, found != ""
 }
 
 // resubscribe ouvre une connexion et s'abonne après le curseur.
