@@ -66,7 +66,7 @@ interface TeskatlRepository {
 
     /**
      * Retire la machine et ses données locales : historique, fichiers reçus,
-     * instructions en file (F03-10). Si [requestRevocation] est vrai, demande
+     * brouillons, instructions en file (F03-10). Si [requestRevocation] est vrai, demande
      * aussi à la machine de révoquer ce téléphone ; le résultat indique si la
      * machine l'a confirmé (F-04, « oubli » et « révocation » distincts).
      */
@@ -203,7 +203,10 @@ interface TeskatlRepository {
     /** Place occupée par l'historique local et les fichiers reçus (F17-06). */
     val storage: Flow<StorageUsage>
 
-    /** Efface l'historique local et les fichiers reçus. Les machines restent appairées. */
+    /**
+     * Efface l'historique local, les fichiers reçus et les brouillons. Les
+     * machines restent appairées.
+     */
     suspend fun purgeLocalData()
 
     /** Identité de ce téléphone et version de l'application (F17-07). */

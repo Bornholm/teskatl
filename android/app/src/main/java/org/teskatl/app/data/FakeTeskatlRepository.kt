@@ -167,6 +167,7 @@ class FakeTeskatlRepository(
         sessionState.update { m -> m.filterKeys { it.machineId != machineId } }
         commandState.update { l -> l.filterNot { it.machineId == machineId } }
         transferState.update { l -> l.filterNot { it.machineId == machineId } }
+        draftState.update { m -> m.filterKeys { it.machineId != machineId } }
         return result
     }
 
@@ -665,6 +666,7 @@ class FakeTeskatlRepository(
 
     override suspend fun purgeLocalData() {
         storageState.value = StorageUsage(0, 0)
+        draftState.value = emptyMap()
         transferState.update { l -> l.filterNot { it.direction == TransferDirection.TO_DEVICE && it.state == TransferState.VERIFIED } }
         filesDir?.let { File(it, "received").deleteRecursively() }
     }
