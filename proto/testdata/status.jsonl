@@ -1,0 +1,1 @@
+{"type":"status","id":"r1","version":"dev","protocol_version":1,"pid":4242,"socket":"/run/user/1000/teskatl/daemon.sock","started_at":"2026-12-21T10:00:00Z","sessions":3,"active_sessions":2,"adapters":2,"clients":1}

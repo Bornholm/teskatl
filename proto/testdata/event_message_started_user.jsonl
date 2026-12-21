@@ -1,0 +1,1 @@
+{"type":"event","event":{"kind":"message_started","turn_id":"t1","message_id":"m1","role":"user","content":[{"type":"text","text":"Bonjour\nsur deux lignes"}],"origin":{"kind":"client","command_id":"cmd-1"}}}

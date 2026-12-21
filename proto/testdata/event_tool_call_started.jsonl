@@ -1,0 +1,1 @@
+{"type":"event","event":{"kind":"tool_call_started","turn_id":"t1","tool_call":{"id":"call-1","name":"read","arguments":{"path":"README.md"},"status":"in_progress"}}}

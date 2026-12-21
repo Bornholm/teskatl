@@ -1,0 +1,197 @@
+package proto
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+var update = flag.Bool("update", false, "réécrit les fichiers de référence")
+
+var t0 = time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+
+// samples donne un exemple de chaque message. Chaque exemple a son fichier
+// de référence dans testdata, qui fixe le format sur le fil.
+var samples = []struct {
+	name string
+	msg  Message
+}{
+	{"hello", &Hello{
+		Versions:       []int{1},
+		Agent:          Agent{Name: "example-agent", Version: "2.3.0"},
+		Capabilities:   []string{CapStreaming, CapSteer, CapFollowUp, CapLocalUI},
+		Cwd:            "/home/dev/project",
+		AgentSessionID: "c0ffee",
+		Model:          "provider/model-x",
+		Link:           &Link{Relation: RelationResumes, AgentSessionID: "beef"},
+		Extra:          Extra{"example-agent": json.RawMessage(`{"session_file":"/tmp/s.jsonl"}`)},
+	}},
+	{"client_hello", &ClientHello{Versions: []int{1}, Client: "teskatl-cli", ClientVersion: "dev"}},
+	{"welcome_adapter", &Welcome{Version: 1, SessionID: "a1b2c3d4e5f6", Resumed: true}},
+	{"welcome_client", &Welcome{Version: 1}},
+	{"refused", &Refused{Code: CodeUnsupportedVersion, Message: "aucune version commune", Versions: []int{1}}},
+	{"event_turn_started", &EventMsg{Event: Event{Kind: EventTurnStarted, TurnID: "t1"}}},
+	{"event_message_started_user", &EventMsg{Event: Event{
+		Kind: EventMessageStarted, TurnID: "t1", MessageID: "m1", Role: RoleUser,
+		Content: TextContent("Bonjour\nsur deux lignes"),
+		Origin:  &Origin{Kind: OriginClient, CommandID: "cmd-1"},
+	}}},
+	{"event_message_delta", &EventMsg{Event: Event{Kind: EventMessageDelta, MessageID: "m2", Part: PartText, Text: "Bon"}}},
+	{"event_message_ended", &EventMsg{Event: Event{
+		Kind: EventMessageEnded, TurnID: "t1", MessageID: "m2", Role: RoleAgent, Status: MessageComplete,
+		Content: []Content{{Type: ContentThought, Text: "réfléchir"}, {Type: ContentText, Text: "Bonjour."}},
+	}}},
+	{"event_tool_call_started", &EventMsg{Event: Event{Kind: EventToolCallStarted, TurnID: "t1", ToolCall: &ToolCall{
+		ID: "call-1", Name: "read", Status: ToolInProgress, Arguments: json.RawMessage(`{"path":"README.md"}`),
+	}}}},
+	{"event_tool_call_ended", &EventMsg{Event: Event{Kind: EventToolCallEnded, TurnID: "t1", ToolCall: &ToolCall{
+		ID: "call-1", Status: ToolFailed, Output: "fichier introuvable", Truncated: true,
+	}}}},
+	{"event_turn_ended", &EventMsg{Event: Event{Kind: EventTurnEnded, TurnID: "t1", StopReason: StopEndTurn}}},
+	{"event_history_gap", &EventMsg{Event: Event{Kind: EventHistoryGap, Missing: 12}}},
+	{"history", &History{Events: []Event{{Kind: EventMessageEnded, MessageID: "h1", Role: RoleUser, Content: TextContent("avant")}}}},
+	{"bye", &Bye{Reason: EndFork, Link: &Link{Relation: RelationForks, AgentSessionID: "f00d"}}},
+	{"prompt", &Prompt{
+		CommandID: "cmd-1", SessionID: "a1b2c3d4e5f6", Delivery: DeliverySteer,
+		Content: []Content{{Type: ContentText, Text: "Regarde ça"}, {Type: ContentImage, Data: "iVBORw0KGgo=", MimeType: "image/png"}},
+		Origin:  &Origin{Kind: OriginClient, Client: "teskatl-cli"},
+	}},
+	{"command_ack_received", &CommandAck{CommandID: "cmd-1", SessionID: "a1b2c3d4e5f6", Status: AckReceived}},
+	{"command_ack_rejected", &CommandAck{CommandID: "cmd-2", Status: AckRejected, Code: CodeCapabilityMissing, Message: "la session ne déclare pas steer"}},
+	{"get_status", &GetStatus{ID: "r1"}},
+	{"status", &Status{ID: "r1", Version: "dev", ProtocolVersion: 1, PID: 4242, Socket: "/run/user/1000/teskatl/daemon.sock", StartedAt: t0, Sessions: 3, ActiveSessions: 2, Adapters: 2, Clients: 1}},
+	{"list_sessions", &ListSessions{ID: "r2"}},
+	{"sessions", &Sessions{ID: "r2", Sessions: []SessionInfo{{
+		ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent", Version: "2.3.0"},
+		Capabilities: []string{CapStreaming}, Cwd: "/home/dev/project", AgentSessionID: "c0ffee",
+		State: StateRunning, StartedAt: t0, LastActivity: t0.Add(time.Minute), FirstSeq: 1, LastSeq: 42,
+		Link: &Link{Relation: RelationFollows, AgentSessionID: "beef", SessionID: "0011223344ff"},
+	}}}},
+	{"subscribe", &Subscribe{ID: "r3", SessionID: "a1b2c3d4e5f6", AfterSeq: 41}},
+	{"subscribed", &Subscribed{ID: "r3", Session: SessionInfo{ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent"}, Capabilities: []string{}, Cwd: "/w", State: StateIdle, StartedAt: t0, LastActivity: t0}}},
+	{"unsubscribe", &Unsubscribe{ID: "r4", SessionID: "a1b2c3d4e5f6"}},
+	{"record", &RecordMsg{Record{SessionID: "a1b2c3d4e5f6", Seq: 42, Time: t0, Event: Event{Kind: EventStateChanged, State: StateIdle}}}},
+	{"error", &Error{ID: "r5", Code: CodeUnknownSession, Message: "session inconnue : zz"}},
+}
+
+func TestGolden(t *testing.T) {
+	seen := map[string]bool{}
+	for _, s := range samples {
+		seen[s.msg.MessageType()] = true
+		t.Run(s.name, func(t *testing.T) {
+			path := filepath.Join("testdata", s.name+".jsonl")
+			got, err := Marshal(s.msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, '\n')
+			if *update {
+				if err := os.WriteFile(path, got, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("fichier de référence absent (go test -update) : %v", err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("encodage différent\n got: %s\nwant: %s", got, want)
+			}
+			back, err := Unmarshal(bytes.TrimSpace(want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(back, s.msg) {
+				t.Fatalf("décodage différent\n got: %#v\nwant: %#v", back, s.msg)
+			}
+		})
+	}
+	// Chaque type connu a au moins un fichier de référence.
+	for typ := range decoders {
+		if !seen[typ] {
+			t.Errorf("type %s sans fichier de référence", typ)
+		}
+	}
+}
+
+func TestUnknownFieldIgnored(t *testing.T) {
+	m, err := Unmarshal([]byte(`{"type":"bye","reason":"closed","future":{"a":1}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, ok := m.(*Bye); !ok || b.Reason != EndClosed {
+		t.Fatalf("message inattendu : %#v", m)
+	}
+}
+
+func TestUnknownType(t *testing.T) {
+	m, err := Unmarshal([]byte(`{"type":"teleport","to":"mars"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, ok := m.(*Unknown)
+	if !ok || u.Type != "teleport" {
+		t.Fatalf("message inattendu : %#v", m)
+	}
+}
+
+func TestUnmarshalErrors(t *testing.T) {
+	for _, line := range []string{`pas du json`, `{"kind":"x"}`, `{"type":"hello","versions":"un"}`} {
+		if _, err := Unmarshal([]byte(line)); err == nil {
+			t.Errorf("%s : erreur attendue", line)
+		}
+	}
+}
+
+func TestReaderSkipsBadLines(t *testing.T) {
+	in := strings.NewReader("\n{\"type\":\"bye\",\"reason\":\"new\"}\nzzz\n{\"type\":\"get_status\",\"id\":\"x\"}")
+	r := NewReader(in)
+	m, err := r.Read()
+	if err != nil || m.(*Bye).Reason != EndNew {
+		t.Fatalf("premier message : %v %v", m, err)
+	}
+	if _, err := r.Read(); err == nil {
+		t.Fatal("ligne illisible acceptée")
+	}
+	m, err = r.Read()
+	if err != nil || m.(*GetStatus).ID != "x" {
+		t.Fatalf("dernier message : %v %v", m, err)
+	}
+}
+
+func TestReaderLineTooLong(t *testing.T) {
+	long := `{"type":"bye","reason":"` + strings.Repeat("x", MaxLine) + "\"}\n" + `{"type":"bye","reason":"new"}` + "\n"
+	r := NewReader(strings.NewReader(long))
+	if _, err := r.Read(); err != ErrLineTooLong {
+		t.Fatalf("erreur attendue ErrLineTooLong, obtenu %v", err)
+	}
+	m, err := r.Read()
+	if err != nil || m.(*Bye).Reason != EndNew {
+		t.Fatalf("lecture après la ligne trop longue : %v %v", m, err)
+	}
+}
+
+func TestNegotiate(t *testing.T) {
+	if v := Negotiate([]int{1, 2}, []int{2, 3}); v != 2 {
+		t.Fatalf("got %d", v)
+	}
+	if v := Negotiate([]int{1}, []int{5}); v != 0 {
+		t.Fatalf("got %d", v)
+	}
+}
+
+func TestEmptyMessage(t *testing.T) {
+	b, err := Marshal(&History{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"type":"history","events":null}` {
+		t.Fatalf("got %s", b)
+	}
+}

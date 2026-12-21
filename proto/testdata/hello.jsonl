@@ -1,0 +1,1 @@
+{"type":"hello","versions":[1],"agent":{"name":"example-agent","version":"2.3.0"},"capabilities":["streaming","steer","follow_up","local_ui"],"cwd":"/home/dev/project","agent_session_id":"c0ffee","model":"provider/model-x","link":{"relation":"resumes","agent_session_id":"beef"},"extra":{"example-agent":{"session_file":"/tmp/s.jsonl"}}}

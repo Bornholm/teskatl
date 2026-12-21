@@ -1,0 +1,1 @@
+{"type":"command_ack","command_id":"cmd-2","status":"rejected","code":"capability_missing","message":"la session ne déclare pas steer"}
