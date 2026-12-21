@@ -370,8 +370,22 @@ func (b *Bolt) HasKeys(sessionID string, keys []session.EventKey) ([]bool, error
 
 // PruneKeys implémente session.Store.
 func (b *Bolt) PruneKeys(sessionID string, keep int, before uint64) (int, error) {
+	// Le compte des clés se lit sans bloquer les écrivains : la purge
+	// passe souvent sans rien à oublier.
+	excess := 0
+	err := b.db.View(func(tx *bolt.Tx) error {
+		s, err := mustSession(tx, sessionID)
+		if err != nil {
+			return err
+		}
+		excess = s.Bucket(bKeys).Stats().KeyN - keep
+		return nil
+	})
+	if err != nil || excess <= 0 {
+		return 0, err
+	}
 	n := 0
-	err := b.db.Update(func(tx *bolt.Tx) error {
+	err = b.db.Update(func(tx *bolt.Tx) error {
 		s, err := mustSession(tx, sessionID)
 		if err != nil {
 			return err

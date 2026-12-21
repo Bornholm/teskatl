@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/bornholm/teskatl/internal/privdir"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/internal/session/storetest"
+	"github.com/bornholm/teskatl/proto"
 )
 
 func open(t *testing.T, path string) *Bolt {
@@ -112,5 +114,25 @@ func TestFallbackDirChecked(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(other, "state.db")); err == nil {
 		t.Fatal("fichier d'état créé derrière le lien")
+	}
+}
+
+// Une purge sans clé à oublier n'ouvre pas de transaction d'écriture : elle
+// ne bloquerait que les autres écrivains pour rien.
+func TestBoltPruneKeysReadOnlyWhenNothingToPrune(t *testing.T) {
+	b := open(t, filepath.Join(t.TempDir(), "state.db"))
+	if err := b.SaveSession(proto.SessionInfo{ID: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Append("s1", time.Now(), proto.Event{Kind: "x", Key: "k1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	writes := func() int64 { st := b.db.Stats(); return st.TxStats.GetWrite() }
+	before := writes()
+	if n, err := b.PruneKeys("s1", 10, 100); err != nil || n != 0 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if after := writes(); after != before {
+		t.Fatalf("%d écritures pour une purge vide", after-before)
 	}
 }
