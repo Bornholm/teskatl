@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bornholm/teskatl/internal/local"
+	"github.com/bornholm/teskatl/internal/privdir"
 	"github.com/bornholm/teskatl/internal/store"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -284,7 +285,11 @@ func saveCursor(id string, cursor uint64) {
 		return
 	}
 	p := cursorPath(id)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	// Mêmes garanties que le répertoire d'état : à l'utilisateur seul.
+	if err := store.PrepareDir(filepath.Dir(filepath.Dir(p))); err != nil {
+		return
+	}
+	if err := privdir.Ensure(filepath.Dir(p)); err != nil {
 		return
 	}
 	tmp := p + ".tmp"

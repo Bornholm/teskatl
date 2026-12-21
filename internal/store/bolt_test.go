@@ -2,9 +2,11 @@ package store
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/bornholm/teskatl/internal/privdir"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/internal/session/storetest"
 )
@@ -55,5 +57,60 @@ func TestDefaultPath(t *testing.T) {
 	t.Setenv(EnvState, "/tmp/s.db")
 	if got := DefaultPath(); got != "/tmp/s.db" {
 		t.Errorf("variable : %s", got)
+	}
+}
+
+// Le répertoire d'état de repli sous $TMPDIR est contrôlé comme celui du
+// socket : droits restreints s'ils sont trop larges, lien symbolique refusé.
+func TestFallbackDirChecked(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv(EnvState, "")
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("HOME", "")
+	t.Setenv("TMPDIR", tmp)
+	dir := filepath.Dir(DefaultPath())
+	if filepath.Dir(dir) != tmp {
+		t.Fatalf("repli hors de TMPDIR : %s", dir)
+	}
+
+	// Pré-créé ouvert à tous : restreint à 0700.
+	if err := os.Mkdir(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	fi, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		t.Fatalf("droits du repli : %v", fi.Mode().Perm())
+	}
+
+	// Pré-créé comme lien symbolique vers un répertoire d'un tiers : refusé.
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(tmp, "other")
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, dir); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := Open(DefaultPath()); !errors.Is(err, privdir.ErrUnsafe) {
+		if b != nil {
+			b.Close()
+		}
+		t.Fatalf("lien symbolique accepté : %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(other, "state.db")); err == nil {
+		t.Fatal("fichier d'état créé derrière le lien")
 	}
 }

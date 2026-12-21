@@ -19,6 +19,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
+	"github.com/bornholm/teskatl/internal/privdir"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -36,14 +37,34 @@ func DefaultPath() string {
 	if p := os.Getenv(EnvState); p != "" {
 		return p
 	}
+	return filepath.Join(defaultDir(), "state.db")
+}
+
+// defaultDir rend le répertoire d'état par défaut, hors $TESKATL_STATE :
+// $XDG_STATE_HOME/teskatl, ~/.local/state/teskatl, ou en dernier recours
+// $TMPDIR/teskatl-<uid>.
+func defaultDir() string {
 	if d := os.Getenv("XDG_STATE_HOME"); d != "" && filepath.IsAbs(d) {
-		return filepath.Join(d, "teskatl", "state.db")
+		return filepath.Join(d, "teskatl")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return filepath.Join(os.TempDir(), fmt.Sprintf("teskatl-%d", os.Getuid()), "state.db")
+		return filepath.Join(os.TempDir(), fmt.Sprintf("teskatl-%d", os.Getuid()))
 	}
-	return filepath.Join(home, ".local", "state", "teskatl", "state.db")
+	return filepath.Join(home, ".local", "state", "teskatl")
+}
+
+// PrepareDir crée un répertoire d'état en 0700. Le répertoire par défaut,
+// que l'utilisateur n'a pas choisi (le repli sous $TMPDIR peut avoir été créé
+// d'avance par un autre), doit en plus être à lui et à lui seul, comme celui
+// du socket : ses droits sont restreints au besoin, et un répertoire d'un
+// autre ou un lien symbolique est refusé. Un répertoire choisi explicitement
+// (--state, $TESKATL_STATE) est laissé tel quel s'il existe.
+func PrepareDir(dir string) error {
+	if filepath.Clean(dir) == filepath.Clean(defaultDir()) {
+		return privdir.Ensure(dir)
+	}
+	return os.MkdirAll(dir, 0o700)
 }
 
 // Noms des compartiments et des clés.
@@ -70,10 +91,10 @@ type Bolt struct {
 
 var _ session.Store = (*Bolt)(nil)
 
-// Open ouvre ou crée le fichier d'état. Le répertoire est créé en 0700, le
-// fichier en 0600.
+// Open ouvre ou crée le fichier d'état. Le répertoire est préparé par
+// PrepareDir, le fichier créé en 0600.
 func Open(path string) (*Bolt, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := PrepareDir(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: time.Second})
