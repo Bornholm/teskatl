@@ -53,8 +53,9 @@ func (r *Registry) Subscribe(sessionID string, afterSeq uint64) (*Subscription, 
 		SessionID: sessionID,
 		Session:   e.info,
 		Backlog:   backlog,
-		Gap:       first > 0 && afterSeq+1 < first,
-		c:         make(chan proto.Record, r.opts.SubscriberBuffer),
+		// Sans débordement pour un curseur au-delà du journal.
+		Gap: first > 0 && afterSeq < first-1,
+		c:   make(chan proto.Record, r.opts.SubscriberBuffer),
 	}
 	e.subs[s] = struct{}{}
 	return s, nil
