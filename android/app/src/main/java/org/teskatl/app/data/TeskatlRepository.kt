@@ -191,7 +191,14 @@ interface TeskatlRepository {
     /** Supprime un fichier reçu du téléphone, ou le retire de la liste (F15-13). */
     suspend fun deleteReceivedFile(transferId: String)
 
-    /** Fichier local d'un transfert vérifié, pour l'ouvrir ou le partager ; null sinon (F15-07). */
+    /**
+     * Fichier local d'un transfert vérifié, pour l'ouvrir ou le partager ;
+     * null sinon (F15-07). Le nom du transfert vient de la machine et n'est
+     * pas sûr : le fichier est nommé par [receivedFile], qui le réduit à son
+     * nom de base, refuse « .. », un nom vide et le caractère nul, et vérifie
+     * que le chemin canonique reste dans le répertoire des fichiers reçus.
+     * Un nom refusé donne null.
+     */
     suspend fun localFile(transferId: String): File?
 
     // --- Réglages (F-17) ---------------------------------------------------

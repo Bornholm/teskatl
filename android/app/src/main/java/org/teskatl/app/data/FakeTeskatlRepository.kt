@@ -644,7 +644,7 @@ class FakeTeskatlRepository(
         val t = transferState.value.firstOrNull { it.id == transferId } ?: return null
         if (t.state != TransferState.VERIFIED) return null
         val dir = filesDir?.let { File(it, "received").apply { mkdirs() } } ?: return null
-        val f = File(dir, t.name)
+        val f = receivedFile(dir, t.name) ?: return null
         if (!f.exists()) {
             when {
                 t.name.endsWith(".md") -> f.writeText(Demo.REPORT)
