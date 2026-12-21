@@ -10,10 +10,33 @@ export interface Agent {
 }
 
 export interface Content {
-	type: "text" | "image" | "thought" | (string & {});
+	type: "text" | "image" | "thought" | "file" | (string & {});
 	text?: string;
 	data?: string;
 	mime_type?: string;
+	/** Pièce jointe, pour le type file : le démon y met le chemin local du fichier vérifié. */
+	file?: FileInfo;
+}
+
+/** Fichier transféré entre un client et la session. */
+export interface FileInfo {
+	id?: string;
+	/** Nom de base, assaini par le démon. */
+	name?: string;
+	size?: number;
+	mime_type?: string;
+	/** Empreinte SHA-256 en hexadécimal minuscule. */
+	sha256?: string;
+	direction?: "to_agent" | "to_client";
+	state?: "announced" | "in_progress" | "verified" | "refused" | "failed" | "expired";
+	received?: number;
+	caption?: string;
+	session_id?: string;
+	/** Chemin local : fichier vérifié du démon, ou chemin relatif au répertoire de travail dans file_received. */
+	path?: string;
+	code?: string;
+	error?: string;
+	created_at?: string;
 }
 
 export interface Origin {
@@ -83,6 +106,8 @@ export interface Event {
 	model?: string;
 	title?: string;
 	missing?: number;
+	/** Fichier reçu, pour file_received. */
+	file?: FileInfo;
 	/** Clé stable de l'entrée de conversation décrite (message, appel d'outil). */
 	key?: string;
 	origin?: Origin;
@@ -172,7 +197,20 @@ export interface Bye {
 	reason: ByeReason;
 }
 
-export type Outgoing = Hello | EventMsg | History | CommandAck | Bye | ApprovalRequest | ApprovalResult;
+/** Offre d'un fichier de l'agent aux clients ; le démon répond par file_offer_result. */
+export interface FileOffer {
+	type: "file_offer";
+	offer_id: string;
+	/** Chemin absolu, liens résolus, d'un fichier ordinaire contrôlé par l'adaptateur. */
+	path: string;
+	name?: string;
+	caption?: string;
+	mime_type?: string;
+	size: number;
+	sha256?: string;
+}
+
+export type Outgoing = Hello | EventMsg | History | CommandAck | Bye | ApprovalRequest | ApprovalResult | FileOffer;
 
 // Messages du démon vers l'adaptateur.
 
@@ -218,13 +256,23 @@ export interface Cancel {
 	origin?: Origin;
 }
 
+/** Résultat d'une offre de fichier. */
+export interface FileOfferResult {
+	type: "file_offer_result";
+	offer_id: string;
+	status: "accepted" | "rejected";
+	code?: string;
+	message?: string;
+	file?: FileInfo;
+}
+
 export interface DaemonError {
 	type: "error";
 	code: string;
 	message: string;
 }
 
-export type Incoming = Welcome | Refused | Prompt | ApprovalReply | Cancel | DaemonError | { type: string };
+export type Incoming = Welcome | Refused | Prompt | ApprovalReply | Cancel | FileOfferResult | DaemonError | { type: string };
 
 // Codes de rejet utilisés par l'adaptateur.
 export const Codes = {
@@ -235,6 +283,12 @@ export const Codes = {
 	approvalResolved: "approval_resolved",
 	unknownApproval: "unknown_approval",
 	turnEnded: "turn_ended",
+	fileTooLarge: "file_too_large",
+	pathRefused: "path_refused",
+	notRegularFile: "not_regular_file",
+	unknownFile: "unknown_file",
+	checksumMismatch: "checksum_mismatch",
+	sessionUnavailable: "session_unavailable",
 } as const;
 
 /** Texte d'un contenu, blocs de texte seuls. */

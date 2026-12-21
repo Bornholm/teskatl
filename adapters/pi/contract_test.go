@@ -58,7 +58,13 @@ func checkEvents(t *testing.T, file string) {
 // Les messages d'approbation de l'extension se décodent strictement en
 // messages du contrat.
 func TestAdapterApprovalMessagesMatchContract(t *testing.T) {
-	raw, err := os.ReadFile("test/testdata/approvals.messages.json")
+	for _, f := range []string{"test/testdata/approvals.messages.json", "test/testdata/files.messages.json"} {
+		t.Run(f, func(t *testing.T) { checkMessages(t, f) })
+	}
+}
+
+func checkMessages(t *testing.T, file string) {
+	raw, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +85,10 @@ func TestAdapterApprovalMessagesMatchContract(t *testing.T) {
 			target = &proto.ApprovalResult{}
 		case proto.TypeCommandAck:
 			target = &proto.CommandAck{}
+		case proto.TypeFileOffer:
+			target = &proto.FileOffer{}
+		case proto.TypeEvent:
+			target = &proto.EventMsg{}
 		default:
 			t.Errorf("type inattendu : %s", head.Type)
 			continue
