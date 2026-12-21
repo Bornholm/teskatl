@@ -1,6 +1,7 @@
 package org.teskatl.app.screenshots
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.time.Duration
 import org.junit.Before
@@ -10,6 +11,10 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.teskatl.app.data.Demo
+import org.teskatl.app.model.ApprovalReplyResult
+import org.teskatl.app.model.ApprovalRequest
+import org.teskatl.app.model.ApprovalState
+import org.teskatl.app.model.Decider
 import org.teskatl.app.model.Failure
 import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.Capability
@@ -34,6 +39,8 @@ import org.teskatl.app.screenshots.Shots.now
 import org.teskatl.app.ui.Screen
 import org.teskatl.app.ui.conversation.ConversationActions
 import org.teskatl.app.ui.conversation.ConversationScreen
+import org.teskatl.app.ui.conversation.UiMessage
+import org.teskatl.app.ui.approval.ApprovalDetailScreen
 import org.teskatl.app.ui.machines.NoMachineScreen
 import org.teskatl.app.ui.pairing.CameraPlaceholder
 import org.teskatl.app.ui.pairing.PairingScreen
@@ -190,6 +197,49 @@ class ScreenshotTest {
 
     @Test
     fun approvalDetail() = app(rule, "approval_detail", Screen.Machines, Screen.Conversation(ATLAS), Screen.Approval(ATLAS, "a-release"))
+
+    // Décision tardive : la demande était déjà terminale (F11-13).
+    private val lateRequest = ApprovalRequest(
+        "a-release", Demo.STATION, ATLAS.sessionId, "call_7Qm2", "bash", "rm -rf ./build && make release",
+        arguments = listOf("command" to "rm -rf ./build && make release"), requestedAt = now,
+        state = ApprovalState.ACCEPTED, decider = Decider.Device("Pixel de Léa", thisDevice = false), decidedAt = now,
+    )
+
+    private fun lateDetail(name: String) = capture(rule, name) {
+        ApprovalDetailScreen(
+            lateRequest, Shots.world.sessions.first { it.ref == ATLAS }, "Station de travail", busy = false,
+            error = ApprovalReplyResult.Rejected(ApprovalState.ACCEPTED, lateRequest.decider), onBack = {}, onDecide = {},
+        )
+    }
+
+    @Test
+    fun approvalLateDecision() {
+        lateDetail("approval_late_decision")
+        rule.onNodeWithText("Décision non appliquée : la demande était déjà acceptée depuis « Pixel de Léa »").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "en-w390dp-h844dp-xxhdpi")
+    fun approvalLateDecisionEnglish() {
+        lateDetail("approval_late_decision_en")
+        rule.onNodeWithText("Decision not applied: the request was already accepted from “Pixel de Léa”").assertExists()
+    }
+
+    private fun lateSnack(name: String) =
+        conv(name, conversation(SITE).copy(message = UiMessage.LateDecision(ApprovalState.EXPIRED, Decider.Expiry)))
+
+    @Test
+    fun conversationLateDecision() {
+        lateSnack("conversation_late_decision")
+        rule.onNodeWithText("Décision non appliquée : la demande avait expiré.").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "en-w390dp-h844dp-xxhdpi")
+    fun conversationLateDecisionEnglish() {
+        lateSnack("conversation_late_decision_en")
+        rule.onNodeWithText("Decision not applied: the request had expired.").assertExists()
+    }
 
     @Test
     fun files() = app(rule, "files", Screen.Machines, Screen.Conversation(ATLAS), Screen.Files(ATLAS))
