@@ -52,8 +52,13 @@ type Hello struct {
 	// State vaut "running" si l'adaptateur se (re)connecte pendant un tour.
 	State string `json:"state,omitempty"`
 	// Link relie la session à celle qu'elle remplace, reprend ou dérive.
-	Link  *Link `json:"link,omitempty"`
-	Extra Extra `json:"extra,omitempty"`
+	Link *Link `json:"link,omitempty"`
+	// Stream identifie le flux d'événements de cette instance de
+	// l'adaptateur. Avec les numéros Seq de ses "event" et "history", il
+	// permet au démon d'ignorer un envoi en double et à l'adaptateur de
+	// renvoyer ce que le démon n'a pas journalisé (ERR-01). Facultatif.
+	Stream string `json:"stream,omitempty"`
+	Extra  Extra  `json:"extra,omitempty"`
 }
 
 // ClientHello ouvre une connexion de client.
@@ -72,6 +77,10 @@ type Welcome struct {
 	// Resumed indique que la session existait déjà : l'adaptateur s'y
 	// rattache, sans nouvelle session.
 	Resumed bool `json:"resumed,omitempty"`
+	// Received est le dernier numéro Seq du flux annoncé (Hello.Stream) que
+	// le démon a journalisé, 0 s'il n'en connaît aucun. L'adaptateur renvoie
+	// ce qui suit, et signale une lacune s'il ne l'a plus.
+	Received uint64 `json:"received,omitempty"`
 }
 
 // Refused refuse une connexion, avant de la fermer.
@@ -84,11 +93,21 @@ type Refused struct {
 
 // EventMsg porte un événement de session, de l'adaptateur vers le démon.
 type EventMsg struct {
-	Event Event `json:"event"`
+	// Seq numérote le message dans le flux de l'adaptateur (Hello.Stream),
+	// à partir de 1, sans trou. Le démon ignore un numéro déjà journalisé.
+	// 0 : message non numéroté, jamais ignoré.
+	Seq   uint64 `json:"seq,omitempty"`
+	Event Event  `json:"event"`
 }
 
-// History porte les événements antérieurs au raccordement.
+// History porte des entrées de la conversation antérieures au raccordement,
+// dans l'ordre. Un adaptateur peut l'envoyer en plusieurs messages et le
+// renvoyer à chaque connexion : le démon ignore les événements dont le
+// couple (type, clé) est déjà journalisé dans la session. Les événements
+// d'historique ne changent pas l'état de la session.
 type History struct {
+	// Seq numérote le message dans le flux de l'adaptateur, comme EventMsg.
+	Seq    uint64  `json:"seq,omitempty"`
 	Events []Event `json:"events"`
 }
 
@@ -166,7 +185,9 @@ type Subscribe struct {
 type Subscribed struct {
 	ID      string      `json:"id"`
 	Session SessionInfo `json:"session"`
-	// Gap signale un curseur plus ancien que le journal conservé.
+	// Gap signale un curseur plus ancien que le journal conservé (CE-12) :
+	// les événements entre le curseur et Session.FirstSeq sont purgés, et le
+	// rejeu commence à Session.FirstSeq.
 	Gap bool `json:"gap,omitempty"`
 }
 

@@ -264,6 +264,13 @@ type Event struct {
 	// Missing compte les événements perdus, pour history_gap (0 si inconnu).
 	Missing int `json:"missing,omitempty"`
 
+	// Key identifie de façon stable, pour l'adaptateur, l'entrée de la
+	// conversation que l'événement décrit : un message, un appel d'outil.
+	// Les événements d'une même entrée partagent la clé. Le démon retient
+	// les couples (type, clé) journalisés dans une session et n'importe pas
+	// deux fois un événement d'historique (F12-06). Facultative.
+	Key string `json:"key,omitempty"`
+
 	Origin *Origin `json:"origin,omitempty"`
 	Extra  Extra   `json:"extra,omitempty"`
 }
@@ -290,7 +297,9 @@ type SessionInfo struct {
 	EndReason      string    `json:"end_reason,omitempty"`
 	StartedAt      time.Time `json:"started_at"`
 	LastActivity   time.Time `json:"last_activity"`
-	// FirstSeq et LastSeq bornent le journal conservé.
+	// FirstSeq et LastSeq bornent le journal conservé : premier numéro
+	// conservé et dernier numéro attribué. Un journal entièrement purgé a
+	// FirstSeq = LastSeq + 1 ; les numéros ne repartent jamais de zéro.
 	FirstSeq uint64 `json:"first_seq"`
 	LastSeq  uint64 `json:"last_seq"`
 	Extra    Extra  `json:"extra,omitempty"`
@@ -345,5 +354,8 @@ const (
 	// CodeCommandTimeout : l'adaptateur n'a pas accusé la commande à temps.
 	// Résultat inconnu, comme not_confirmed.
 	CodeCommandTimeout = "command_timeout"
-	CodeInternal       = "internal"
+	// CodeCursorExpired : la purge du journal a rattrapé un rejeu en cours.
+	// Le client se réabonne avec son curseur et reçoit la lacune.
+	CodeCursorExpired = "cursor_expired"
+	CodeInternal      = "internal"
 )

@@ -32,6 +32,21 @@
 // (acceptation ou rejet d'une commande) et termine par "bye" avec un motif.
 // Le démon lui envoie des "prompt", chacun avec un identifiant d'idempotence.
 //
+// # Reprise d'un adaptateur
+//
+// Un adaptateur peut numéroter ses "event" et "history" (champ seq, à partir
+// de 1) dans un flux qu'il nomme dans "hello" (champ stream). Le démon
+// journalise le numéro avec l'événement, ignore un numéro déjà vu et rend
+// dans "welcome" (champ received) le dernier numéro journalisé du flux.
+// L'adaptateur garde les derniers messages envoyés, renvoie ceux qui
+// suivent received et signale par un "history_gap" ceux qu'il n'a plus.
+// Un message écrit au moment où le démon s'arrête n'est donc jamais perdu
+// sans signal (ERR-01).
+//
+// L'historique antérieur au raccordement voyage dans "history". Chaque
+// événement y porte une clé stable (champ key) : le démon n'importe pas un
+// événement dont le couple (type, clé) est déjà dans le journal (F12-06).
+//
 // # Client
 //
 // Un client envoie des requêtes portant un identifiant "id", que la réponse
@@ -39,5 +54,11 @@
 // envoie aussi des "prompt" visant une session, que le démon accuse par
 // "command_ack" : reçue, puis acceptée par l'agent ou rejetée.
 // Un abonnement reçoit des "record" : un événement de session avec son numéro
-// de séquence, croissant et sans réutilisation dans la session.
+// de séquence, croissant et sans réutilisation dans la session, y compris
+// d'un redémarrage du démon à l'autre. Un abonnement part d'un curseur (le
+// dernier numéro intégré) : le démon rejoue la suite puis enchaîne sur le
+// direct, sans trou ni doublon. Si le curseur est plus ancien que le journal
+// conservé, "subscribed" porte gap et les bornes du journal ; si la purge
+// rattrape un rejeu en cours, l'abonnement se termine par une "error" de code
+// cursor_expired et le client se réabonne.
 package proto

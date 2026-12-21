@@ -31,10 +31,11 @@ var samples = []struct {
 		AgentSessionID: "c0ffee",
 		Model:          "provider/model-x",
 		Link:           &Link{Relation: RelationResumes, AgentSessionID: "beef"},
+		Stream:         "s-19a2b",
 		Extra:          Extra{"example-agent": json.RawMessage(`{"session_file":"/tmp/s.jsonl"}`)},
 	}},
 	{"client_hello", &ClientHello{Versions: []int{1}, Client: "teskatl-cli", ClientVersion: "dev"}},
-	{"welcome_adapter", &Welcome{Version: 1, SessionID: "a1b2c3d4e5f6", Resumed: true}},
+	{"welcome_adapter", &Welcome{Version: 1, SessionID: "a1b2c3d4e5f6", Resumed: true, Received: 17}},
 	{"welcome_client", &Welcome{Version: 1}},
 	{"refused", &Refused{Code: CodeUnsupportedVersion, Message: "aucune version commune", Versions: []int{1}}},
 	{"event_turn_started", &EventMsg{Event: Event{Kind: EventTurnStarted, TurnID: "t1"}}},
@@ -44,8 +45,8 @@ var samples = []struct {
 		Origin:  &Origin{Kind: OriginClient, CommandID: "cmd-1"},
 	}}},
 	{"event_message_delta", &EventMsg{Event: Event{Kind: EventMessageDelta, MessageID: "m2", Part: PartText, Text: "Bon"}}},
-	{"event_message_ended", &EventMsg{Event: Event{
-		Kind: EventMessageEnded, TurnID: "t1", MessageID: "m2", Role: RoleAgent, Status: MessageComplete,
+	{"event_message_ended", &EventMsg{Seq: 18, Event: Event{
+		Kind: EventMessageEnded, TurnID: "t1", MessageID: "m2", Role: RoleAgent, Status: MessageComplete, Key: "e-42",
 		Content: []Content{{Type: ContentThought, Text: "réfléchir"}, {Type: ContentText, Text: "Bonjour."}},
 	}}},
 	{"event_tool_call_started", &EventMsg{Event: Event{Kind: EventToolCallStarted, TurnID: "t1", ToolCall: &ToolCall{
@@ -56,7 +57,12 @@ var samples = []struct {
 	}}}},
 	{"event_turn_ended", &EventMsg{Event: Event{Kind: EventTurnEnded, TurnID: "t1", StopReason: StopEndTurn}}},
 	{"event_history_gap", &EventMsg{Event: Event{Kind: EventHistoryGap, Missing: 12}}},
-	{"history", &History{Events: []Event{{Kind: EventMessageEnded, MessageID: "h1", Role: RoleUser, Content: TextContent("avant")}}}},
+	{"history", &History{Seq: 1, Events: []Event{
+		{Kind: EventMessageStarted, MessageID: "h1", Role: RoleUser, Content: TextContent("avant"), Key: "e-1"},
+		{Kind: EventMessageEnded, MessageID: "h1", Role: RoleUser, Content: TextContent("avant"), Status: MessageComplete, Key: "e-1"},
+		{Kind: EventToolCallStarted, Key: "call-1", ToolCall: &ToolCall{ID: "call-1", Name: "read", Arguments: json.RawMessage(`{"path":"a"}`)}},
+		{Kind: EventToolCallEnded, Key: "call-1", ToolCall: &ToolCall{ID: "call-1", Status: ToolCompleted, Output: "contenu"}},
+	}}},
 	{"bye", &Bye{Reason: EndFork}},
 	{"prompt", &Prompt{
 		CommandID: "cmd-1", SessionID: "a1b2c3d4e5f6", Delivery: DeliverySteer,
@@ -76,9 +82,11 @@ var samples = []struct {
 	}}}},
 	{"subscribe", &Subscribe{ID: "r3", SessionID: "a1b2c3d4e5f6", AfterSeq: 41}},
 	{"subscribed", &Subscribed{ID: "r3", Session: SessionInfo{ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent"}, Capabilities: []string{}, Cwd: "/w", State: StateIdle, StartedAt: t0, LastActivity: t0}}},
+	{"subscribed_gap", &Subscribed{ID: "r6", Gap: true, Session: SessionInfo{ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent"}, Capabilities: []string{}, Cwd: "/w", State: StateIdle, StartedAt: t0, LastActivity: t0, FirstSeq: 250, LastSeq: 380}}},
 	{"unsubscribe", &Unsubscribe{ID: "r4", SessionID: "a1b2c3d4e5f6"}},
 	{"record", &RecordMsg{Record{SessionID: "a1b2c3d4e5f6", Seq: 42, Time: t0, Event: Event{Kind: EventStateChanged, State: StateIdle}}}},
 	{"error", &Error{ID: "r5", Code: CodeUnknownSession, Message: "session inconnue : zz"}},
+	{"error_cursor_expired", &Error{SessionID: "a1b2c3d4e5f6", Code: CodeCursorExpired, Message: "journal purgé pendant le rejeu"}},
 }
 
 func TestGolden(t *testing.T) {
