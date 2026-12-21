@@ -155,6 +155,29 @@ func Run(t *testing.T, f Factory) {
 		}
 	})
 
+	t.Run("read_sized", func(t *testing.T) {
+		s := f.New(t)
+		must(t, s.SaveSession(info("s1")))
+		appendN(t, s, "s1", 5)
+		size, err := s.Size("s1")
+		must(t, err)
+		recs, err := s.ReadSized("s1", 0, 0)
+		must(t, err)
+		var sum int64
+		for i, r := range recs {
+			if r.Seq != uint64(i+1) || r.Size <= 0 {
+				t.Fatalf("événement %d : %+v", i, r)
+			}
+			sum += r.Size
+		}
+		if sum != size {
+			t.Fatalf("somme des tailles %d, taille du journal %d", sum, size)
+		}
+		if recs, _ := s.ReadSized("s1", 3, 1); len(recs) != 1 || recs[0].Seq != 4 {
+			t.Fatalf("ReadSized paginé : %+v", recs)
+		}
+	})
+
 	t.Run("sessions_and_commands", func(t *testing.T) {
 		s := f.New(t)
 		i1 := info("s1")

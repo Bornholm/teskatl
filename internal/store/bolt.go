@@ -328,7 +328,21 @@ func (b *Bolt) HasKey(sessionID, kind, key string) (bool, error) {
 
 // Read implémente session.Store.
 func (b *Bolt) Read(sessionID string, afterSeq uint64, limit int) ([]proto.Record, error) {
-	var out []proto.Record
+	sized, err := b.ReadSized(sessionID, afterSeq, limit)
+	if err != nil || len(sized) == 0 {
+		return nil, err
+	}
+	out := make([]proto.Record, len(sized))
+	for i, r := range sized {
+		out[i] = r.Record
+	}
+	return out, nil
+}
+
+// ReadSized implémente session.Store. La taille est celle de la valeur
+// stockée, celle que compte kSize.
+func (b *Bolt) ReadSized(sessionID string, afterSeq uint64, limit int) ([]session.Sized, error) {
+	var out []session.Sized
 	err := b.db.View(func(tx *bolt.Tx) error {
 		s, err := mustSession(tx, sessionID)
 		if err != nil {
@@ -343,7 +357,7 @@ func (b *Bolt) Read(sessionID string, afterSeq uint64, limit int) ([]proto.Recor
 			if err := json.Unmarshal(v, &rec); err != nil {
 				return fmt.Errorf("événement %d illisible : %w", binary.BigEndian.Uint64(k), err)
 			}
-			out = append(out, rec)
+			out = append(out, session.Sized{Record: rec, Size: int64(len(v))})
 			if limit > 0 && len(out) >= limit {
 				break
 			}

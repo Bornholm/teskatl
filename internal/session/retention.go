@@ -140,6 +140,8 @@ func (r *Registry) deleteSession(e *entry) error {
 // au besoin jusqu'au début du message en cours, quitte à garder un peu plus
 // que la borne : un client ne reçoit jamais les derniers fragments d'un
 // message sans son début (F12-15).
+//
+// Les tailles viennent du stockage, sans réencodage.
 func (r *Registry) cutPoint(id string, now time.Time) (uint64, error) {
 	ret := r.opts.Retention
 	st := r.opts.Store
@@ -156,13 +158,13 @@ func (r *Registry) cutPoint(id string, now time.Time) (uint64, error) {
 		cutoff = now.Add(-ret.MaxAge)
 	}
 	tooBig := func(remaining int64) bool { return ret.MaxBytes > 0 && remaining > ret.MaxBytes }
-	tooOld := func(rec proto.Record) bool { return !cutoff.IsZero() && rec.Time.Before(cutoff) }
+	tooOld := func(t time.Time) bool { return !cutoff.IsZero() && t.Before(cutoff) }
 
-	head, err := st.Read(id, first-1, 1)
+	head, err := st.ReadSized(id, first-1, 1)
 	if err != nil || len(head) == 0 {
 		return 0, err
 	}
-	if !tooBig(size) && !tooOld(head[0]) {
+	if !tooBig(size) && !tooOld(head[0].Time) {
 		return 0, nil
 	}
 
@@ -171,7 +173,7 @@ func (r *Registry) cutPoint(id string, now time.Time) (uint64, error) {
 	remaining := size
 	next := first
 	for next <= last {
-		recs, err := st.Read(id, next-1, 512)
+		recs, err := st.ReadSized(id, next-1, 512)
 		if err != nil {
 			return 0, err
 		}
@@ -182,11 +184,11 @@ func (r *Registry) cutPoint(id string, now time.Time) (uint64, error) {
 			if len(open) == 0 {
 				safe = rec.Seq
 			}
-			if !tooBig(remaining) && !tooOld(rec) {
+			if !tooBig(remaining) && !tooOld(rec.Time) {
 				// Cible atteinte : tout ce qui précède peut partir.
 				return keepFrom(safe, first), nil
 			}
-			remaining -= RecordSize(rec)
+			remaining -= rec.Size
 			track(open, rec.Event)
 			next = rec.Seq + 1
 		}

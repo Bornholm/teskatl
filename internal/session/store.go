@@ -31,6 +31,13 @@ type Stored struct {
 	Commands []proto.CommandAck
 }
 
+// Sized est un événement journalisé avec sa taille encodée, telle que le
+// stockage la compte.
+type Sized struct {
+	proto.Record
+	Size int64
+}
+
 // Store garde les sessions, leur journal et ce qu'il faut pour les reprendre
 // après un redémarrage du démon. Le registre l'appelle souvent sous son
 // verrou : un appel doit être court.
@@ -62,6 +69,9 @@ type Store interface {
 	// Read rend au plus limit événements de numéro strictement supérieur à
 	// afterSeq, dans l'ordre (limit <= 0 : sans limite).
 	Read(sessionID string, afterSeq uint64, limit int) ([]proto.Record, error)
+	// ReadSized fait comme Read et rend aussi la taille encodée de chaque
+	// événement, sans le réencoder.
+	ReadSized(sessionID string, afterSeq uint64, limit int) ([]Sized, error)
 	// Bounds rend le premier numéro conservé et le dernier numéro attribué :
 	// 0 et 0 pour un journal jamais écrit, last+1 et last pour un journal
 	// entièrement purgé.
@@ -213,6 +223,19 @@ func (m *MemoryStore) HasKey(sessionID, kind, key string) (bool, error) {
 
 // Read implémente Store.
 func (m *MemoryStore) Read(sessionID string, afterSeq uint64, limit int) ([]proto.Record, error) {
+	sized, err := m.ReadSized(sessionID, afterSeq, limit)
+	if err != nil || len(sized) == 0 {
+		return nil, err
+	}
+	out := make([]proto.Record, len(sized))
+	for i, r := range sized {
+		out[i] = r.Record
+	}
+	return out, nil
+}
+
+// ReadSized implémente Store.
+func (m *MemoryStore) ReadSized(sessionID string, afterSeq uint64, limit int) ([]Sized, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, err := m.get(sessionID)
@@ -232,7 +255,11 @@ func (m *MemoryStore) Read(sessionID string, afterSeq uint64, limit int) ([]prot
 	if limit > 0 && start+limit < end {
 		end = start + limit
 	}
-	return append([]proto.Record(nil), j[start:end]...), nil
+	out := make([]Sized, 0, end-start)
+	for i := start; i < end; i++ {
+		out = append(out, Sized{Record: j[i], Size: s.sizes[i]})
+	}
+	return out, nil
 }
 
 func (s *memSession) bounds() (uint64, uint64) {
