@@ -250,7 +250,7 @@ class ScreenshotTest {
     @Test
     fun share() = app(
         rule, "share", Screen.Machines,
-        Screen.Share(listOf(org.teskatl.app.model.AttachmentSource("content://x/1", "capture-accueil.png", 482_000, "image/png"))),
+        Screen.Share(listOf(org.teskatl.app.model.AttachmentSource("/data/user/0/org.teskatl.app/files/outgoing/1/capture-accueil.png", "capture-accueil.png", 482_000, "image/png"))),
     )
 
     // --- Réglages -------------------------------------------------------------

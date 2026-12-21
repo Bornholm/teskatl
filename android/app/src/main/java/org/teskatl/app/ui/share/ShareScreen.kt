@@ -103,7 +103,7 @@ fun ShareScreen(state: ShareUiState, sources: List<AttachmentSource>, initial: S
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            items(sources, key = { it.uri }) { s ->
+            items(sources, key = { it.path }) { s ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surfaceContainer).padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),

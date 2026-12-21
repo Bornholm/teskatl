@@ -409,8 +409,11 @@ data class Transfer(
     val awaitingUser: Boolean = false,
 )
 
-// Pièce jointe choisie sur le téléphone, avant transfert.
-data class AttachmentSource(val uri: String, val name: String, val size: Long, val mimeType: String?)
+// Pièce jointe choisie sur le téléphone, avant transfert. [path] est une
+// copie privée, dans le stockage de l'application, faite dès réception tant
+// que l'autorisation de lecture de l'expéditeur était valide ; jamais une URI
+// de contenu, dont l'autorisation peut être retirée avant l'envoi.
+data class AttachmentSource(val path: String, val name: String, val size: Long, val mimeType: String?)
 
 // --- Appairage (F-02, 10.7) ------------------------------------------------
 

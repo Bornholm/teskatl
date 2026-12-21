@@ -12,12 +12,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.teskatl.app.model.Settings
 import org.teskatl.app.ui.NavViewModel
 import org.teskatl.app.ui.Navigator
 import org.teskatl.app.ui.Screen
 import org.teskatl.app.ui.TeskatlApp
-import org.teskatl.app.ui.attachmentSource
+import org.teskatl.app.ui.importAttachment
 import org.teskatl.app.ui.theme.TeskatlTheme
 import org.teskatl.app.ui.theme.isDarkTheme
 
@@ -58,8 +62,12 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND_MULTIPLE -> intent.parcelableList(Intent.EXTRA_STREAM)
             else -> emptyList()
         }
-        val sources = uris.mapNotNull { attachmentSource(this, it) }
-        if (sources.isNotEmpty()) nav.push(Screen.Share(sources))
+        if (uris.isEmpty()) return
+        // Copie immédiate, pendant que l'autorisation de l'expéditeur vaut.
+        lifecycleScope.launch {
+            val sources = withContext(Dispatchers.IO) { uris.mapNotNull { importAttachment(this@MainActivity, it) } }
+            if (sources.isNotEmpty()) nav.push(Screen.Share(sources))
+        }
     }
 }
 

@@ -90,7 +90,7 @@ class FailureTest {
         r.sendInstruction(migration, "cmd-x", "Encore ?", DeliveryMode.STANDARD, null, emptyList())
         assertEquals(Failure.Known(FailureCode.SESSION_ENDED), r.commands(migration).first().first { it.id == "cmd-x" }.failure)
 
-        val big = r.attach(site, AttachmentSource("content://x", "gros.bin", 30_000_000, null))
+        val big = r.attach(site, AttachmentSource("/tmp/absent/gros.bin", "gros.bin", 30_000_000, null))
         assertEquals(Failure.Known(FailureCode.FILE_TOO_LARGE), big.failure)
     }
 }

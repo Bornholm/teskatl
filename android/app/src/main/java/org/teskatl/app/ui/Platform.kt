@@ -8,20 +8,38 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.InputStream
+import java.util.UUID
+import org.teskatl.app.R
+import org.teskatl.app.data.receivedFile
 import org.teskatl.app.model.AttachmentSource
 
-// Lit le nom, la taille et le type d'un contenu partagé ou choisi.
-fun attachmentSource(context: Context, uri: Uri): AttachmentSource? = runCatching {
-    var name = uri.lastPathSegment ?: context.getString(org.teskatl.app.R.string.file_unnamed)
-    var size = 0L
-    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-        if (c.moveToFirst()) {
-            c.getString(0)?.let { name = it }
-            if (!c.isNull(1)) size = c.getLong(1)
-        }
+// Copie un contenu partagé ou choisi dans le stockage privé, avec son nom
+// et son type. L'autorisation de lecture accordée par l'expéditeur est
+// transitoire : la copie se fait dès réception, et la pièce jointe désigne
+// ensuite la copie, jamais l'URI (contrat de [AttachmentSource]). À appeler
+// hors du fil principal.
+fun importAttachment(context: Context, uri: Uri): AttachmentSource? = runCatching {
+    var name: String? = null
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
     }
-    AttachmentSource(uri.toString(), name, size, context.contentResolver.getType(uri))
+    val fallback = context.getString(R.string.file_unnamed)
+    val input = context.contentResolver.openInputStream(uri) ?: return null
+    input.use { copyAttachment(it, outgoingDir(context), name ?: uri.lastPathSegment ?: fallback, context.contentResolver.getType(uri), fallback) }
 }.getOrNull()
+
+// Répertoire des copies de pièces jointes, dans le stockage de l'application.
+fun outgoingDir(context: Context) = File(context.filesDir, "outgoing")
+
+// Copie [input] dans un sous-répertoire neuf de [dir]. Le nom est réduit à
+// son nom de base ; un nom refusé prend [fallback].
+fun copyAttachment(input: InputStream, dir: File, name: String, mimeType: String?, fallback: String = "file"): AttachmentSource {
+    val box = File(dir, UUID.randomUUID().toString()).apply { mkdirs() }
+    val f = receivedFile(box, name.split('/', '\\').last()) ?: File(box, fallback)
+    val size = f.outputStream().use { input.copyTo(it) }
+    return AttachmentSource(f.absolutePath, f.name, size, mimeType)
+}
 
 private fun uriFor(context: Context, file: File): Uri = FileProvider.getUriForFile(context, "org.teskatl.app.files", file)
 

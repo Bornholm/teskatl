@@ -82,6 +82,7 @@ class FakeTeskatlRepository(
 
     private val simulations = mutableMapOf<SessionRef, Job>()
     private val idCounters = mutableMapOf<SessionRef, Int>()
+    private val copies = mutableMapOf<String, File>()
     private var pairingAttempts = mutableMapOf<String, Int>()
     private var pairingJob: Job? = null
 
@@ -597,7 +598,13 @@ class FakeTeskatlRepository(
         }
         val created = if (refused != null) t.copy(state = TransferState.FAILED, failure = refused) else t
         transferState.update { it + created }
-        if (refused == null) scope.launch { uploadProgress(created.id) }
+        // La copie privée appartient désormais au dépôt.
+        if (refused == null) {
+            copies[created.id] = File(source.path)
+            scope.launch { uploadProgress(created.id) }
+        } else {
+            File(source.path).delete()
+        }
         return created
     }
 
@@ -614,6 +621,15 @@ class FakeTeskatlRepository(
             if (transferState.value.none { it.id == id && it.state == TransferState.IN_PROGRESS }) return
         }
         updateTransfer(id) { it.copy(state = TransferState.VERIFIED, digest = "b3:" + id.takeLast(4)) }
+        dropCopy(id)
+    }
+
+    // Supprime la copie privée d'une pièce jointe, et son répertoire.
+    private fun dropCopy(id: String) {
+        copies.remove(id)?.let { f ->
+            f.delete()
+            f.parentFile?.delete()
+        }
     }
 
     private suspend fun downloadProgress(id: String) {
@@ -628,6 +644,7 @@ class FakeTeskatlRepository(
     }
 
     override suspend fun removeAttachment(transferId: String) {
+        dropCopy(transferId)
         transferState.update { l -> l.filterNot { it.id == transferId && it.direction == TransferDirection.TO_AGENT } }
     }
 

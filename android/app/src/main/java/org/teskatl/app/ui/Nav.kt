@@ -185,7 +185,7 @@ internal object ScreenCodec {
     private fun ref(r: SessionRef) = listOf(r.machineId, r.sessionId)
     private fun ref(f: List<String>) = SessionRef(f[0], f[1])
 
-    private fun sources(l: List<AttachmentSource>) = l.flatMap { listOf(it.uri, it.name, it.size.toString(), it.mimeType ?: NULL) }
+    private fun sources(l: List<AttachmentSource>) = l.flatMap { listOf(it.path, it.name, it.size.toString(), it.mimeType ?: NULL) }
     private fun readSources(f: List<String>) = f.chunked(4).map { AttachmentSource(it[0], it[1], it[2].toLong(), it[3].takeIf { m -> m != NULL }) }
 }
 

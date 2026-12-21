@@ -179,7 +179,10 @@ interface TeskatlRepository {
     /**
      * Commence l'envoi d'une pièce jointe vers une session et renvoie le
      * transfert créé. Un refus (taille, type, session terminée) arrive comme
-     * un transfert en échec avec son motif (F14-14).
+     * un transfert en échec avec son motif (F14-14). [source] désigne une
+     * copie privée du contenu, faite à la réception ; le dépôt en devient
+     * responsable et la supprime quand le transfert est vérifié, refusé ou
+     * retiré.
      */
     suspend fun attach(ref: SessionRef, source: AttachmentSource): Transfer
 
