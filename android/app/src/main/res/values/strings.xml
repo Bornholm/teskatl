@@ -417,4 +417,12 @@
     <string name="time_today_bare">aujourd\'hui %1$s</string>
     <string name="time_yesterday_bare">hier %1$s</string>
     <string name="time_date_bare">%1$s %2$s</string>
+    <plurals name="import_too_large">
+        <item quantity="one">%1$d fichier dépasse la taille maximale (%2$s) et n\'a pas été joint.</item>
+        <item quantity="other">%1$d fichiers dépassent la taille maximale (%2$s) et n\'ont pas été joints.</item>
+    </plurals>
+    <plurals name="import_unreadable">
+        <item quantity="one">%1$d fichier n\'a pas pu être lu.</item>
+        <item quantity="other">%1$d fichiers n\'ont pas pu être lus.</item>
+    </plurals>
 </resources>

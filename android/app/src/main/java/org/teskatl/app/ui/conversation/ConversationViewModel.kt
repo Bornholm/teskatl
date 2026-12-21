@@ -136,6 +136,8 @@ sealed interface UiMessage {
     data class LateDecision(val effective: ApprovalState, val decider: Decider?) : UiMessage
     data class Error(val reason: org.teskatl.app.model.Failure) : UiMessage
     data object Copied : UiMessage
+    // Fichiers choisis qui n'ont pas pu être joints.
+    data class ImportFailed(val tooLarge: Int, val unreadable: Int) : UiMessage
 }
 
 data class ConversationUiState(

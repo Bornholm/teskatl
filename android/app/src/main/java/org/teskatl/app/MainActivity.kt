@@ -65,8 +65,9 @@ class MainActivity : ComponentActivity() {
         if (uris.isEmpty()) return
         // Copie immédiate, pendant que l'autorisation de l'expéditeur vaut.
         lifecycleScope.launch {
-            val sources = withContext(Dispatchers.IO) { importAttachments(this@MainActivity, uris).sources }
-            if (sources.isNotEmpty()) nav.push(Screen.Share(sources))
+            val outcome = withContext(Dispatchers.IO) { importAttachments(this@MainActivity, uris) }
+            // Même sans aucun fichier copié, l'écran de partage dit ce qui a échoué.
+            nav.push(Screen.Share(outcome.sources, outcome.tooLarge, outcome.unreadable))
         }
     }
 }

@@ -59,7 +59,8 @@ sealed interface Screen {
     data object Queue : Screen
     data object Settings : Screen
     data class MachineSettings(val machineId: String) : Screen
-    data class Share(val sources: List<AttachmentSource>) : Screen
+    // [tooLarge] et [unreadable] : contenus partagés qui n'ont pas pu être copiés.
+    data class Share(val sources: List<AttachmentSource>, val tooLarge: Int = 0, val unreadable: Int = 0) : Screen
 }
 
 // Une entrée de la pile : un écran et ses ViewModels, libérés au retour.
@@ -160,7 +161,7 @@ internal object ScreenCodec {
         Screen.Queue -> listOf("queue")
         Screen.Settings -> listOf("settings")
         is Screen.MachineSettings -> listOf("machine-settings", s.machineId)
-        is Screen.Share -> listOf("share") + sources(s.sources)
+        is Screen.Share -> listOf("share", s.tooLarge.toString(), s.unreadable.toString()) + sources(s.sources)
     }
 
     fun decode(l: List<String>): Screen? = runCatching {
@@ -177,7 +178,7 @@ internal object ScreenCodec {
             "queue" -> Screen.Queue
             "settings" -> Screen.Settings
             "machine-settings" -> Screen.MachineSettings(f[0])
-            "share" -> Screen.Share(readSources(f))
+            "share" -> Screen.Share(readSources(f.drop(2)), f[0].toInt(), f[1].toInt())
             else -> null
         }
     }.getOrNull()
@@ -228,6 +229,6 @@ private fun Route(screen: Screen, repo: TeskatlRepository, nav: Navigator) {
         Screen.Queue -> QueueRoute(repo, nav)
         Screen.Settings -> SettingsRoute(repo, nav)
         is Screen.MachineSettings -> MachineSettingsRoute(repo, nav, screen.machineId)
-        is Screen.Share -> ShareRoute(repo, nav, screen.sources)
+        is Screen.Share -> ShareRoute(repo, nav, screen)
     }
 }

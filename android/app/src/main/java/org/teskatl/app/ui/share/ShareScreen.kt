@@ -84,15 +84,24 @@ class ShareViewModel(repo: TeskatlRepository) : ViewModel() {
 }
 
 @Composable
-fun ShareRoute(repo: TeskatlRepository, nav: Navigator, sources: List<AttachmentSource>) {
+fun ShareRoute(repo: TeskatlRepository, nav: Navigator, screen: org.teskatl.app.ui.Screen.Share) {
+    val sources = screen.sources
     val vm = viewModel { ShareViewModel(repo) }
     val state by vm.state.collectAsStateWithLifecycle()
     if (!state.loaded) return
-    ShareScreen(state, sources, onCancel = { nav.pop() }) { ref -> nav.openConversation(ref, sources) }
+    ShareScreen(state, sources, tooLarge = screen.tooLarge, unreadable = screen.unreadable, onCancel = { nav.pop() }) { ref -> nav.openConversation(ref, sources) }
 }
 
 @Composable
-fun ShareScreen(state: ShareUiState, sources: List<AttachmentSource>, initial: SessionRef? = null, onCancel: () -> Unit, onContinue: (SessionRef) -> Unit) {
+fun ShareScreen(
+    state: ShareUiState,
+    sources: List<AttachmentSource>,
+    initial: SessionRef? = null,
+    tooLarge: Int = 0,
+    unreadable: Int = 0,
+    onCancel: () -> Unit,
+    onContinue: (SessionRef) -> Unit,
+) {
     val c = Teskatl.colors
     var selected by rememberSaveable { mutableStateOf(initial?.let { "${it.machineId}/${it.sessionId}" }) }
     val chosen = state.groups.flatMap { it.sessions }.firstOrNull { "${it.machineId}/${it.id}" == selected }
@@ -103,6 +112,17 @@ fun ShareScreen(state: ShareUiState, sources: List<AttachmentSource>, initial: S
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (tooLarge + unreadable > 0) {
+                item(key = "import-failed") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(TkIcons.Warning, null, Modifier.size(18.dp), tint = c.error)
+                        Text(org.teskatl.app.ui.importFailureText(tooLarge, unreadable), style = Teskatl.type.label, color = c.error)
+                    }
+                }
+            }
             items(sources, key = { it.path }) { s ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surfaceContainer).padding(12.dp),
@@ -143,7 +163,7 @@ fun ShareScreen(state: ShareUiState, sources: List<AttachmentSource>, initial: S
         BottomActions {
             PillButton(
                 if (chosen != null) stringResource(R.string.share_continue_to, chosen.displayName) else stringResource(R.string.share_choose),
-                { chosen?.let { onContinue(it.ref) } }, Modifier.fillMaxWidth(), icon = TkIcons.ArrowRight, enabled = chosen != null,
+                { chosen?.let { onContinue(it.ref) } }, Modifier.fillMaxWidth(), icon = TkIcons.ArrowRight, enabled = chosen != null && sources.isNotEmpty(),
             )
         }
     }

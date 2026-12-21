@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.pluralStringResource
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.InputStream
@@ -121,6 +123,13 @@ private fun uriFor(context: Context, file: File): Uri = FileProvider.getUriForFi
 
 private fun mimeOf(file: File): String =
     MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
+
+// Texte d'un import incomplet : fichiers trop grands, fichiers illisibles.
+@Composable
+fun importFailureText(tooLarge: Int, unreadable: Int): String = listOfNotNull(
+    if (tooLarge > 0) pluralStringResource(R.plurals.import_too_large, tooLarge, tooLarge, fileSize(MAX_ATTACHMENT_BYTES)) else null,
+    if (unreadable > 0) pluralStringResource(R.plurals.import_unreadable, unreadable, unreadable) else null,
+).joinToString(" ")
 
 // Ouvre un fichier reçu dans une application compatible (F15-10).
 fun openFile(context: Context, file: File): Boolean = try {

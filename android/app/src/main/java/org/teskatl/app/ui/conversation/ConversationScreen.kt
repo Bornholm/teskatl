@@ -132,7 +132,9 @@ fun ConversationRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         // Copie immédiate, pendant que l'autorisation du sélecteur vaut.
         scope.launch {
-            withContext(Dispatchers.IO) { importAttachments(context, uris).sources }.forEach(vm::attach)
+            val outcome = withContext(Dispatchers.IO) { importAttachments(context, uris) }
+            outcome.sources.forEach(vm::attach)
+            if (outcome.failed > 0) vm.show(UiMessage.ImportFailed(outcome.tooLarge, outcome.unreadable))
         }
     }
     if (!state.loaded) return
@@ -381,6 +383,7 @@ private fun Snack(m: UiMessage, onDismiss: () -> Unit, modifier: Modifier) {
     val text = when (m) {
         UiMessage.Copied -> stringResource(R.string.copied)
         is UiMessage.Error -> failureText(m.reason)
+        is UiMessage.ImportFailed -> org.teskatl.app.ui.importFailureText(m.tooLarge, m.unreadable)
         is UiMessage.LateDecision -> stringResource(R.string.late_decision, lateReason(m.effective, m.decider))
     }
     Row(

@@ -35,7 +35,7 @@ class NavigationStateTest {
         Screen.Pairing(null),
         Screen.Pairing("tk://pair?x=1"),
         Screen.AccessDenied(Demo.OFFICE),
-        Screen.Share(listOf(AttachmentSource("file:///c", "c.txt", 3, "text/plain"))),
+        Screen.Share(listOf(AttachmentSource("file:///c", "c.txt", 3, "text/plain")), tooLarge = 1, unreadable = 2),
     )
 
     private fun throughParcel(b: Bundle): Bundle {
