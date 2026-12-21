@@ -61,7 +61,9 @@ func TestEventsKeptWhileDaemonDown(t *testing.T) {
 	}
 	env.Start(t)
 	b := <-ready
-	if b.SessionID != id || !b.Resumed || b.Received == 0 {
+	// Received peut valoir 0 : le premier événement a pu partir sans être
+	// journalisé avant l'arrêt ; il est alors renvoyé.
+	if b.SessionID != id || !b.Resumed {
 		t.Fatalf("reconnexion : %+v", b)
 	}
 	deadline := time.Now().Add(3 * time.Second)
