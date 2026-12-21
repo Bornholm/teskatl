@@ -118,7 +118,7 @@ func (r *Registry) purgeSession(id string) error {
 
 	// Le journal avant la coupe ne change plus : la recherche se fait hors
 	// du verrou, seule la coupe elle-même touche au stockage.
-	cut, err := r.cutPoint(id, now)
+	cut, forced, err := r.cutPoint(id, now)
 	if err != nil {
 		return err
 	}
@@ -131,7 +131,11 @@ func (r *Registry) purgeSession(id string) error {
 			e.info.FirstSeq = cut
 		}
 		r.mu.Unlock()
-		r.opts.Logger.Debug("journal purgé", "session", id, "first_seq", cut)
+		if forced {
+			r.opts.Logger.Warn("journal coupé au milieu d'un message resté ouvert", "session", id, "first_seq", cut)
+		} else {
+			r.opts.Logger.Debug("journal purgé", "session", id, "first_seq", cut)
+		}
 	}
 	if ret.MaxKeys > 0 {
 		first, _, err := r.opts.Store.Bounds(id)
@@ -170,58 +174,74 @@ func (r *Registry) deleteSession(e *entry) error {
 // cutPoint rend le premier numéro à garder pour respecter la rétention, ou
 // 0 s'il n'y a rien à purger.
 //
-// La coupe tombe toujours entre deux messages : jamais après le début d'un
-// message ou d'un appel d'outil dont la suite est gardée. Elle recule donc
-// au besoin jusqu'au début du message en cours, quitte à garder un peu plus
-// que la borne : un client ne reçoit jamais les derniers fragments d'un
-// message sans son début (F12-15).
+// La coupe tombe entre deux messages : jamais après le début d'un message ou
+// d'un appel d'outil dont la suite est gardée. Elle recule donc au besoin
+// jusqu'au début du message en cours, quitte à garder un peu plus que la
+// borne : un client ne reçoit pas les derniers fragments d'un message sans
+// son début (F12-15).
+//
+// Un message peut rester ouvert indéfiniment (adaptateur qui n'envoie plus
+// sa fin sans se déconnecter). Ce recul est donc borné : quand ce qu'il
+// garderait dépasse deux fois la borne de taille, ou remonte au-delà de deux
+// fois la borne d'âge, la coupe se fait quand même à la borne (forced). Un
+// client qui reprend avant la coupe reçoit alors la lacune (Subscribed.Gap).
 //
 // Les tailles viennent du stockage, sans réencodage.
-func (r *Registry) cutPoint(id string, now time.Time) (uint64, error) {
+func (r *Registry) cutPoint(id string, now time.Time) (cut uint64, forced bool, err error) {
 	ret := r.opts.Retention
 	st := r.opts.Store
 	first, last, err := st.Bounds(id)
 	if err != nil || first == 0 || first > last {
-		return 0, err
+		return 0, false, err
 	}
 	size, err := st.Size(id)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	var cutoff time.Time
+	var cutoff, hardCutoff time.Time
 	if ret.MaxAge > 0 {
 		cutoff = now.Add(-ret.MaxAge)
+		hardCutoff = now.Add(-2 * ret.MaxAge)
 	}
 	tooBig := func(remaining int64) bool { return ret.MaxBytes > 0 && remaining > ret.MaxBytes }
 	tooOld := func(t time.Time) bool { return !cutoff.IsZero() && t.Before(cutoff) }
+	// held : garder depuis le point sûr dépasserait la borne dure.
+	held := func(safeRemaining int64, safeTime time.Time) bool {
+		return (ret.MaxBytes > 0 && safeRemaining > 2*ret.MaxBytes) ||
+			(!hardCutoff.IsZero() && safeTime.Before(hardCutoff))
+	}
 
 	head, err := st.ReadSized(id, first-1, 1)
 	if err != nil || len(head) == 0 {
-		return 0, err
+		return 0, false, err
 	}
 	if !tooBig(size) && !tooOld(head[0].Time) {
-		return 0, nil
+		return 0, false, nil
 	}
 
 	open := map[string]bool{}
 	safe := first // dernier point de coupe sûr rencontré
+	safeRemaining, safeTime := size, head[0].Time
 	remaining := size
 	next := first
 	for next <= last {
 		recs, err := st.ReadSized(id, next-1, 512)
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		if len(recs) == 0 {
 			break
 		}
 		for _, rec := range recs {
 			if len(open) == 0 {
-				safe = rec.Seq
+				safe, safeRemaining, safeTime = rec.Seq, remaining, rec.Time
 			}
 			if !tooBig(remaining) && !tooOld(rec.Time) {
 				// Cible atteinte : tout ce qui précède peut partir.
-				return keepFrom(safe, first), nil
+				if safe < rec.Seq && held(safeRemaining, safeTime) {
+					return rec.Seq, true, nil
+				}
+				return keepFrom(safe, first), false, nil
 			}
 			remaining -= rec.Size
 			track(open, rec.Event)
@@ -230,9 +250,12 @@ func (r *Registry) cutPoint(id string, now time.Time) (uint64, error) {
 	}
 	// Tout le journal est à purger.
 	if len(open) == 0 {
-		safe = next
+		return keepFrom(next, first), false, nil
 	}
-	return keepFrom(safe, first), nil
+	if held(safeRemaining, safeTime) {
+		return next, true, nil
+	}
+	return keepFrom(safe, first), false, nil
 }
 
 func keepFrom(safe, first uint64) uint64 {

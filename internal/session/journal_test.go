@@ -488,8 +488,8 @@ func TestPurgeRespectsMessageBoundaries(t *testing.T) {
 	}
 }
 
-// Un message en cours plus gros que la borne n'est pas coupé : la purge
-// garde son début.
+// Un message en cours plus gros que la borne (mais sous le double) n'est pas
+// coupé : la purge garde son début.
 func TestPurgeKeepsOpenMessageStart(t *testing.T) {
 	r := newReg(t, session.Options{Retention: session.Retention{MaxBytes: 1500, Interval: -1}})
 	a := adapter{}
@@ -498,7 +498,7 @@ func TestPurgeKeepsOpenMessageStart(t *testing.T) {
 	publishTurn(t, r, id, a, "t0", 2)
 	must(t, r.Publish(id, a, proto.Event{Kind: proto.EventTurnStarted, TurnID: "t1"}))
 	must(t, r.Publish(id, a, proto.Event{Kind: proto.EventMessageStarted, TurnID: "t1", MessageID: "big", Role: proto.RoleAgent}))
-	for i := 0; i < 30; i++ {
+	for i := 0; i < 14; i++ {
 		must(t, r.Publish(id, a, proto.Event{Kind: proto.EventMessageDelta, TurnID: "t1", MessageID: "big", Text: "0123456789"}))
 	}
 	r.Purge()
@@ -514,6 +514,39 @@ func TestPurgeKeepsOpenMessageStart(t *testing.T) {
 	}
 	if recs[0].Event.Kind == proto.EventMessageDelta {
 		t.Fatal("le journal commence par un fragment")
+	}
+}
+
+// Un message resté ouvert qui garderait plus de deux fois la borne ne bloque
+// pas la rétention : la coupe passe au milieu, et un client qui reprend avant
+// elle reçoit la lacune.
+func TestPurgeCutsStuckOpenMessage(t *testing.T) {
+	r := newReg(t, session.Options{Retention: session.Retention{MaxBytes: 1500, Interval: -1}})
+	a := adapter{}
+	o, _ := r.Attach(helloStream("conv", ""), a)
+	id := o.Info.ID
+	must(t, r.Publish(id, a, proto.Event{Kind: proto.EventTurnStarted, TurnID: "t1"}))
+	must(t, r.Publish(id, a, proto.Event{Kind: proto.EventMessageStarted, TurnID: "t1", MessageID: "stuck", Role: proto.RoleAgent}))
+	for i := 0; i < 60; i++ {
+		must(t, r.Publish(id, a, proto.Event{Kind: proto.EventMessageDelta, TurnID: "t1", MessageID: "stuck", Text: "0123456789"}))
+	}
+	r.Purge()
+	recs := all(t, r, id)
+	if recs[0].Seq <= 3 {
+		t.Fatalf("message bloqué non coupé : journal à partir de %d", recs[0].Seq)
+	}
+	var size int64
+	for _, rec := range recs {
+		size += session.RecordSize(rec)
+	}
+	if size > 1500 {
+		t.Fatalf("journal de %d octets après la coupe, borne 1500", size)
+	}
+	sub, err := r.Subscribe(id, 0)
+	must(t, err)
+	defer r.Unsubscribe(sub)
+	if !sub.Gap {
+		t.Fatal("lacune non signalée après la coupe forcée")
 	}
 }
 
