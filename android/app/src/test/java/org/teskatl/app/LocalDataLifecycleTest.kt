@@ -6,6 +6,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -23,6 +24,8 @@ import org.teskatl.app.data.outgoingDir
 import org.teskatl.app.model.AttachmentSource
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.NetworkState
+import org.teskatl.app.model.PairingInput
+import org.teskatl.app.model.PairingProgress
 import org.teskatl.app.model.StorageUsage
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
@@ -221,5 +224,20 @@ class LocalDataLifecycleTest {
         assertTrue(r.outbox.first().any { it.id == "q-1" })
         assertTrue(report.exists())
         assertEquals(before, snapshot(r, site))
+    }
+
+    // --- Compteurs ------------------------------------------------------------------
+
+    // Les essais d'appairage comptent par procédure : ni la purge ni l'oubli
+    // d'une machine ne rendent d'essais.
+    @Test
+    fun pairingAttemptsSurvivePurgeAndForget() = runTest {
+        val r = repo()
+        suspend fun wrong(code: String) = r.pair(PairingInput.Code(code)).toList().last()
+        assertEquals(PairingProgress.AttemptFailed("482-cactus-violon-sabre", 2), wrong("482-cactus-violon-sabre"))
+        r.purgeLocalData()
+        assertEquals(PairingProgress.AttemptFailed("482-cactus-violon-sabot", 1), wrong("482-cactus-violon-sabot"))
+        r.forgetMachine(Demo.OFFICE, requestRevocation = false)
+        assertEquals(PairingProgress.Exhausted("482-cactus-violon-sapin"), wrong("482-cactus-violon-sapin"))
     }
 }
