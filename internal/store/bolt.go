@@ -2,7 +2,8 @@
 // sessions, leur journal numéroté, la position du flux de leur adaptateur,
 // les clés d'historique et les commandes retenues pour l'idempotence.
 //
-// Il implémente session.Store. Le fichier vit sous $XDG_STATE_HOME/teskatl/
+// Il implémente session.Store, et pairing.DeviceStore pour les appareils
+// appairés. Le fichier vit sous $XDG_STATE_HOME/teskatl/
 // (repli ~/.local/state/teskatl/) ; $TESKATL_STATE ou l'option du démon le
 // remplacent.
 package store
@@ -19,6 +20,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
+	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/internal/privdir"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/proto"
@@ -70,6 +72,7 @@ func PrepareDir(dir string) error {
 // Noms des compartiments et des clés.
 var (
 	bSessions = []byte("sessions")
+	bDevices  = []byte("devices")
 	bMeta     = []byte("meta")
 	bEvents   = []byte("events")
 	bKeys     = []byte("keys")
@@ -106,6 +109,9 @@ func Open(path string) (*Bolt, error) {
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
 		if _, err := tx.CreateBucketIfNotExists(bSessions); err != nil {
+			return err
+		}
+		if _, err := tx.CreateBucketIfNotExists(bDevices); err != nil {
 			return err
 		}
 		meta, err := tx.CreateBucketIfNotExists(bMeta)
@@ -565,5 +571,34 @@ func (b *Bolt) DeleteCommands(sessionID string, ids []string) error {
 			}
 		}
 		return nil
+	})
+}
+
+var _ pairing.DeviceStore = (*Bolt)(nil)
+
+// LoadDevices implémente pairing.DeviceStore.
+func (b *Bolt) LoadDevices() ([]pairing.Device, error) {
+	var out []pairing.Device
+	err := b.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(bDevices).ForEach(func(_, v []byte) error {
+			var d pairing.Device
+			if err := json.Unmarshal(v, &d); err != nil {
+				return err
+			}
+			out = append(out, d)
+			return nil
+		})
+	})
+	return out, err
+}
+
+// SaveDevice implémente pairing.DeviceStore.
+func (b *Bolt) SaveDevice(d pairing.Device) error {
+	v, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return b.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(bDevices).Put([]byte(d.ID), v)
 	})
 }

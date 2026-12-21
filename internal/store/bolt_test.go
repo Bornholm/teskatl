@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/internal/privdir"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/internal/session/storetest"
@@ -134,5 +135,33 @@ func TestBoltPruneKeysReadOnlyWhenNothingToPrune(t *testing.T) {
 	}
 	if after := writes(); after != before {
 		t.Fatalf("%d écritures pour une purge vide", after-before)
+	}
+}
+
+func TestDevicesPersist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	b, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := pairing.NewDevices(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Add("12D3KooWphone", "Pixel"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Revoke("Pixel"); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	b, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	list, err := b.LoadDevices()
+	if err != nil || len(list) != 1 || list[0].Name != "Pixel" || list[0].Authorized() {
+		t.Fatalf("%+v %v", list, err)
 	}
 }

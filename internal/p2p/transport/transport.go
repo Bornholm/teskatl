@@ -1,4 +1,3 @@
-
 // Copié de github.com/bornholm/tianguis/transport/transport.go (v0.6.2,
 // 96cb22f). Adapté : les simulateurs et suites de contrat de Tianguis ne
 // sont pas repris.
