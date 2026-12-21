@@ -35,9 +35,12 @@ func TestPiConformance(t *testing.T) {
 		return func(t testing.TB, socket string) func() {
 			work := t.TempDir()
 			cmd := exec.Command("script", "-q", "-f", "-c",
-				"stty cols 120 rows 40; exec pi -ne -nc --no-tools --session-dir "+sessions+" "+extra+" -e "+ext, filepath.Join(work, "tui.log"))
+				"stty cols 120 rows 40; exec pi -ne -nc --tools bash --session-dir "+sessions+" "+extra+" -e "+ext, filepath.Join(work, "tui.log"))
 			cmd.Dir = sessions
-			cmd.Env = append(os.Environ(), "TESKATL_SOCKET="+socket, "TESKATL_NO_SPAWN=1")
+			// Politique « toujours » : chaque appel de bash attend une
+			// décision, qui expire au bout de 25 s sans réponse.
+			cmd.Env = append(os.Environ(), "TESKATL_SOCKET="+socket, "TESKATL_NO_SPAWN=1",
+				"TESKATL_APPROVALS=always", "TESKATL_APPROVAL_TIMEOUT=25", "TESKATL_PI_LOG="+filepath.Join(work, "extension.log"))
 			// L'entrée reste ouverte : Pi attend au clavier.
 			in, keep, err := os.Pipe()
 			if err != nil {
@@ -65,5 +68,13 @@ func TestPiConformance(t *testing.T) {
 		}
 	}
 	launch := start("")
-	conformance.Run(t, launch, conformance.Options{Timeout: 90 * time.Second, Prompt: "Réponds seulement : bonjour", Relaunch: start("--continue")})
+	approval := "Utilise l'outil bash pour lancer exactement : echo teskatl. Ensuite réponds seulement : fait."
+	conformance.Run(t, launch, conformance.Options{
+		Timeout:        90 * time.Second,
+		Prompt:         "Réponds seulement : bonjour",
+		Relaunch:       start("--continue"),
+		ApprovalPrompt: approval,
+		ExpiryPrompt:   approval,
+		CancelPrompt:   "Écris les nombres de 1 à 400 en toutes lettres, un par ligne, sans rien d'autre.",
+	})
 }
