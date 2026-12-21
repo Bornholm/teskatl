@@ -69,6 +69,26 @@ describe("PromptHandler", () => {
 		assert.deepEqual(ev.origin, { kind: "local_ui" });
 	});
 
+	it("relie au message une confirmation arrivée après l'expiration", async () => {
+		const { h, acks, tr } = setup({ timeoutMs: 20 });
+		h.handle(prompt("tardive"));
+		await new Promise((r) => setTimeout(r, 60));
+		assert.equal(acks.length, 1);
+		assert.equal(acks[0].code, "not_confirmed");
+		assert.match(acks[0].message ?? "", /résultat inconnu/);
+		// Pi confirme enfin : pas de second accusé, le démon a déjà tranché,
+		// mais le message est relié à sa commande pour que le client
+		// réconcilie le résultat inconnu.
+		h.onInput("tardive", "extension");
+		assert.equal(acks.length, 1);
+		const [, ev] = tr.messageStart({ role: "user", content: "tardive" });
+		assert.deepEqual(ev.origin, { kind: "client", command_id: "c1" });
+		// Une seule fois.
+		h.onInput("tardive", "extension");
+		const again = tr.messageStart({ role: "user", content: "tardive" }).find((e) => e.kind === "message_started");
+		assert.deepEqual(again?.origin, { kind: "local_ui" });
+	});
+
 	it("passe les images à l'agent", () => {
 		const { h, sent } = setup();
 		h.handle({

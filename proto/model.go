@@ -337,8 +337,13 @@ const (
 	CodeSessionUnavailable = "session_unavailable"
 	CodeCapabilityMissing  = "capability_missing"
 	CodeAgentRejected      = "agent_rejected"
-	CodeNotConfirmed       = "not_confirmed"
-	CodeLagging            = "lagging"
-	CodeCommandTimeout     = "command_timeout"
-	CodeInternal           = "internal"
+	// CodeNotConfirmed : l'agent n'a pas confirmé la prise en compte à
+	// temps. Résultat inconnu : l'instruction peut encore être traitée, et
+	// un message relié à la commande peut apparaître ensuite.
+	CodeNotConfirmed = "not_confirmed"
+	CodeLagging      = "lagging"
+	// CodeCommandTimeout : l'adaptateur n'a pas accusé la commande à temps.
+	// Résultat inconnu, comme not_confirmed.
+	CodeCommandTimeout = "command_timeout"
+	CodeInternal       = "internal"
 )
