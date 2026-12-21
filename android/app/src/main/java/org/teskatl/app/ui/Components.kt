@@ -207,12 +207,14 @@ fun TextAction(
 }
 
 // Bouton flottant étendu.
+val FAB_HEIGHT = 56.dp
+
 @Composable
 fun ExtendedFab(text: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = Teskatl.colors
     Row(
         modifier
-            .height(56.dp)
+            .height(FAB_HEIGHT)
             .clip(RoundedCornerShape(Radius.card))
             .background(c.primaryContainer)
             .clickable(role = Role.Button, onClick = onClick)

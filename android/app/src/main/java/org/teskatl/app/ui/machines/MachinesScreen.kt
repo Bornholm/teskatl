@@ -54,6 +54,7 @@ import org.teskatl.app.ui.BtnKind
 import org.teskatl.app.ui.CardBox
 import org.teskatl.app.ui.ChipTone
 import org.teskatl.app.ui.ExtendedFab
+import org.teskatl.app.ui.FAB_HEIGHT
 import org.teskatl.app.ui.IconBtn
 import org.teskatl.app.ui.InlineCode
 import org.teskatl.app.ui.Navigator
@@ -119,7 +120,9 @@ fun MachinesScreen(
             if (state.network == NetworkState.OFFLINE) OfflineStrip()
             LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+                // Le dernier élément défile au-dessus du bouton flottant : hauteur du
+                // bouton, sa marge basse, et un écart.
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = FAB_HEIGHT + FAB_MARGIN + 32.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(state.machines, key = { it.id }) { m ->
@@ -129,10 +132,12 @@ fun MachinesScreen(
         }
         ExtendedFab(
             stringResource(R.string.machines_add), TkIcons.Plus, onAdd,
-            Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp),
+            Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = FAB_MARGIN),
         )
     }
 }
+
+private val FAB_MARGIN = 24.dp
 
 @Composable
 private fun OfflineStrip() {
