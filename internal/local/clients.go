@@ -156,6 +156,9 @@ func (s *Server) serveClient(c *conn, r *proto.Reader, h *proto.ClientHello) {
 			log.Debug("type de message inconnu ignoré", "type", m.Type)
 
 		default:
+			if s.fileRequest(c, m, origin) {
+				continue
+			}
 			_ = c.Send(&proto.Error{Code: proto.CodeBadRequest, Message: "message inattendu d'un client : " + m.MessageType()})
 		}
 	}
