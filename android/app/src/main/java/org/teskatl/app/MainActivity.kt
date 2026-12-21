@@ -7,11 +7,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.teskatl.app.model.Settings
+import org.teskatl.app.ui.NavViewModel
 import org.teskatl.app.ui.Navigator
 import org.teskatl.app.ui.Screen
 import org.teskatl.app.ui.TeskatlApp
@@ -20,7 +22,11 @@ import org.teskatl.app.ui.theme.TeskatlTheme
 import org.teskatl.app.ui.theme.isDarkTheme
 
 class MainActivity : ComponentActivity() {
-    private val nav = Navigator(Screen.Machines)
+    private val navModel: NavViewModel by viewModels()
+
+    // Pile de navigation, conservée par l'activité.
+    val navigator: Navigator get() = navModel.nav
+    private val nav get() = navigator
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

@@ -1,5 +1,6 @@
 package org.teskatl.app.ui
 
+import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -64,9 +67,10 @@ class Entry(val screen: Screen, val id: Long) : ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
 }
 
-class Navigator(start: Screen) {
-    private var ids = 0L
-    val stack = mutableStateListOf(Entry(start, ids++))
+class Navigator private constructor(entries: List<Entry>, private var ids: Long) {
+    constructor(start: Screen) : this(listOf(Entry(start, 0)), 1)
+
+    val stack = mutableStateListOf<Entry>().apply { addAll(entries) }
     val top get() = stack.last()
 
     fun push(s: Screen) {
@@ -97,6 +101,92 @@ class Navigator(start: Screen) {
         push(Screen.Sessions(ref.machineId))
         push(Screen.Conversation(ref, attachments))
     }
+
+    // Libère les ViewModels de toute la pile.
+    fun clear() = stack.forEach { it.viewModelStore.clear() }
+
+    // État enregistré de la pile : écrans et identifiants d'entrée, pour
+    // retrouver l'état sauvegardé de chaque écran après la recréation du
+    // processus. Les ViewModels, eux, sont recréés.
+    fun saveState(): Bundle = Bundle().apply {
+        putLong("next", ids)
+        putLongArray("ids", stack.map { it.id }.toLongArray())
+        stack.forEachIndexed { i, e -> putStringArrayList("s$i", ArrayList(ScreenCodec.encode(e.screen))) }
+    }
+
+    companion object {
+        fun restore(b: Bundle?): Navigator? {
+            b ?: return null
+            val ids = b.getLongArray("ids") ?: return null
+            val entries = ids.toList().mapIndexedNotNull { i, id ->
+                b.getStringArrayList("s$i")?.let(ScreenCodec::decode)?.let { Entry(it, id) }
+            }
+            if (entries.size != ids.size || entries.isEmpty()) return null
+            return Navigator(entries, b.getLong("next", (ids.maxOrNull() ?: 0) + 1))
+        }
+    }
+}
+
+// La pile appartient à l'activité, pas à sa vue : elle survit à une
+// rotation avec ses ViewModels, et à la recréation du processus par l'état
+// enregistré.
+class NavViewModel(handle: SavedStateHandle) : ViewModel() {
+    val nav: Navigator = Navigator.restore(handle.get<Bundle>(KEY)) ?: Navigator(Screen.Machines)
+
+    init {
+        handle.setSavedStateProvider(KEY) { nav.saveState() }
+    }
+
+    override fun onCleared() = nav.clear()
+
+    companion object {
+        const val KEY = "teskatl.nav"
+    }
+}
+
+// Encodage d'un écran en liste de chaînes : nom, puis champs dans l'ordre.
+internal object ScreenCodec {
+    private const val NULL = "\u0000"
+
+    fun encode(s: Screen): List<String> = when (s) {
+        Screen.Machines -> listOf("machines")
+        is Screen.Pairing -> listOf("pairing", s.qrPayload ?: NULL)
+        is Screen.Sessions -> listOf("sessions", s.machineId)
+        is Screen.AccessDenied -> listOf("denied", s.machineId)
+        is Screen.Conversation -> listOf("conversation") + ref(s.ref) + sources(s.attachments)
+        is Screen.ToolDetail -> listOf("tool") + ref(s.ref) + s.callId
+        is Screen.Approval -> listOf("approval") + ref(s.ref) + s.approvalId
+        is Screen.Files -> listOf("files") + ref(s.ref)
+        Screen.Queue -> listOf("queue")
+        Screen.Settings -> listOf("settings")
+        is Screen.MachineSettings -> listOf("machine-settings", s.machineId)
+        is Screen.Share -> listOf("share") + sources(s.sources)
+    }
+
+    fun decode(l: List<String>): Screen? = runCatching {
+        val f = l.drop(1)
+        when (l.first()) {
+            "machines" -> Screen.Machines
+            "pairing" -> Screen.Pairing(f[0].takeIf { it != NULL })
+            "sessions" -> Screen.Sessions(f[0])
+            "denied" -> Screen.AccessDenied(f[0])
+            "conversation" -> Screen.Conversation(ref(f), readSources(f.drop(2)))
+            "tool" -> Screen.ToolDetail(ref(f), f[2])
+            "approval" -> Screen.Approval(ref(f), f[2])
+            "files" -> Screen.Files(ref(f))
+            "queue" -> Screen.Queue
+            "settings" -> Screen.Settings
+            "machine-settings" -> Screen.MachineSettings(f[0])
+            "share" -> Screen.Share(readSources(f))
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun ref(r: SessionRef) = listOf(r.machineId, r.sessionId)
+    private fun ref(f: List<String>) = SessionRef(f[0], f[1])
+
+    private fun sources(l: List<AttachmentSource>) = l.flatMap { listOf(it.uri, it.name, it.size.toString(), it.mimeType ?: NULL) }
+    private fun readSources(f: List<String>) = f.chunked(4).map { AttachmentSource(it[0], it[1], it[2].toLong(), it[3].takeIf { m -> m != NULL }) }
 }
 
 @Composable
