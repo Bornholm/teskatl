@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -53,6 +54,26 @@ type Env struct {
 	Registry *session.Registry
 	Server   *local.Server
 	store    *store.Bolt
+
+	mu      sync.Mutex
+	refused map[string][]error // par type de message
+}
+
+// Refused rend les refus du démon pour un type de message d'adaptateur
+// ("event", "history"...), depuis la création de l'environnement.
+func (e *Env) Refused(messageType string) []error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]error(nil), e.refused[messageType]...)
+}
+
+func (e *Env) onRefused(_, messageType string, err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.refused == nil {
+		e.refused = map[string][]error{}
+	}
+	e.refused[messageType] = append(e.refused[messageType], err)
 }
 
 // NewEnv monte un démon sur un socket temporaire, fermé à la fin du test.
@@ -90,7 +111,7 @@ func (e *Env) Start(t testing.TB) {
 		st.Close()
 		t.Fatal(err)
 	}
-	srv, err := local.Listen(local.Options{Path: e.Socket, Registry: reg, Version: "conformance"})
+	srv, err := local.Listen(local.Options{Path: e.Socket, Registry: reg, Version: "conformance", OnRefused: e.onRefused})
 	if err != nil {
 		reg.Close()
 		st.Close()
@@ -300,6 +321,12 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 		}
 		checkJournal(t, hc.all)
 		checkKeys(t, hc.all)
+		// Chaque événement d'historique porte une clé : le démon refuse
+		// les autres, que le renvoi à chaque raccordement dupliquerait
+		// (F12-06).
+		for _, err := range env.Refused("history") {
+			t.Errorf("historique refusé par le démon : %v", err)
+		}
 	})
 }
 

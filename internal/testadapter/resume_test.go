@@ -158,3 +158,31 @@ func TestHistoryWithoutStream(t *testing.T) {
 		a.Close()
 	}
 }
+
+// Le démon refuse un événement d'historique sans clé, et la suite de
+// conformance le voit (Env.Refused) : c'est ce qu'elle contrôle chez un
+// adaptateur qui déclare l'historique.
+func TestKeylessHistoryRefused(t *testing.T) {
+	env := conformance.NewEnv(t)
+	hist := []proto.Event{
+		{Kind: proto.EventMessageStarted, MessageID: "h1", Role: proto.RoleUser, Content: proto.TextContent("avant"), Key: "k1"},
+		{Kind: proto.EventMessageEnded, MessageID: "h1", Role: proto.RoleUser, Content: proto.TextContent("avant")},
+	}
+	a, err := Connect(context.Background(), Config{Socket: env.Socket, Cwd: "/w", History: hist})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	for len(env.Refused("history")) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("refus non vu par la suite")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for _, rec := range journal(t, env, a.SessionID) {
+		if rec.Event.MessageID == "h1" && rec.Event.Key == "" {
+			t.Fatal("événement d'historique sans clé journalisé")
+		}
+	}
+}

@@ -29,6 +29,10 @@ type Options struct {
 	// WriteTimeout borne chaque écriture vers un pair. Par défaut 10 s : un
 	// pair qui ne lit plus est coupé plutôt que de bloquer le démon.
 	WriteTimeout time.Duration
+	// OnRefused, s'il est fourni, est appelé pour chaque message d'un
+	// adaptateur refusé en tout ou partie (la suite de conformance s'en
+	// sert).
+	OnRefused func(sessionID, messageType string, err error)
 }
 
 // Server sert le contrat local sur un socket Unix.
@@ -283,6 +287,9 @@ func (s *Server) serveAdapter(c *conn, r *proto.Reader, h *proto.Hello) {
 		if opErr != nil {
 			code := codeOf(opErr)
 			log.Warn("message d'adaptateur refusé", "type", m.MessageType(), "err", opErr)
+			if s.opts.OnRefused != nil {
+				s.opts.OnRefused(info.ID, m.MessageType(), opErr)
+			}
 			_ = c.Send(&proto.Error{Code: code, Message: opErr.Error()})
 			if code == proto.CodeSessionUnavailable {
 				// Un autre adaptateur a pris la session.
