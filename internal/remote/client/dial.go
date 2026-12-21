@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bornholm/teskatl/internal/clientapi"
+	"github.com/bornholm/teskatl/internal/p2p/discovery"
 	"github.com/bornholm/teskatl/internal/p2p/libp2p"
 	"github.com/bornholm/teskatl/internal/p2p/rendezvous"
 	"github.com/bornholm/teskatl/internal/p2p/transport"
@@ -89,6 +90,10 @@ func (s *streamConn) Close() error { return s.st.Reset() }
 // dialTimeout borne une connexion quand le contexte n'a pas d'échéance.
 const dialTimeout = 30 * time.Second
 
+// firstDialTimeout borne l'essai sur les adresses connues quand une
+// recherche d'adresses est possible ensuite.
+const firstDialTimeout = 5 * time.Second
+
 // Dial ouvre une connexion de session à une machine appairée : directe si
 // possible, sinon par un relais de la machine. Si la machine ne répond pas
 // à ses adresses connues, ses rendez-vous sont consultés pour en trouver
@@ -106,9 +111,21 @@ func (c *Client) Dial(ctx context.Context, ref string) (*Conn, error) {
 	}
 	c.addPeer(m.ID, m.Addrs, m.Relays)
 	id := transport.PeerID(m.ID)
-	st, err := c.open(ctx, id)
-	if err != nil && !c.opts.ForceRelay && ctx.Err() == nil {
+	start := time.Now()
+	canLookup := !c.opts.ForceRelay && (c.md != nil || len(m.Rendezvous)+len(c.opts.Rendezvous) > 0)
+	first := ctx
+	if canLookup {
+		// Un premier essai court : au-delà, les adresses connues sont
+		// probablement périmées (machine redémarrée, réseau changé).
+		var cancel context.CancelFunc
+		first, cancel = context.WithTimeout(ctx, firstDialTimeout)
+		defer cancel()
+	}
+	st, err := c.open(first, id)
+	if err != nil && canLookup && ctx.Err() == nil {
+		c.opts.Logger.Debug("adresses connues injoignables, recherche", "machine", m.ID, "after", time.Since(start), "err", err)
 		if c.lookup(ctx, m) {
+			c.opts.Logger.Debug("nouvelles adresses trouvées", "machine", m.ID, "after", time.Since(start))
 			st, err = c.open(ctx, id)
 		}
 	}
@@ -133,23 +150,64 @@ func (c *Client) open(ctx context.Context, id transport.PeerID) (transport.Strea
 	return c.tr.OpenStream(ctx, id, proto.ProtocolSession, transport.AllowLimited())
 }
 
-// lookup interroge les rendez-vous de la machine et ceux du client ; il
-// rend true s'il a trouvé des adresses.
+// lookupTimeout borne la recherche de nouvelles adresses d'une machine.
+const lookupTimeout = 10 * time.Second
+
+// lookup cherche de nouvelles adresses de la machine : sur le réseau local
+// (mDNS) et auprès de ses rendez-vous et de ceux du client. Il rend true
+// s'il en a trouvé.
 func (c *Client) lookup(ctx context.Context, m Machine) bool {
-	servers, err := libp2p.PeerInfos(append(append([]string{}, m.Rendezvous...), c.opts.Rendezvous...))
-	if err != nil || len(servers) == 0 {
-		return false
-	}
-	rc := &rendezvous.Client{Transport: c.tr, Addrs: c.tr, Servers: servers}
-	lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	peers, err := rc.FindPeers(lctx, pairing.MachineNamespace(m.ID))
-	if err != nil {
+	type source struct {
+		d  discovery.Discovery
+		ns discovery.Namespace
+	}
+	var sources []source
+	if c.md != nil {
+		// Le cache mDNS peut garder les ports d'avant un redémarrage.
+		if err := c.md.Refresh(pairing.LocalNamespace); err == nil {
+			sources = append(sources, source{c.md, pairing.LocalNamespace})
+		}
+	}
+	tried := map[string]bool{}
+	for _, a := range m.Addrs {
+		tried[a] = true
+	}
+	servers, err := libp2p.PeerInfos(append(append([]string{}, m.Rendezvous...), c.opts.Rendezvous...))
+	if err == nil && len(servers) > 0 {
+		rc := &rendezvous.Client{Transport: c.tr, Addrs: c.tr, Servers: servers}
+		sources = append(sources, source{rc, pairing.MachineNamespace(m.ID)})
+	}
+	if len(sources) == 0 {
 		return false
 	}
-	for _, p := range peers {
-		if string(p.ID) == m.ID {
-			c.addPeer(m.ID, p.Addrs, m.Relays)
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		for _, s := range sources {
+			peers, _ := s.d.FindPeers(ctx, s.ns)
+			for _, p := range peers {
+				if string(p.ID) == m.ID && hasNew(p.Addrs, tried) {
+					c.tr.ForgetAddrs(p.ID)
+					c.addPeer(m.ID, p.Addrs, m.Relays)
+					c.relocate(m.ID, p.Addrs)
+					return true
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+	}
+}
+
+// hasNew dit si addrs contient une adresse pas encore essayée.
+func hasNew(addrs []string, tried map[string]bool) bool {
+	for _, a := range addrs {
+		if !tried[a] {
 			return true
 		}
 	}

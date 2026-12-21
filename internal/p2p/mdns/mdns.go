@@ -1,5 +1,6 @@
 // Copié de github.com/bornholm/tianguis/adapters/discovery/mdns/mdns.go
-// (v0.6.2, 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs.
+// (v0.6.2, 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs ;
+// Refresh ajouté.
 
 // Package mdns découvre des pairs sur le réseau local, avec le mDNS de
 // go-libp2p. Le nom de service annoncé est dérivé de l'espace de noms.
@@ -81,12 +82,36 @@ func (d *Discovery) Advertise(ctx context.Context, ns discovery.Namespace) error
 	}
 	go func() {
 		<-ctx.Done()
-		svc.Close()
 		d.mu.Lock()
+		cur := d.services[ns]
 		delete(d.services, ns)
 		d.mu.Unlock()
+		if cur != nil {
+			cur.Close()
+		}
 	}()
 	return nil
+}
+
+// Refresh oublie les pairs trouvés sous ns et relance une requête : un
+// pair qui a redémarré sur d'autres ports n'est pas réannoncé de lui-même.
+// Sans effet si ns n'est pas annoncé.
+func (d *Discovery) Refresh(ns discovery.Namespace) error {
+	name, err := serviceName(ns)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	old, ok := d.services[ns]
+	if !ok {
+		return nil
+	}
+	old.Close()
+	delete(d.found, ns)
+	svc := lpmdns.NewMdnsService(d.h, name, notifee{d, ns})
+	d.services[ns] = svc
+	return svc.Start()
 }
 
 // FindPeers renvoie les pairs trouvés sous ns depuis l'annonce.

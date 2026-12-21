@@ -281,6 +281,20 @@ func (c *Client) seen(id string) {
 	_ = c.saveLocked()
 }
 
+// relocate garde les adresses trouvées pour une machine, pour que la
+// prochaine connexion les essaie d'emblée.
+func (c *Client) relocate(id string, addrs []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.machines[id]
+	if !ok {
+		return
+	}
+	m.Addrs = addrs
+	c.machines[id] = m
+	_ = c.saveLocked()
+}
+
 // circuits rend les adresses de circuit d'une machine par ses relais.
 func circuits(id string, relays []string) []string {
 	var out []string

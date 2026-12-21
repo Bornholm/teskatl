@@ -1,5 +1,6 @@
 // Copié de github.com/bornholm/tianguis/adapters/libp2p/transport.go (v0.6.2,
-// 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs.
+// 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs ; ForgetAddrs
+// ajouté.
 
 // Package libp2p adapte go-libp2p à l'interface transport.Transport.
 //
@@ -165,6 +166,15 @@ func (t *Transport) AddPeer(info transport.PeerInfo) {
 		addrs = append(addrs, m)
 	}
 	t.h.Peerstore().AddAddrs(id, addrs, peerstore.TempAddrTTL)
+}
+
+// ForgetAddrs oublie les adresses connues d'un pair, apprises compris : un
+// pair redémarré sur d'autres ports n'y répond plus, et les essayer toutes
+// retarde la connexion.
+func (t *Transport) ForgetAddrs(p transport.PeerID) {
+	if id, err := peer.Decode(string(p)); err == nil {
+		t.h.Peerstore().ClearAddrs(id)
+	}
 }
 
 func (t *Transport) OpenStream(ctx context.Context, p transport.PeerID, proto transport.ProtocolID, opts ...transport.OpenOption) (transport.Stream, error) {
