@@ -280,3 +280,21 @@ func TestAttachNoReminderWithoutTerminal(t *testing.T) {
 		t.Fatalf("rappel écrit sur une sortie d'erreur redirigée : %q", b)
 	}
 }
+
+// --resume sans session résolue le dit, au lieu de rejouer en silence.
+func TestResumeRefFailures(t *testing.T) {
+	list := []proto.SessionInfo{{ID: "abc123"}, {ID: "abd456"}}
+	if id, err := matchRef(list, "abc"); err != nil || id != "abc123" {
+		t.Fatalf("%q %v", id, err)
+	}
+	for _, ref := range []string{"ab", "zz"} {
+		_, err := matchRef(list, ref)
+		if err == nil {
+			t.Fatalf("%s accepté", ref)
+		}
+		msg := resumeWarning(ref, 0, err)
+		if !strings.Contains(msg, "--resume ignoré") || !strings.Contains(msg, ref) {
+			t.Fatalf("avertissement : %q", msg)
+		}
+	}
+}

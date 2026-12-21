@@ -71,11 +71,15 @@ func runAttach(args []string) int {
 	cursor := *from
 	target := ref
 	if *resume {
-		if id, ok := resolveRef(c, ref); ok {
+		if id, err := resolveRef(c, ref); err == nil {
 			target = id
 			if saved, ok := loadCursor(id); ok && saved > cursor {
 				cursor = saved
 			}
+		} else if isTerminal(os.Stderr) {
+			// Sans session résolue, pas de curseur : le journal est rejoué
+			// depuis --from. Mieux vaut le dire que le faire en silence.
+			fmt.Fprintln(os.Stderr, resumeWarning(ref, cursor, err))
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -324,26 +328,39 @@ func afterGap(cursor uint64, s proto.SessionInfo) uint64 {
 
 // resolveRef trouve l'identifiant complet d'une session à partir d'un
 // identifiant ou d'un préfixe sans ambiguïté.
-func resolveRef(c *local.Client, ref string) (string, bool) {
+func resolveRef(c *local.Client, ref string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	list, err := c.Sessions(ctx)
 	if err != nil {
-		return "", false
+		return "", fmt.Errorf("liste des sessions illisible : %w", err)
 	}
+	return matchRef(list, ref)
+}
+
+// matchRef trouve la session désignée par un identifiant ou un préfixe.
+func matchRef(list []proto.SessionInfo, ref string) (string, error) {
 	found := ""
 	for _, s := range list {
 		if s.ID == ref {
-			return s.ID, true
+			return s.ID, nil
 		}
 		if ref != "" && strings.HasPrefix(s.ID, ref) {
 			if found != "" {
-				return "", false
+				return "", fmt.Errorf("préfixe ambigu : %s", ref)
 			}
 			found = s.ID
 		}
 	}
-	return found, found != ""
+	if found == "" {
+		return "", fmt.Errorf("session inconnue : %s", ref)
+	}
+	return found, nil
+}
+
+// resumeWarning explique que --resume n'a pas pu lire le curseur enregistré.
+func resumeWarning(ref string, cursor uint64, err error) string {
+	return fmt.Sprintf("teskatl : --resume ignoré pour %s (%v) : le journal est rejoué après %d", ref, err, cursor)
 }
 
 // resubscribe ouvre une connexion et s'abonne après le curseur.
