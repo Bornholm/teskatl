@@ -172,4 +172,32 @@ class NavigationStateTest {
         waitFor("reprise") { vm.nav.top.screen is Screen.Share }
         assertEquals("repris", java.io.File((vm.nav.top.screen as Screen.Share).sources.single().path).readText())
     }
+
+    // L'état enregistré ne porte que des clés relatives au répertoire des
+    // copies ; à la restauration, une copie disparue est retirée, et un
+    // partage sans plus rien à envoyer est retiré de la pile.
+    @Test
+    fun savedStateKeepsRelativeKeysAndDropsMissingCopies() {
+        val base = kotlin.io.path.createTempDirectory("outgoing").toFile()
+        try {
+            fun copy(n: String) = java.io.File(base, "box-$n/$n").apply { parentFile!!.mkdirs(); writeText(n) }
+                .let { AttachmentSource(it.absolutePath, n, 1, null) }
+            val a = copy("a")
+            val b = copy("b")
+            val c = copy("c")
+            val nav = Navigator(Screen.Machines)
+            nav.push(Screen.Conversation(site, listOf(a, b)))
+            nav.push(Screen.Share(listOf(c)))
+            val saved = throughParcel(nav.saveState(base))
+            val strings = saved.keySet().flatMap { k -> saved.getStringArrayList(k).orEmpty() }
+            assertTrue(strings.none { it.contains(base.absolutePath) })
+
+            java.io.File(b.path).delete()
+            java.io.File(c.path).delete()
+            val back = Navigator.restore(saved, base)!!
+            assertEquals(listOf(Screen.Machines, Screen.Conversation(site, listOf(a))), back.stack.map { it.screen })
+        } finally {
+            base.deleteRecursively()
+        }
+    }
 }

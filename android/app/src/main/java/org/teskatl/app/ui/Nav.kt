@@ -144,20 +144,30 @@ class Navigator private constructor(entries: List<Entry>, private var ids: Long)
     // État enregistré de la pile : écrans et identifiants d'entrée, pour
     // retrouver l'état sauvegardé de chaque écran après la recréation du
     // processus. Les ViewModels, eux, sont recréés.
-    fun saveState(): Bundle = Bundle().apply {
+    //
+    // Avec [outgoing], les copies de pièces jointes sont enregistrées par
+    // leur chemin relatif à ce répertoire, jamais par leur chemin absolu.
+    fun saveState(outgoing: File? = null): Bundle = Bundle().apply {
+        val codec = ScreenCodec(outgoing)
         putLong("next", ids)
         putLongArray("ids", stack.map { it.id }.toLongArray())
-        stack.forEachIndexed { i, e -> putStringArrayList("s$i", ArrayList(ScreenCodec.encode(e.screen))) }
+        stack.forEachIndexed { i, e -> putStringArrayList("s$i", ArrayList(codec.encode(e.screen))) }
     }
 
     companion object {
-        fun restore(b: Bundle?): Navigator? {
+        // Avec [outgoing], une copie disparue entre-temps (purge, envoi
+        // vérifié) est retirée, et un écran de partage qui n'a plus rien à
+        // envoyer ni à signaler est retiré de la pile.
+        fun restore(b: Bundle?, outgoing: File? = null): Navigator? {
             b ?: return null
             val ids = b.getLongArray("ids") ?: return null
-            val entries = ids.toList().mapIndexedNotNull { i, id ->
-                b.getStringArrayList("s$i")?.let(ScreenCodec::decode)?.let { Entry(it, id) }
+            val codec = ScreenCodec(outgoing)
+            val decoded = ids.toList().mapIndexed { i, id -> b.getStringArrayList("s$i")?.let(codec::decode)?.let { Entry(it, id) } }
+            if (decoded.any { it == null }) return null
+            val entries = decoded.filterNotNull().filterNot { e ->
+                e.screen is Screen.Share && e.screen.sources.isEmpty() && e.screen.tooLarge + e.screen.unreadable == 0
             }
-            if (entries.size != ids.size || entries.isEmpty()) return null
+            if (entries.isEmpty()) return null
             return Navigator(entries, b.getLong("next", (ids.maxOrNull() ?: 0) + 1))
         }
     }
@@ -172,10 +182,10 @@ class Navigator private constructor(entries: List<Entry>, private var ids: Long)
 // après la recréation du processus.
 class NavViewModel(application: Application, private val handle: SavedStateHandle) : AndroidViewModel(application) {
     private val outgoing = outgoingDir(application.filesDir)
-    val nav: Navigator = Navigator.restore(handle.get<Bundle>(KEY)) ?: Navigator(Screen.Machines)
+    val nav: Navigator = Navigator.restore(handle.get<Bundle>(KEY), outgoing) ?: Navigator(Screen.Machines)
 
     init {
-        handle.setSavedStateProvider(KEY) { nav.saveState() }
+        handle.setSavedStateProvider(KEY) { nav.saveState(outgoing) }
         nav.onDiscard = { l -> l.forEach { deleteCopy(File(it.path), outgoing) } }
         handle.get<ArrayList<String>>(PENDING)?.let { import(it.map(Uri::parse)) }
     }
@@ -212,8 +222,12 @@ class NavViewModel(application: Application, private val handle: SavedStateHandl
 }
 
 // Encodage d'un écran en liste de chaînes : nom, puis champs dans l'ordre.
-internal object ScreenCodec {
-    private const val NULL = "\u0000"
+// Avec [outgoing], le chemin d'une copie est relatif à ce répertoire ; au
+// décodage, une copie absente ou hors du répertoire est écartée.
+internal class ScreenCodec(private val outgoing: File? = null) {
+    private companion object {
+        const val NULL = "\u0000"
+    }
 
     fun encode(s: Screen): List<String> = when (s) {
         Screen.Machines -> listOf("machines")
@@ -252,8 +266,23 @@ internal object ScreenCodec {
     private fun ref(r: SessionRef) = listOf(r.machineId, r.sessionId)
     private fun ref(f: List<String>) = SessionRef(f[0], f[1])
 
-    private fun sources(l: List<AttachmentSource>) = l.flatMap { listOf(it.path, it.name, it.size.toString(), it.mimeType ?: NULL) }
-    private fun readSources(f: List<String>) = f.chunked(4).map { AttachmentSource(it[0], it[1], it[2].toLong(), it[3].takeIf { m -> m != NULL }) }
+    private fun sources(l: List<AttachmentSource>) = l.mapNotNull { s -> key(s.path)?.let { listOf(it, s.name, s.size.toString(), s.mimeType ?: NULL) } }.flatten()
+    private fun readSources(f: List<String>) = f.chunked(4).mapNotNull { c ->
+        path(c[0])?.let { AttachmentSource(it, c[1], c[2].toLong(), c[3].takeIf { m -> m != NULL }) }
+    }
+
+    private fun key(path: String): String? {
+        val root = outgoing?.canonicalFile ?: return path
+        val f = File(path).canonicalFile
+        return f.relativeToOrNull(root)?.path?.takeIf { !it.startsWith("..") && it.isNotEmpty() }
+    }
+
+    private fun path(key: String): String? {
+        val root = outgoing?.canonicalFile ?: return key
+        val f = File(root, key).canonicalFile
+        if (f.relativeToOrNull(root)?.path?.startsWith("..") != false || !f.isFile) return null
+        return f.path
+    }
 }
 
 @Composable
