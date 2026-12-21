@@ -472,6 +472,10 @@ func (a *Adapter) turn(p *proto.Prompt) {
 	var entries []proto.Event
 	defer func() { a.record(entries) }()
 	origin := &proto.Origin{Kind: proto.OriginClient, CommandID: p.CommandID}
+	if p.Origin != nil {
+		// Le message garde le nom du client qui l'a envoyé.
+		origin.Client = p.Origin.Client
+	}
 	userStart := proto.Event{Kind: proto.EventMessageStarted, MessageID: userID, Role: proto.RoleUser, Content: p.Content, Origin: origin, Key: userKey}
 	userEnd := proto.Event{Kind: proto.EventMessageEnded, MessageID: userID, Role: proto.RoleUser, Content: p.Content, Status: proto.MessageComplete, Origin: origin, Key: userKey}
 	if !emit(proto.Event{Kind: proto.EventTurnStarted}) || !emit(userStart) || !emit(userEnd) {
