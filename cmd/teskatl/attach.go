@@ -92,6 +92,9 @@ func runAttach(args []string) int {
 		saveCursor(info.ID, cursor)
 		if !*asJSON {
 			out.endLine()
+		}
+		// Le rappel ne sert qu'à une personne devant son terminal.
+		if !*asJSON && isTerminal(os.Stderr) {
 			fmt.Fprintf(os.Stderr, "Dernier événement affiché : %d. Pour reprendre : teskatl attach %s --from %d\n", cursor, info.ID, cursor)
 		}
 	}()
