@@ -152,14 +152,13 @@ private fun QueueCard(e: QueueEntry, onDelete: (String) -> Unit) {
                     e.session?.let { AgentChip(agentDisplay(it.agent)) }
                 }
                 Text(cmd.text, style = Teskatl.type.message, color = c.onSurface)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (cmd.undeliverable) {
                         Icon(TkIcons.Warning, null, Modifier.size(14.dp), tint = c.error)
                         Text(cmd.failure ?: stringResource(R.string.queue_undeliverable), style = Teskatl.type.labelStrong, color = c.error)
                     } else {
                         Icon(TkIcons.Hourglass, null, Modifier.size(14.dp), tint = c.onSurfaceVariant)
-                        Text(stringResource(R.string.cmd_queued), style = Teskatl.type.label, color = c.onSurfaceVariant)
-                        Text("· ${queueDetail(e)}", style = Teskatl.type.label, color = c.onSurfaceVariant, maxLines = 2)
+                        Text("${stringResource(R.string.cmd_queued)} · ${queueDetail(e)}", style = Teskatl.type.label, color = c.onSurfaceVariant)
                     }
                 }
             }

@@ -51,7 +51,7 @@
     <string name="action_pair_again">Appairer à nouveau</string>
     <string name="machines_empty_title">Aucune machine appairée</string>
     <string name="machines_empty_body">Teskatl reflète sur ce téléphone les sessions d\'agents qui tournent sur vos machines. Appairez une machine pour commencer.</string>
-    <string name="machines_empty_hint_before">Sur la machine, le démon doit être installé. La commande</string>
+    <string name="machines_empty_hint_before">Teskatl doit être installé sur la machine. La commande</string>
     <string name="machines_empty_hint_after">affiche un QR code et un code court.</string>
     <string name="back_to_machines">Retour aux machines</string>
     <string name="denied_body">%1$s n\'autorise plus ce téléphone. L\'autorisation a pu être révoquée depuis la machine.</string>
@@ -140,7 +140,7 @@
     <string name="machine_settings_title">Réglages de la machine</string>
     <string name="action_reconnect">Reconnecter</string>
     <string name="share_target_label">Envoyer à un agent</string>
-    <string name="cd_diff_summary">%1$d lignes ajoutées, %2$d lignes retirées</string>
+    <string name="cd_diff_summary">%1$s : %2$d lignes ajoutées, %3$d lignes retirées</string>
     <string name="diff_untitled">Modification</string>
     <string name="action_accept">Accepter</string>
     <string name="action_refuse">Refuser</string>
@@ -265,7 +265,7 @@
     <string name="lock_full">Complet</string>
     <string name="lock_reduced">Réduit</string>
     <string name="lock_hidden">Masqué</string>
-    <string name="lock_full_help">Complet : texte de la demande, sans action de décision sur l\'écran verrouillé</string>
+    <string name="lock_full_help">Complet : machine, session, texte de la demande et actions de décision</string>
     <string name="lock_reduced_help">Réduit : machine et session, sans texte ni arguments</string>
     <string name="lock_hidden_help">Masqué : une notification sans contenu</string>
     <string name="machine_name_help">Le nom reste sur ce téléphone. L\'identité de la machine ne change pas.</string>
@@ -395,4 +395,5 @@
         <item quantity="one">Sortie complète, %1$d ligne</item>
         <item quantity="other">Sortie complète, %1$d lignes</item>
     </plurals>
+    <string name="hint_no_turn_instruction_wait">Cette session n\'accepte pas d\'instruction pendant un tour. Attendez la fin du tour.</string>
 </resources>

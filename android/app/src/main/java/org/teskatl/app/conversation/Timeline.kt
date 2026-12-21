@@ -173,7 +173,9 @@ class TimelineBuilder {
                 if (r.state.isTerminal) return@let
                 val resolved = r.copy(state = e.state, decider = e.decider, decidedAt = e.at)
                 approvals[r.id] = resolved
-                entries += Entry.Approval(r.id)
+                // Un refus se lit déjà sur la carte de l'appel ; sinon la
+                // décision et son origine ont leur propre carte (F11-10).
+                if (e.state != ApprovalState.REFUSED || !tools.containsKey(r.toolCallId)) entries += Entry.Approval(r.id)
                 tools[r.toolCallId]?.let { c ->
                     if (c.status == ToolStatus.PENDING_APPROVAL) {
                         tools[c.id] = c.copy(status = if (e.state == ApprovalState.ACCEPTED) ToolStatus.IN_PROGRESS else ToolStatus.REFUSED)
@@ -189,7 +191,11 @@ class TimelineBuilder {
             }
             is SessionEvent.SessionEnded -> entries += Entry.Plain(TimelineItem.SessionEnded("ended-${e.seq}", e.at))
             is SessionEvent.SessionLinked -> entries += Entry.Plain(TimelineItem.Linked("linked-${e.seq}", e.link))
-            is SessionEvent.HistoryGap -> entries += Entry.Plain(TimelineItem.Gap("gap-${e.seq}", e.from, e.to))
+            is SessionEvent.HistoryGap -> {
+                // Le début des tours en cours est perdu : pas de durée.
+                turnStarts.clear()
+                entries += Entry.Plain(TimelineItem.Gap("gap-${e.seq}", e.from, e.to))
+            }
             is SessionEvent.FileReceivedByAgent, is SessionEvent.Unknown -> Unit
         }
     }

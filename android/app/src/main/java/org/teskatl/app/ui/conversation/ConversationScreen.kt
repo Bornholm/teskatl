@@ -489,7 +489,7 @@ private fun Composer(state: ConversationUiState, m: ComposerModel, machineName: 
             Link.UNAVAILABLE -> Hint(stringResource(R.string.hint_unavailable))
             else -> Unit
         }
-        if (m.noTurnInstruction) Hint(stringResource(R.string.hint_no_turn_instruction))
+        if (m.noTurnInstruction) Hint(stringResource(if (m.showInterrupt) R.string.hint_no_turn_instruction else R.string.hint_no_turn_instruction_wait))
         if (state.attachments.isNotEmpty()) {
             if (state.attachments.any { it.state != TransferState.VERIFIED && it.state != TransferState.FAILED }) {
                 Hint(stringResource(R.string.hint_attachments))

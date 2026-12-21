@@ -260,8 +260,11 @@ fun CommandHint(before: Int, after: Int, color: Color = Teskatl.colors.onSurface
         stringResource(before).split(' ').filter { it.isNotEmpty() }.forEach { Text("$it ", style = style, color = color) }
         InlineCode("teskatl pair")
         val a = stringResource(after)
-        if (a.startsWith(".") || a.startsWith(",")) Text(a.take(1), style = style, color = color)
-        a.drop(if (a.startsWith(".") || a.startsWith(",")) 1 else 0).split(' ').filter { it.isNotEmpty() }.forEach { Text(" $it", style = style, color = color) }
+        val words = a.split(' ').filter { it.isNotEmpty() }
+        words.forEachIndexed { i, w ->
+            val glued = i == 0 && (w.startsWith(".") || w.startsWith(","))
+            Text((if (i == 0 && !glued) " " else "") + w + " ", style = style, color = color)
+        }
     }
 }
 

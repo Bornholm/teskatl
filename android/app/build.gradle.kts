@@ -70,6 +70,7 @@ dependencies {
 
     // Tests JVM : ViewModels, logique d'état, captures d'écran.
     testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation(composeBom)

@@ -150,7 +150,8 @@ fun fileSize(bytes: Long): String = when {
     bytes < 1_000_000 -> stringResource(R.string.size_kb, (bytes / 1000.0).toLong())
     bytes < 1_000_000_000 -> {
         val mb = bytes / 1_000_000.0
-        if (mb >= 100) stringResource(R.string.size_mb, mb.toLong().toString()) else stringResource(R.string.size_mb, decimal(mb, 1))
+        val tenths = Math.round(mb * 10)
+        if (mb >= 100 || tenths % 10 == 0L) stringResource(R.string.size_mb, Math.round(mb).toString()) else stringResource(R.string.size_mb, decimal(tenths / 10.0, 1))
     }
     else -> stringResource(R.string.size_gb, decimal(bytes / 1_000_000_000.0, 1))
 }

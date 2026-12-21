@@ -397,7 +397,7 @@ data class Settings(
     val notifications: NotificationSettings = NotificationSettings(),
     val lockScreen: LockScreenContent = LockScreenContent.REDUCED,
     // Seuil de téléchargement automatique, en octets.
-    val autoDownloadLimit: Long = 10L * 1024 * 1024,
+    val autoDownloadLimit: Long = 10_000_000L,
     // Sessions dont les notifications sont coupées.
     val mutedSessions: Set<SessionRef> = emptySet(),
 )

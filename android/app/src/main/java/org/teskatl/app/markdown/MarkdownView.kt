@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -184,7 +186,7 @@ fun DiffCard(diff: Diff, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(diff.file ?: stringResource(R.string.diff_untitled), style = Teskatl.type.codeMeta, color = c.onSurface, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+            Text(diff.file ?: stringResource(R.string.diff_untitled), style = Teskatl.type.codeMeta, color = c.onSurface, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Count("+${diff.added}", c.addedBg, c.addedText)
             Count("−${diff.removed}", c.removedBg, c.removedText)
             Box(Modifier.weight(1f, fill = true))
@@ -194,7 +196,9 @@ fun DiffCard(diff: Diff, modifier: Modifier = Modifier) {
                 TkIcons.Copy, small = true,
             )
         }
-        Column(Modifier.horizontalScroll(scroll).padding(vertical = 8.dp)) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val viewport = maxWidth
+        Column(Modifier.horizontalScroll(scroll).padding(vertical = 8.dp).width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = viewport)) {
             for (l in diff.lines) {
                 val (bg, fg) = when (l.kind) {
                     DiffKind.ADDED -> c.addedBg to c.addedText
@@ -202,13 +206,14 @@ fun DiffCard(diff: Diff, modifier: Modifier = Modifier) {
                     DiffKind.HUNK -> c.surfaceContainerHigh to c.onSurfaceVariant
                     DiffKind.CONTEXT -> androidx.compose.ui.graphics.Color.Transparent to c.onSurface
                 }
-                Row(Modifier.background(bg).padding(end = 12.dp)) {
+                Row(Modifier.fillMaxWidth().background(bg).padding(end = 12.dp)) {
                     Num(l.oldNo)
                     Num(l.newNo)
                     Text(sign(l.kind), style = Teskatl.type.code.copy(fontWeight = FontWeight.Bold), color = fg, modifier = Modifier.width(24.dp).padding(start = 8.dp))
                     Text(l.text.replace("\t", "    "), style = Teskatl.type.code, color = fg, softWrap = false)
                 }
             }
+        }
         }
         ScrollIndicator(scroll)
     }

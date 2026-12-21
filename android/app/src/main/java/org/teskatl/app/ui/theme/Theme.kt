@@ -112,6 +112,9 @@ val LightColors = TeskatlColors(
     isDark = false,
 )
 
+// Le code se lit tel quel : pas de ligatures (« != » reste « != »).
+const val NO_LIGATURES = "liga 0, calt 0"
+
 val Mono = FontFamily(
     Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
     Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
@@ -130,8 +133,8 @@ data class TeskatlType(
     val button: TextStyle = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
     val label: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal),
     val labelStrong: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
-    val code: TextStyle = TextStyle(fontFamily = Mono, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal),
-    val codeMeta: TextStyle = TextStyle(fontFamily = Mono, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal),
+    val code: TextStyle = TextStyle(fontFamily = Mono, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = NO_LIGATURES),
+    val codeMeta: TextStyle = TextStyle(fontFamily = Mono, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = NO_LIGATURES),
 )
 
 // Espacements, rayons et tailles, en dp.
