@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/internal/store"
@@ -54,7 +55,19 @@ type Options struct {
 	// Repeat est le nombre de tours du scénario de décisions concurrentes.
 	// Par défaut 1.
 	Repeat int
+	// ReadPrompt accompagne un fichier joint et demande à l'agent de le
+	// lire : sa réponse doit en citer le contenu. Sans elle, seul le dépôt
+	// du fichier est vérifié.
+	ReadPrompt string
+	// OfferPrompt demande à l'agent d'offrir un fichier aux clients ; %s y
+	// est remplacé par le nom du fichier, relatif au répertoire de travail.
+	// Sans elle, le scénario d'offre est sauté.
+	OfferPrompt string
 }
+
+// MaxFileSize est la taille maximale d'un fichier dans l'environnement de
+// la suite : assez pour un vrai fichier, assez peu pour tester le refus.
+const MaxFileSize = 1 << 20
 
 // Env est l'environnement monté par la suite : un démon complet, avec son
 // stockage persistant, sur un socket et un fichier d'état temporaires.
@@ -63,10 +76,14 @@ type Env struct {
 	State  string
 	// Options règle le registre à chaque démarrage ; son Store est
 	// remplacé par le fichier d'état.
-	Options  session.Options
-	Registry *session.Registry
-	Server   *local.Server
-	store    *store.Bolt
+	Options session.Options
+	// FileOptions règle le stockage des fichiers à chaque démarrage ; son
+	// répertoire est remplacé par celui de l'environnement.
+	FileOptions files.Options
+	Registry    *session.Registry
+	Server      *local.Server
+	Files       *files.Store
+	store       *store.Bolt
 
 	mu      sync.Mutex
 	refused map[string][]error // par type de message
@@ -104,7 +121,7 @@ func NewEnvWith(t testing.TB, opts session.Options) *Env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	e := &Env{Socket: filepath.Join(dir, "daemon.sock"), State: filepath.Join(dir, "state.db"), Options: opts}
+	e := &Env{Socket: filepath.Join(dir, "daemon.sock"), State: filepath.Join(dir, "state.db"), Options: opts, FileOptions: files.Options{MaxSize: MaxFileSize}}
 	e.Start(t)
 	t.Cleanup(e.Stop)
 	return e
@@ -117,21 +134,29 @@ func (e *Env) Start(t testing.TB) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fopts := e.FileOptions
+	fopts.Dir = filepath.Join(filepath.Dir(e.State), "files")
+	fst, err := files.Open(fopts)
+	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
 	opts := e.Options
 	opts.Store = st
+	opts.Files = fst
 	reg, err := session.New(opts)
 	if err != nil {
 		st.Close()
 		t.Fatal(err)
 	}
-	srv, err := local.Listen(local.Options{Path: e.Socket, Registry: reg, Version: "conformance", OnRefused: e.onRefused})
+	srv, err := local.Listen(local.Options{Path: e.Socket, Registry: reg, Files: fst, Version: "conformance", OnRefused: e.onRefused})
 	if err != nil {
 		reg.Close()
 		st.Close()
 		t.Fatal(err)
 	}
 	go srv.Serve()
-	e.store, e.Registry, e.Server = st, reg, srv
+	e.store, e.Registry, e.Server, e.Files = st, reg, srv, fst
 }
 
 // Stop arrête le démon, comme un arrêt brutal : les connexions tombent.
@@ -252,6 +277,7 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 	})
 
 	runApprovals(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
+	runFiles(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
 
 	t.Run("journal", func(t *testing.T) {
 		checkJournal(t, col.all)
