@@ -79,6 +79,7 @@ class FakeTeskatlRepository(
     private val interrupting = MutableStateFlow<Set<SessionRef>>(emptySet())
 
     private val simulations = mutableMapOf<SessionRef, Job>()
+    private val idCounters = mutableMapOf<SessionRef, Int>()
     private var pairingAttempts = mutableMapOf<String, Int>()
     private var pairingJob: Job? = null
 
@@ -268,11 +269,15 @@ class FakeTeskatlRepository(
         return open.values.toList()
     }
 
-    // Ajoute des événements au journal d'une session, avec leur numéro.
+    // Ajoute des événements au journal d'une session, avec leur numéro. Les
+    // identifiants produits ici portent l'étiquette « live » et un compteur
+    // propre à la session, conservé d'une écriture à l'autre.
+    @Synchronized
     private fun write(ref: SessionRef, block: JournalWriter.() -> Unit) {
         val j = journal(ref)
-        val w = JournalWriter(ref.machineId, ref.sessionId, j.value.lastOrNull()?.seq ?: 0)
+        val w = JournalWriter(ref.machineId, ref.sessionId, j.value.lastOrNull()?.seq ?: 0, "live-${ref.sessionId}", idCounters[ref] ?: 0)
         w.block()
+        idCounters[ref] = w.lastId
         j.update { it + w.events }
         sessionState.update { m ->
             val s = m[ref] ?: return@update m

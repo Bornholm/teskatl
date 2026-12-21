@@ -18,15 +18,27 @@ import org.teskatl.app.model.TurnEndReason
 // JournalWriter numérote les événements d'une session et les produit avec
 // des noms courts. Il sert à écrire les données de démonstration et à
 // simuler l'agent dans le dépôt factice.
-class JournalWriter(val machineId: String, val sessionId: String, startSeq: Long = 0) {
+//
+// Les identifiants de message et d'appel sont « préfixe-étiquette-n ». Un
+// rédacteur qui complète un journal existant reçoit une étiquette distincte
+// de celle des données et le dernier numéro déjà attribué, pour ne jamais
+// réutiliser un identifiant : le fil ignore un message déjà vu.
+class JournalWriter(
+    val machineId: String,
+    val sessionId: String,
+    startSeq: Long = 0,
+    private val idTag: String = sessionId,
+    idStart: Int = 0,
+) {
     val events = mutableListOf<SessionEvent>()
     var seq = startSeq
         private set
-    private var ids = 0
+    var lastId = idStart
+        private set
 
     private fun next() = ++seq
 
-    fun id(prefix: String) = "$prefix-$sessionId-${++ids}"
+    fun id(prefix: String) = "$prefix-$idTag-${++lastId}"
 
     fun turnStart(at: Instant, turn: String) = add(SessionEvent.TurnStarted(next(), at, turn))
 
