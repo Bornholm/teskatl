@@ -249,3 +249,20 @@ func TestAttachClosedInputWaitsForApproval(t *testing.T) {
 		t.Fatal("attach ne quitte pas après la fin du tour")
 	}
 }
+
+// Après une reconnexion, une demande tranchée avant la coupure se désigne
+// encore par un préfixe.
+func TestApprovalTargetSurvivesResubscribe(t *testing.T) {
+	s := newApprovalSet([]proto.Approval{{ID: "ap-1a"}, {ID: "ap-2"}})
+	s.update(proto.Event{Kind: proto.EventApprovalResolved, Approval: &proto.Approval{ID: "ap-1a"}})
+	s = s.resubscribed([]proto.Approval{{ID: "ap-2"}, {ID: "ap-3"}})
+	if id, _ := s.target("ap-1"); id != "ap-1a" {
+		t.Fatalf("préfixe d'une demande tranchée avant la coupure : %s", id)
+	}
+	if id, _ := s.target("ap-3"); id != "ap-3" {
+		t.Fatal(id)
+	}
+	if _, err := s.target(""); err == nil {
+		t.Fatal("deux demandes en attente : cible ambiguë")
+	}
+}

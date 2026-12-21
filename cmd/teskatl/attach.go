@@ -205,7 +205,7 @@ func runAttach(args []string) int {
 				caughtUp = until <= cursor
 				// L'état courant fait foi : ce qui a changé pendant la
 				// coupure arrive avec le rejeu.
-				pending = newApprovalSet(sub.Session.Approvals)
+				pending = pending.resubscribed(sub.Session.Approvals)
 				turn = sub.Session.TurnID
 				continue
 			}
@@ -584,6 +584,22 @@ func newApprovalSet(aps []proto.Approval) *approvalSet {
 		s.add(ap)
 	}
 	return s
+}
+
+// resubscribed rend l'ensemble après un réabonnement : les demandes en
+// attente sont celles de l'instantané, qui fait foi ; les demandes tranchées
+// déjà vues restent désignables par un préfixe.
+func (s *approvalSet) resubscribed(aps []proto.Approval) *approvalSet {
+	n := newApprovalSet(aps)
+	n.seen = slices.Clone(s.seen)
+	for id := range s.byID {
+		// Une demande en attente avant la coupure et absente de
+		// l'instantané a été tranchée pendant la coupure.
+		if _, ok := n.byID[id]; !ok && !slices.Contains(n.seen, id) {
+			n.seen = append(n.seen, id)
+		}
+	}
+	return n
 }
 
 func (s *approvalSet) add(ap proto.Approval) {
