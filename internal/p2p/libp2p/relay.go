@@ -1,0 +1,167 @@
+// Copié de github.com/bornholm/tianguis/adapters/libp2p/relay.go (v0.6.2,
+// 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs.
+
+package libp2p
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/libp2p/go-libp2p"
+	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/host/autorelay"
+	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
+	ma "github.com/multiformats/go-multiaddr"
+
+	"github.com/bornholm/teskatl/internal/p2p/transport"
+)
+
+// relaySet est l'ensemble des relais connus : ceux du démarrage, puis ceux
+// des groupes rejoints ensuite (AddRelays), sans redémarrer l'hôte.
+type relaySet struct {
+	mu    sync.Mutex
+	infos []peer.AddrInfo
+}
+
+func parseRelay(s string) (peer.AddrInfo, error) {
+	m, err := ma.NewMultiaddr(s)
+	if err != nil {
+		return peer.AddrInfo{}, fmt.Errorf("relais %q: %w", s, transport.ErrInvalidArgument)
+	}
+	ai, err := peer.AddrInfoFromP2pAddr(m)
+	if err != nil {
+		return peer.AddrInfo{}, fmt.Errorf("relais %q: %w", s, transport.ErrInvalidArgument)
+	}
+	return *ai, nil
+}
+
+// add ajoute des relais (adresses fusionnées pour un relais déjà connu).
+func (r *relaySet) add(addrs []string) error {
+	var infos []peer.AddrInfo
+	for _, s := range addrs {
+		ai, err := parseRelay(s)
+		if err != nil {
+			return err
+		}
+		infos = append(infos, ai)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, ai := range infos {
+		i := slices.IndexFunc(r.infos, func(p peer.AddrInfo) bool { return p.ID == ai.ID })
+		if i < 0 {
+			r.infos = append(r.infos, ai)
+			continue
+		}
+		for _, a := range ai.Addrs {
+			if !slices.ContainsFunc(r.infos[i].Addrs, a.Equal) {
+				r.infos[i].Addrs = append(r.infos[i].Addrs, a)
+			}
+		}
+	}
+	return nil
+}
+
+// source est la source de candidats d'AutoRelay, relue à chaque recherche.
+func (r *relaySet) source(ctx context.Context, num int) <-chan peer.AddrInfo {
+	r.mu.Lock()
+	infos := slices.Clone(r.infos)
+	r.mu.Unlock()
+	ch := make(chan peer.AddrInfo, len(infos))
+	for _, ai := range infos {
+		ch <- ai
+	}
+	close(ch)
+	return ch
+}
+
+// relayOptions configure AutoRelay sur l'ensemble des relais connus, et
+// déclare la joignabilité privée pour réserver un créneau sans attendre
+// AutoNAT, qui a peu de pairs à sonder dans un petit groupe. Un relais
+// public (PublicReachable) n'en réserve pas.
+func relayOptions(opts Options, set *relaySet) ([]libp2p.Option, error) {
+	// Le hole punching (DCUtR) sert dès qu'une connexion relayée existe.
+	out := []libp2p.Option{libp2p.EnableHolePunching()}
+	if err := set.add(opts.Relays); err != nil {
+		return nil, err
+	}
+	if opts.PublicReachable {
+		return out, nil
+	}
+	out = append(out,
+		libp2p.EnableAutoRelayWithPeerSource(set.source,
+			autorelay.WithNumRelays(2),
+			autorelay.WithBootDelay(0),
+			autorelay.WithMinInterval(10*time.Second),
+		),
+		libp2p.ForceReachabilityPrivate(),
+	)
+	return out, nil
+}
+
+// AddRelays ajoute des relais (groupe rejoint après le démarrage) : AutoRelay
+// les essaie à sa prochaine recherche, sans redémarrer l'hôte.
+func (t *Transport) AddRelays(addrs []string) error {
+	return t.relays.add(addrs)
+}
+
+// RelayLimits règle le service de relais.
+type RelayLimits struct {
+	// Duration et Data limitent chaque circuit ; 0 pour aucune limite. Un
+	// circuit limité est refusé pour les transferts de blocs (il serait
+	// coupé en route) : sans limite, le relais reste un chemin de secours
+	// complet quand le hole punching échoue.
+	Duration time.Duration
+	Data     int64
+	// BufferSize est le tampon de copie par circuit (64 Kio par défaut ;
+	// go-libp2p utilise 2 Kio, qui bride le débit, voir P0.3).
+	BufferSize      int
+	MaxReservations int
+	MaxCircuits     int
+	// Protection contre les abus : réservations par adresse IP et par
+	// système autonome (valeurs de go-libp2p par défaut).
+	MaxReservationsPerIP  int
+	MaxReservationsPerASN int
+	// Metrics active les métriques Prometheus du relais (registre par
+	// défaut).
+	Metrics bool
+}
+
+// StartRelayService active le service de relais Circuit v2 sur t.
+func StartRelayService(t *Transport, l RelayLimits) (*relay.Relay, error) {
+	res := relay.DefaultResources()
+	res.BufferSize = 64 << 10
+	if l.BufferSize > 0 {
+		res.BufferSize = l.BufferSize
+	}
+	if l.MaxReservations > 0 {
+		res.MaxReservations = l.MaxReservations
+	}
+	if l.MaxCircuits > 0 {
+		res.MaxCircuits = l.MaxCircuits
+	}
+	if l.MaxReservationsPerIP > 0 {
+		res.MaxReservationsPerIP = l.MaxReservationsPerIP
+	}
+	if l.MaxReservationsPerASN > 0 {
+		res.MaxReservationsPerASN = l.MaxReservationsPerASN
+	}
+	res.Limit = nil
+	if l.Duration > 0 || l.Data > 0 {
+		res.Limit = &relay.RelayLimit{Duration: l.Duration, Data: l.Data}
+		if res.Limit.Duration == 0 {
+			res.Limit.Duration = 24 * time.Hour
+		}
+		if res.Limit.Data == 0 {
+			res.Limit.Data = 1 << 62
+		}
+	}
+	opts := []relay.Option{relay.WithResources(res)}
+	if l.Metrics {
+		opts = append(opts, relay.WithMetricsTracer(relay.NewMetricsTracer()))
+	}
+	return relay.New(t.h, opts...)
+}
