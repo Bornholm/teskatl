@@ -2,18 +2,42 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import type { Event } from "../src/protocol.ts";
-import { MAX_OUTPUT, Translator, toContent, toolOutput } from "../src/translate.ts";
+import { MAX_OUTPUT, Translator, historyEvents, toContent, toolOutput, type PiEntry } from "../src/translate.ts";
+
+// La même conversation, telle que Pi l'enregistre (voir sa documentation
+// « Session Format ») et que getBranch() la rend.
+export const scriptedEntries: PiEntry[] = [
+	{ type: "session_info", id: "e0" },
+	{ type: "message", id: "e1", message: { role: "system", content: "", timestamp: 500 } },
+	{ type: "message", id: "e2", message: { role: "user", content: [{ type: "text", text: "Liste les fichiers" }], timestamp: 1000 } },
+	{
+		type: "message",
+		id: "e3",
+		message: {
+			role: "assistant",
+			stopReason: "toolUse",
+			timestamp: 2000,
+			content: [
+				{ type: "thinking", thinking: "Je regarde." },
+				{ type: "toolCall", id: "call-1", name: "bash", arguments: { command: "ls" } } as never,
+			],
+		},
+	},
+	{ type: "message", id: "e4", message: { role: "toolResult", toolCallId: "call-1", toolName: "bash", isError: false, content: [{ type: "text", text: "a\nb" }], timestamp: 2500 } },
+	{ type: "model_change", id: "e5" },
+	{ type: "message", id: "e6", message: { role: "assistant", stopReason: "stop", timestamp: 3000, content: [{ type: "text", text: "Deux fichiers." }] } },
+];
 
 // Une séquence d'événements de Pi pour un tour : instruction injectée,
 // réflexion, appel d'outil, réponse en flux, fin de tour.
 export function scriptedTurn(tr: Translator): Event[] {
 	const out: Event[] = [];
 	tr.expect("cmd-1", "Liste les fichiers");
-	const user = { role: "user", content: [{ type: "text", text: "Liste les fichiers" }] };
+	const user = { role: "user", content: [{ type: "text", text: "Liste les fichiers" }], timestamp: 1000 };
 	out.push(...tr.agentStart());
 	out.push(...tr.messageStart(user));
 	out.push(...tr.messageEnd(user));
-	const a1 = { role: "assistant", content: [] as unknown[] };
+	const a1 = { role: "assistant", content: [] as unknown[], timestamp: 2000 };
 	out.push(...tr.messageStart(a1 as never));
 	// Pi peut passer un objet différent à chaque mise à jour.
 	out.push(...tr.messageUpdate({ role: "assistant" }, { type: "thinking_delta", delta: "Je regarde." }));
@@ -22,6 +46,7 @@ export function scriptedTurn(tr: Translator): Event[] {
 		...tr.messageEnd({
 			role: "assistant",
 			stopReason: "toolUse",
+			timestamp: 2000,
 			content: [
 				{ type: "thinking", thinking: "Je regarde." },
 				{ type: "toolCall", id: "call-1", name: "bash", arguments: { command: "ls" } } as never,
@@ -33,14 +58,39 @@ export function scriptedTurn(tr: Translator): Event[] {
 	out.push(...tr.toolEnd({ toolCallId: "call-1", toolName: "bash", result: { content: [{ type: "text", text: "a\nb" }] }, isError: false }));
 	out.push(...tr.messageStart({ role: "toolResult", content: [] }));
 	out.push(...tr.messageEnd({ role: "toolResult", content: [] }));
-	const a2 = { role: "assistant", content: [] as unknown[] };
+	const a2 = { role: "assistant", content: [] as unknown[], timestamp: 3000 };
 	out.push(...tr.messageStart(a2 as never));
 	out.push(...tr.messageUpdate(a2 as never, { type: "text_delta", delta: "Deux " }));
 	out.push(...tr.messageUpdate(a2 as never, { type: "text_delta", delta: "fichiers." }));
-	out.push(...tr.messageEnd({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Deux fichiers." }] }));
+	out.push(...tr.messageEnd({ role: "assistant", stopReason: "stop", timestamp: 3000, content: [{ type: "text", text: "Deux fichiers." }] }));
 	out.push(...tr.agentSettled(false));
 	return out;
 }
+
+describe("historyEvents", () => {
+	it("traduit la branche en historique, avec des clés", () => {
+		const events = historyEvents(scriptedEntries);
+		const fixture = new URL("./testdata/history.events.json", import.meta.url);
+		if (process.env.UPDATE_GOLDEN === "1") writeFileSync(fixture, JSON.stringify(events, null, 2) + "\n");
+		assert.deepEqual(events, JSON.parse(readFileSync(fixture, "utf8")));
+		for (const ev of events) assert.ok(ev.key, `${ev.kind} sans clé`);
+		assert.ok(!events.some((e) => e.kind === "turn_started" || e.kind === "turn_ended"));
+	});
+
+	it("donne aux entrées les clés des événements relayés en direct", () => {
+		// Un rechargement renvoie l'historique d'une conversation déjà relayée
+		// en direct : chaque entrée doit être reconnue par sa clé (F12-06).
+		const pairs = (evs: Event[]) =>
+			new Set(
+				evs
+					.filter((e) => ["message_started", "message_ended", "tool_call_started", "tool_call_ended"].includes(e.kind))
+					.map((e) => `${e.kind}/${e.key}`),
+			);
+		const live = pairs(scriptedTurn(new Translator("x.")));
+		const hist = pairs(historyEvents(scriptedEntries));
+		assert.deepEqual([...hist].sort(), [...live].sort());
+	});
+});
 
 describe("Translator", () => {
 	it("traduit un tour complet", () => {

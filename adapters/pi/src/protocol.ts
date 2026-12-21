@@ -55,6 +55,8 @@ export interface Event {
 	model?: string;
 	title?: string;
 	missing?: number;
+	/** Clé stable de l'entrée de conversation décrite (message, appel d'outil). */
+	key?: string;
 	origin?: Origin;
 	extra?: Extra;
 }
@@ -88,12 +90,23 @@ export interface Hello {
 	title?: string;
 	state?: "running";
 	link?: Link;
+	/** Flux des messages numérotés de cette instance (reprise, ERR-01). */
+	stream?: string;
 	extra?: Extra;
 }
 
 export interface EventMsg {
 	type: "event";
+	/** Numéro dans le flux de l'adaptateur, à partir de 1. */
+	seq?: number;
 	event: Event;
+}
+
+/** Entrées de la conversation antérieures au raccordement. */
+export interface History {
+	type: "history";
+	seq?: number;
+	events: Event[];
 }
 
 export interface CommandAck {
@@ -112,7 +125,7 @@ export interface Bye {
 	reason: ByeReason;
 }
 
-export type Outgoing = Hello | EventMsg | CommandAck | Bye;
+export type Outgoing = Hello | EventMsg | History | CommandAck | Bye;
 
 // Messages du démon vers l'adaptateur.
 
@@ -121,6 +134,8 @@ export interface Welcome {
 	version: number;
 	session_id?: string;
 	resumed?: boolean;
+	/** Dernier numéro du flux annoncé que le démon a journalisé. */
+	received?: number;
 }
 
 export interface Refused {

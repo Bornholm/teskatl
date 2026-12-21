@@ -21,7 +21,7 @@ import { VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-wor
 import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "./src/connection.ts";
 import { PromptHandler } from "./src/prompts.ts";
 import { Capabilities, PROTOCOL_VERSIONS, type ByeReason, type Event, type Hello, type Link } from "./src/protocol.ts";
-import { EXTRA_KEY, Translator, type PiMessage, type PiStreamEvent } from "./src/translate.ts";
+import { EXTRA_KEY, Translator, historyEvents, type PiEntry, type PiMessage, type PiStreamEvent } from "./src/translate.ts";
 
 const AGENT_NAME = "pi";
 const STATUS_KEY = "teskatl";
@@ -95,6 +95,21 @@ class Runtime {
 			translator: this.translator,
 			log,
 		});
+		// L'historique ouvre le flux : la conversation telle qu'elle est à
+		// l'ouverture, avant tout événement relayé en direct (F12-05). Le
+		// démon ignore les entrées qu'il connaît déjà, par leur clé (F12-06).
+		this.sendHistory();
+	}
+
+	private sendHistory(): void {
+		try {
+			const branch = this.ctx.sessionManager.getBranch() as unknown as PiEntry[];
+			const events = historyEvents(branch);
+			if (events.length > 0) this.link.history(events);
+			log(`historique : ${events.length} événements`);
+		} catch (err) {
+			log(`historique illisible : ${String(err)}`);
+		}
 	}
 
 	private linkFor(reason: string, previousSessionFile: string | undefined): Link | undefined {
@@ -140,6 +155,7 @@ class Runtime {
 			Capabilities.images,
 			Capabilities.toolDetails,
 			Capabilities.sessionLinks,
+			Capabilities.history,
 		];
 		if (this.ctx.mode === "tui") caps.push(Capabilities.localUI);
 		const sm = this.ctx.sessionManager;

@@ -30,6 +30,9 @@ interface PiThinkingPart {
 }
 interface PiToolCallPart {
 	type: "toolCall";
+	id: string;
+	name: string;
+	arguments?: unknown;
 }
 type PiPart = PiTextPart | PiImagePart | PiThinkingPart | PiToolCallPart | { type: string };
 
@@ -38,6 +41,19 @@ export interface PiMessage {
 	content?: string | PiPart[];
 	stopReason?: string;
 	errorMessage?: string;
+	/** Heure de création, en millisecondes : stable du début du message à son enregistrement. */
+	timestamp?: number;
+	/** Message de résultat d'outil. */
+	toolCallId?: string;
+	toolName?: string;
+	isError?: boolean;
+}
+
+/** Entrée de session de Pi, telle que la rend sessionManager.getBranch(). */
+export interface PiEntry {
+	type: string;
+	id: string;
+	message?: PiMessage;
 }
 
 export interface PiStreamEvent {
@@ -94,6 +110,86 @@ function textOf(content: Content[]): string {
 		.join("\n");
 }
 
+/**
+ * Clé stable d'un message de Pi, la même en direct et dans l'historique :
+ * rôle et heure de création. Pi garde l'heure du message du premier
+ * événement jusqu'à son enregistrement dans le fichier de session.
+ */
+export function messageKey(m: PiMessage): string | undefined {
+	return typeof m.timestamp === "number" ? `${m.role}:${m.timestamp}` : undefined;
+}
+
+/** Clé stable d'un appel d'outil. */
+export function toolKey(id: string): string {
+	return `tool:${id}`;
+}
+
+/** État final d'un message de l'agent d'après son motif d'arrêt chez Pi. */
+function agentEnd(ev: Event, message: PiMessage): void {
+	if (message.stopReason === "aborted") {
+		ev.status = "cancelled";
+	} else if (message.stopReason === "error") {
+		ev.status = "error";
+		ev.error = message.errorMessage || "erreur de l'agent";
+	} else if (message.stopReason === "length") {
+		ev.extra = { [EXTRA_KEY]: { stop_reason: "length" } };
+	}
+}
+
+/**
+ * Traduit la branche courante d'une session de Pi en historique du modèle
+ * commun : messages de l'utilisateur et de l'agent, appels d'outils et leurs
+ * résultats, chacun avec sa clé stable. Les autres entrées (réglages,
+ * résumés, données d'extension) n'ont pas d'équivalent et sont omises.
+ */
+export function historyEvents(entries: PiEntry[]): Event[] {
+	const out: Event[] = [];
+	for (const entry of entries) {
+		if (entry.type !== "message" || !entry.message) continue;
+		const m = entry.message;
+		const id = `h.${entry.id}`;
+		const key = messageKey(m) ?? `entry:${entry.id}`;
+		switch (m.role) {
+			case "user": {
+				const content = toContent(m.content);
+				out.push({ kind: "message_started", message_id: id, role: "user", content, key });
+				out.push({ kind: "message_ended", message_id: id, role: "user", content, status: "complete", key });
+				break;
+			}
+			case "assistant": {
+				out.push({ kind: "message_started", message_id: id, role: "agent", key });
+				const end: Event = { kind: "message_ended", message_id: id, role: "agent", content: toContent(m.content), status: "complete", key };
+				agentEnd(end, m);
+				out.push(end);
+				if (Array.isArray(m.content)) {
+					for (const part of m.content) {
+						if (part.type !== "toolCall") continue;
+						const call = part as PiToolCallPart;
+						out.push({
+							kind: "tool_call_started",
+							tool_call: { id: call.id, name: call.name ?? "?", status: "in_progress", ...toolArguments(call.arguments) },
+							key: toolKey(call.id),
+						});
+					}
+				}
+				break;
+			}
+			case "toolResult": {
+				if (!m.toolCallId) break;
+				out.push({
+					kind: "tool_call_ended",
+					tool_call: { id: m.toolCallId, status: m.isError ? "failed" : "completed", ...toolOutput(typeof m.content === "string" ? m.content : { content: m.content }) },
+					key: toolKey(m.toolCallId),
+				});
+				break;
+			}
+			default:
+			// Messages système, d'extension ou de commande : sans équivalent.
+		}
+	}
+	return out;
+}
+
 /** Texte d'un résultat d'outil de Pi, tronqué. */
 export function toolOutput(result: unknown): { output?: string; truncated?: boolean } {
 	if (result === undefined || result === null) return {};
@@ -141,6 +237,8 @@ export class Translator {
 	private turnId: string | undefined;
 	private lastError: string | undefined;
 	private ids = new WeakMap<object, string>();
+	/** Clé de chaque message en cours, par identifiant. */
+	private keys = new Map<string, string>();
 	private currentAgentMessage: string | undefined;
 	private currentUserMessage: string | undefined;
 	private expected: Expected[] = [];
@@ -221,14 +319,26 @@ export class Translator {
 				content,
 				origin: this.originOf(textOf(content)),
 			};
+			this.keyed(ev, id, message);
 			out.push(ev);
 		} else if (message.role === "assistant") {
 			this.startTurn(out);
 			const id = this.idFor(message);
 			this.currentAgentMessage = id;
-			out.push({ kind: "message_started", turn_id: this.turnId, message_id: id, role: "agent" });
+			const ev: Event = { kind: "message_started", turn_id: this.turnId, message_id: id, role: "agent" };
+			this.keyed(ev, id, message);
+			out.push(ev);
 		}
 		return out;
+	}
+
+	/** Pose la clé du message : celle de son début, ou celle du message de Pi. */
+	private keyed(ev: Event, id: string, message: PiMessage): void {
+		const key = this.keys.get(id) ?? messageKey(message);
+		if (!key) return;
+		ev.key = key;
+		this.keys.set(id, key);
+		if (this.keys.size > 1000) this.keys.delete(this.keys.keys().next().value as string);
 	}
 
 	private originOf(text: string): Event["origin"] {
@@ -281,19 +391,14 @@ export class Translator {
 			content: toContent(message.content),
 			status: "complete",
 		};
+		this.keyed(ev, id, message);
+		this.keys.delete(id);
 		if (message.role === "user") {
 			this.currentUserMessage = undefined;
 		} else {
 			this.currentAgentMessage = undefined;
-			if (message.stopReason === "aborted") {
-				ev.status = "cancelled";
-			} else if (message.stopReason === "error") {
-				ev.status = "error";
-				ev.error = message.errorMessage || "erreur de l'agent";
-				this.lastError = ev.error;
-			} else if (message.stopReason === "length") {
-				ev.extra = { [EXTRA_KEY]: { stop_reason: "length" } };
-			}
+			agentEnd(ev, message);
+			if (ev.status === "error") this.lastError = ev.error;
 		}
 		out.push(ev);
 		return out;
@@ -303,7 +408,7 @@ export class Translator {
 		const out: Event[] = [];
 		this.startTurn(out);
 		const call: ToolCall = { id: e.toolCallId, name: e.toolName ?? "?", status: "in_progress", ...toolArguments(e.args) };
-		const ev: Event = { kind: "tool_call_started", turn_id: this.turnId, tool_call: call };
+		const ev: Event = { kind: "tool_call_started", turn_id: this.turnId, tool_call: call, key: toolKey(e.toolCallId) };
 		if (e.parentToolCallId) ev.extra = { [EXTRA_KEY]: { parent_tool_call_id: e.parentToolCallId } };
 		out.push(ev);
 		return out;
@@ -322,6 +427,7 @@ export class Translator {
 				kind: "tool_call_ended",
 				turn_id: this.turnId,
 				tool_call: { id: e.toolCallId, status: e.isError ? "failed" : "completed", ...toolOutput(e.result) },
+				key: toolKey(e.toolCallId),
 			},
 		];
 	}

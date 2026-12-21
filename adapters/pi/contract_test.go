@@ -13,7 +13,13 @@ import (
 )
 
 func TestAdapterEventsMatchContract(t *testing.T) {
-	raw, err := os.ReadFile("test/testdata/turn.events.json")
+	for _, f := range []string{"test/testdata/turn.events.json", "test/testdata/history.events.json"} {
+		t.Run(f, func(t *testing.T) { checkEvents(t, f) })
+	}
+}
+
+func checkEvents(t *testing.T, file string) {
+	raw, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
