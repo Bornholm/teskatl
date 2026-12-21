@@ -19,6 +19,7 @@ import (
 
 	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/session"
+	"github.com/bornholm/teskatl/internal/store"
 	"github.com/bornholm/teskatl/proto"
 )
 
@@ -34,13 +35,21 @@ type Options struct {
 	Timeout time.Duration
 	// Prompt est l'instruction envoyée. Par défaut une demande courte.
 	Prompt string
+	// Relaunch, s'il est fourni, relance l'adaptateur sur la même
+	// conversation de l'agent après son arrêt. La suite vérifie alors que
+	// la nouvelle session reçoit l'historique (F12-05), si elle déclare la
+	// capacité history.
+	Relaunch Launcher
 }
 
-// Env est l'environnement monté par la suite.
+// Env est l'environnement monté par la suite : un démon complet, avec son
+// stockage persistant, sur un socket et un fichier d'état temporaires.
 type Env struct {
 	Socket   string
+	State    string
 	Registry *session.Registry
 	Server   *local.Server
+	store    *store.Bolt
 }
 
 // NewEnv monte un démon sur un socket temporaire, fermé à la fin du test.
@@ -52,21 +61,51 @@ func NewEnv(t testing.TB) *Env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	reg, err := session.New(session.Options{})
+	e := &Env{Socket: filepath.Join(dir, "daemon.sock"), State: filepath.Join(dir, "state.db")}
+	e.Start(t)
+	t.Cleanup(e.Stop)
+	return e
+}
+
+// Start relance le démon arrêté par Stop.
+func (e *Env) Start(t testing.TB) {
+	t.Helper()
+	st, err := store.Open(e.State)
 	if err != nil {
 		t.Fatal(err)
 	}
-	socket := filepath.Join(dir, "daemon.sock")
-	srv, err := local.Listen(local.Options{Path: socket, Registry: reg, Version: "conformance"})
+	reg, err := session.New(session.Options{Store: st})
 	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	srv, err := local.Listen(local.Options{Path: e.Socket, Registry: reg, Version: "conformance"})
+	if err != nil {
+		reg.Close()
+		st.Close()
 		t.Fatal(err)
 	}
 	go srv.Serve()
-	t.Cleanup(func() {
-		srv.Close()
-		reg.Close()
-	})
-	return &Env{Socket: socket, Registry: reg, Server: srv}
+	e.store, e.Registry, e.Server = st, reg, srv
+}
+
+// Stop arrête le démon, comme un arrêt brutal : les connexions tombent.
+func (e *Env) Stop() {
+	if e.Server == nil {
+		return
+	}
+	e.Server.Close()
+	e.Registry.Close()
+	e.store.Close()
+	e.Server = nil
+}
+
+// Restart arrête le démon et le relance sur le même socket et le même
+// fichier d'état, comme un redémarrage du démon.
+func (e *Env) Restart(t testing.TB) {
+	t.Helper()
+	e.Stop()
+	e.Start(t)
 }
 
 // Dial ouvre un client sur l'environnement.
@@ -90,6 +129,7 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 	if opts.Prompt == "" {
 		opts.Prompt = "Réponds seulement : bonjour"
 	}
+	top := t
 	env := NewEnv(t)
 	stop := launch(t, env.Socket)
 	stopped := false
@@ -154,23 +194,149 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 
 	t.Run("journal", func(t *testing.T) {
 		checkJournal(t, col.all)
+		checkKeys(t, col.all)
+	})
+
+	// Le démon redémarre : l'adaptateur retrouve sa session et son journal,
+	// sans doublon, et la session se pilote comme avant (F05-10, F12-04).
+	t.Run("daemon_restart", func(t *testing.T) {
+		col.drain(200 * time.Millisecond)
+		before := col.all
+		env.Restart(top)
+		// Le client sert aux étapes suivantes : il vit avec le test entier.
+		client = env.Dial(top)
+		got, ok := env.Registry.Get(info.ID)
+		if !ok {
+			t.Fatal("session perdue au redémarrage")
+		}
+		if got.LastSeq < before[len(before)-1].Seq {
+			t.Fatalf("journal raccourci : %d < %d", got.LastSeq, before[len(before)-1].Seq)
+		}
+		again := waitState(t, env.Registry, info.ID, opts.Timeout, proto.StateIdle, proto.StateRunning)
+		if again.ID != info.ID {
+			t.Fatalf("nouvelle session %s au lieu de %s", again.ID, info.ID)
+		}
+		sub, err := client.Subscribe(context.Background(), info.ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		col = &collector{sub: sub}
+		cmd := fmt.Sprintf("conf-restart-%d", time.Now().UnixNano())
+		acks, err := client.Prompt(proto.Prompt{CommandID: cmd, SessionID: info.ID, Content: proto.TextContent(opts.Prompt)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkAcks(t, acks, opts.Timeout, proto.AckAccepted)
+		col.untilTurnEnded(t, opts.Timeout)
+		col.drain(300 * time.Millisecond)
+		for i, rec := range before {
+			if i >= len(col.all) || col.all[i].Seq != rec.Seq || col.all[i].Event.Kind != rec.Event.Kind {
+				t.Fatalf("journal modifié au redémarrage, position %d", i)
+			}
+		}
+		checkJournal(t, col.all)
+		checkKeys(t, col.all)
 	})
 
 	t.Run("disconnect", func(t *testing.T) {
 		stop()
 		stopped = true
+		waitState(t, env.Registry, info.ID, opts.Timeout, proto.StateUnavailable, proto.StateEnded)
+	})
+
+	if opts.Relaunch == nil || !info.HasCapability(proto.CapHistory) {
+		return
+	}
+	// L'adaptateur relancé sur la même conversation transmet l'historique :
+	// une nouvelle session le reçoit (F12-05), une session retrouvée ne le
+	// reçoit pas deux fois (F12-06).
+	t.Run("history", func(t *testing.T) {
+		stopAgain := opts.Relaunch(t, env.Socket)
+		defer stopAgain()
+		var next proto.SessionInfo
 		deadline := time.Now().Add(opts.Timeout)
-		for {
-			got, _ := env.Registry.Get(info.ID)
-			if got.State == proto.StateUnavailable || got.State == proto.StateEnded {
-				return
+		for next.ID == "" {
+			for _, s := range env.Registry.List() {
+				if s.State == proto.StateIdle || s.State == proto.StateRunning {
+					next = s
+				}
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("session toujours %s après l'arrêt de l'adaptateur", got.State)
+				t.Fatal("aucune session connectée après la relance")
 			}
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(50 * time.Millisecond)
 		}
+		sub, err := client.Subscribe(context.Background(), next.ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hc := &collector{sub: sub}
+		for deadline := time.Now().Add(opts.Timeout); time.Now().Before(deadline) && !hasPrompt(hc.all, opts.Prompt); {
+			hc.drain(300 * time.Millisecond)
+		}
+		// L'historique éventuel finit d'arriver.
+		hc.drain(500 * time.Millisecond)
+		if !hasPrompt(hc.all, opts.Prompt) {
+			t.Fatalf("l'instruction de la conversation reprise n'est pas dans le journal de %s", next.ID)
+		}
+		if next.ID != info.ID {
+			// Nouvelle session : tout vient de l'historique, sans tour.
+			for _, r := range hc.all {
+				if r.Event.Kind == proto.EventTurnStarted {
+					t.Error("l'historique contient un début de tour")
+				}
+			}
+		}
+		checkJournal(t, hc.all)
+		checkKeys(t, hc.all)
 	})
+}
+
+// waitState attend que la session passe dans l'un des états donnés.
+func waitState(t *testing.T, reg *session.Registry, id string, timeout time.Duration, states ...string) proto.SessionInfo {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		got, _ := reg.Get(id)
+		for _, s := range states {
+			if got.State == s {
+				return got
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session %s toujours %s, attendu %v", id, got.State, states)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// hasPrompt indique un message utilisateur de l'historique, avec une clé,
+// qui contient l'instruction.
+func hasPrompt(recs []proto.Record, prompt string) bool {
+	for _, r := range recs {
+		ev := r.Event
+		if ev.Role == proto.RoleUser && ev.Key != "" && strings.Contains(contentText(ev.Content), prompt) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkKeys vérifie qu'aucun couple (type, clé) n'apparaît deux fois : ni un
+// renvoi après reconnexion ni un historique ne dupliquent une entrée.
+func checkKeys(t *testing.T, recs []proto.Record) {
+	t.Helper()
+	seen := map[string]uint64{}
+	for _, r := range recs {
+		if r.Event.Key == "" || r.Event.Kind == proto.EventMessageDelta || r.Event.Kind == proto.EventToolCallUpdated {
+			continue
+		}
+		k := r.Event.Kind + "/" + r.Event.Key
+		if prev, dup := seen[k]; dup {
+			t.Errorf("entrée %s en double : événements %d et %d", k, prev, r.Seq)
+		}
+		seen[k] = r.Seq
+	}
 }
 
 func waitSession(t *testing.T, c *local.Client, timeout time.Duration) proto.SessionInfo {

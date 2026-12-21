@@ -12,6 +12,12 @@
 //   - "fail" : le tour se termine en erreur ;
 //   - "unknown" : le tour contient un événement d'un type inconnu ;
 //   - "slow" : les fragments arrivent lentement, pour tester la réorientation.
+//
+// Comme un vrai adaptateur, il numérote ses messages dans un flux (Serve),
+// garde les derniers envoyés et renvoie à la reconnexion ce que le démon
+// n'a pas journalisé (ERR-01). Il peut jouer un historique à l'ouverture
+// (Config.History), renvoyé à chaque connexion : le démon le dédoublonne
+// par clé.
 package testadapter
 
 import (
@@ -19,8 +25,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,8 +51,24 @@ type Config struct {
 	Versions []int
 	Link     *proto.Link
 	// Step est le délai entre deux fragments. Par défaut 5 ms.
-	Step   time.Duration
-	Logger *slog.Logger
+	Step time.Duration
+	// History est l'historique antérieur au raccordement, envoyé à
+	// l'ouverture. Chaque événement devrait porter une clé (Event.Key).
+	History []proto.Event
+	// Stream nomme le flux de messages numérotés. Serve en tire un au
+	// hasard s'il est vide ; Connect n'en a pas sans lui.
+	Stream string
+	// Buffer est le nombre de messages numérotés gardés pour un renvoi.
+	// Par défaut 5000.
+	Buffer int
+	// ByeOnStop : à l'arrêt de Serve, l'adaptateur annonce son départ
+	// (fermeture de l'agent) au lieu de disparaître.
+	ByeOnStop bool
+	// Transcript est un fichier où l'agent garde sa conversation, comme un
+	// agent réel garde ses sessions : chaque tour fini y est ajouté, et
+	// une nouvelle instance le rejoue en historique à l'ouverture.
+	Transcript string
+	Logger     *slog.Logger
 }
 
 func (c *Config) defaults() {
@@ -55,6 +79,9 @@ func (c *Config) defaults() {
 		c.Capabilities = []string{
 			proto.CapStreaming, proto.CapSteer, proto.CapFollowUp,
 			proto.CapToolDetails, proto.CapSessionLinks,
+		}
+		if c.Transcript != "" || len(c.History) > 0 {
+			c.Capabilities = append(c.Capabilities, proto.CapHistory)
 		}
 	}
 	if c.Versions == nil {
@@ -68,6 +95,9 @@ func (c *Config) defaults() {
 	}
 	if c.Step <= 0 {
 		c.Step = 5 * time.Millisecond
+	}
+	if c.Buffer <= 0 {
+		c.Buffer = 5000
 	}
 	if c.Logger == nil {
 		c.Logger = slog.New(slog.DiscardHandler)
@@ -88,6 +118,8 @@ type Adapter struct {
 	SessionID string
 	Resumed   bool
 	Version   int
+	// Received est le dernier numéro du flux que le démon avait journalisé.
+	Received uint64
 
 	mu    sync.Mutex
 	queue []*proto.Prompt
@@ -103,12 +135,112 @@ type sessionState struct {
 	busy  bool
 	turnN int
 	msgN  int
+
+	// out sérialise les envois : numérotation, réserve, écriture.
+	out    sync.Mutex
+	stream string
+	seq    uint64
+	// sent garde les derniers messages numérotés, pour un renvoi.
+	sent    []numbered
+	max     int
+	current *proto.Writer
+	// keyPrefix rend uniques les clés des entrées de cette instance.
+	keyPrefix string
+}
+
+type numbered struct {
+	seq uint64
+	msg proto.Message
+}
+
+func newState(cfg Config) *sessionState {
+	st := &sessionState{stream: cfg.Stream, max: cfg.Buffer, keyPrefix: fmt.Sprintf("k%d-", time.Now().UnixNano())}
+	if cfg.Transcript != "" {
+		loaded, err := readTranscript(cfg.Transcript)
+		if err != nil {
+			cfg.Logger.Warn("transcription illisible", "err", err)
+		}
+		cfg.History = append(append([]proto.Event(nil), cfg.History...), loaded...)
+	}
+	if len(cfg.History) > 0 {
+		// L'historique ouvre le flux : il part en tête à chaque connexion
+		// qui ne l'a pas encore journalisé.
+		st.number(func(seq uint64) proto.Message { return &proto.History{Seq: seq, Events: cfg.History} })
+	}
+	return st
+}
+
+// number numérote un message et le garde en réserve, sous st.out.
+func (st *sessionState) number(build func(seq uint64) proto.Message) proto.Message {
+	if st.stream == "" {
+		return build(0)
+	}
+	st.seq++
+	m := build(st.seq)
+	st.sent = append(st.sent, numbered{st.seq, m})
+	if len(st.sent) > st.max {
+		st.sent = st.sent[len(st.sent)-st.max:]
+	}
+	return m
+}
+
+// send numérote et écrit un message sur la connexion courante. Un échec
+// laisse le message en réserve.
+func (st *sessionState) send(build func(seq uint64) proto.Message) error {
+	st.out.Lock()
+	defer st.out.Unlock()
+	m := st.number(build)
+	if st.current == nil {
+		return errors.New("pas de connexion")
+	}
+	return st.current.Write(m)
+}
+
+// resume adopte une nouvelle connexion et renvoie ce que le démon n'a pas
+// journalisé, après une lacune s'il manque des messages à la réserve.
+func (st *sessionState) resume(w *proto.Writer, received uint64) error {
+	st.out.Lock()
+	defer st.out.Unlock()
+	st.current = w
+	if st.stream == "" {
+		return nil
+	}
+	if received > st.seq {
+		received = st.seq
+	}
+	oldest := st.seq + 1
+	if len(st.sent) > 0 {
+		oldest = st.sent[0].seq
+	}
+	if oldest > received+1 {
+		// La lacune prend le dernier numéro perdu : renvoyée, elle n'est
+		// journalisée qu'une fois.
+		gap := &proto.EventMsg{Seq: oldest - 1, Event: proto.Event{Kind: proto.EventHistoryGap, Missing: int(oldest - 1 - received)}}
+		if err := w.Write(gap); err != nil {
+			return err
+		}
+	}
+	for _, n := range st.sent {
+		if n.seq <= received {
+			continue
+		}
+		if err := w.Write(n.msg); err != nil {
+			return err
+		}
+	}
+	// Ce que le démon a journalisé n'a plus à être gardé.
+	i := 0
+	for i < len(st.sent) && st.sent[i].seq <= received {
+		i++
+	}
+	st.sent = st.sent[i:]
+	return nil
 }
 
 // Connect ouvre la connexion et annonce la session.
 func Connect(ctx context.Context, cfg Config) (*Adapter, error) {
 	cfg.defaults()
-	return connect(ctx, cfg, &sessionState{}, "")
+	return connect(ctx, cfg, newState(cfg), "")
 }
 
 func connect(ctx context.Context, cfg Config, st *sessionState, state string) (*Adapter, error) {
@@ -122,7 +254,7 @@ func connect(ctx context.Context, cfg Config, st *sessionState, state string) (*
 	err = a.w.Write(&proto.Hello{
 		Versions: cfg.Versions, Agent: cfg.Agent, Capabilities: cfg.Capabilities,
 		Cwd: cfg.Cwd, AgentSessionID: cfg.AgentSessionID, Link: cfg.Link, State: state,
-		Model: "scripted/echo",
+		Model: "scripted/echo", Stream: st.stream,
 		Extra: proto.Extra{cfg.Agent.Name: json.RawMessage(`{"scripted":true}`)},
 	})
 	if err != nil {
@@ -137,7 +269,11 @@ func connect(ctx context.Context, cfg Config, st *sessionState, state string) (*
 	_ = nc.SetDeadline(time.Time{})
 	switch m := m.(type) {
 	case *proto.Welcome:
-		a.SessionID, a.Resumed, a.Version = m.SessionID, m.Resumed, m.Version
+		a.SessionID, a.Resumed, a.Version, a.Received = m.SessionID, m.Resumed, m.Version, m.Received
+		if err := st.resume(a.w, m.Received); err != nil {
+			nc.Close()
+			return nil, err
+		}
 		return a, nil
 	case *proto.Refused:
 		nc.Close()
@@ -158,14 +294,19 @@ func (a *Adapter) Bye(reason string) error {
 	return err
 }
 
-// Emit envoie un événement.
+// Emit envoie un événement, numéroté dans le flux s'il y en a un.
 func (a *Adapter) Emit(ev proto.Event) error {
-	return a.w.Write(&proto.EventMsg{Event: ev})
+	return a.state.send(func(seq uint64) proto.Message { return &proto.EventMsg{Seq: seq, Event: ev} })
 }
 
 // Run traite les instructions jusqu'à la fermeture de la connexion.
 func (a *Adapter) Run(ctx context.Context) error {
-	stop := context.AfterFunc(ctx, func() { a.nc.Close() })
+	stop := context.AfterFunc(ctx, func() {
+		if a.cfg.ByeOnStop {
+			_ = a.w.Write(&proto.Bye{Reason: proto.EndClosed})
+		}
+		a.nc.Close()
+	})
 	defer stop()
 	for {
 		m, err := a.r.Read()
@@ -261,29 +402,41 @@ func (a *Adapter) turn(p *proto.Prompt) {
 	if strings.Contains(text, "slow") {
 		step *= 20
 	}
+	// Un flux numéroté garde ce qui n'a pas pu partir : l'agent continue
+	// sans le démon (ERR-01). Sans flux, le tour s'arrête à la coupure.
+	numbered := st.stream != ""
 	emit := func(ev proto.Event) bool {
 		ev.TurnID = turnID
-		return a.Emit(ev) == nil
+		return a.Emit(ev) == nil || numbered
 	}
+	userKey, agentKey := st.keyPrefix+userID, st.keyPrefix+agentID
+	var entries []proto.Event
+	defer func() { a.record(entries) }()
 	origin := &proto.Origin{Kind: proto.OriginClient, CommandID: p.CommandID}
-	if !emit(proto.Event{Kind: proto.EventTurnStarted}) ||
-		!emit(proto.Event{Kind: proto.EventMessageStarted, MessageID: userID, Role: proto.RoleUser, Content: p.Content, Origin: origin}) ||
-		!emit(proto.Event{Kind: proto.EventMessageEnded, MessageID: userID, Role: proto.RoleUser, Content: p.Content, Status: proto.MessageComplete, Origin: origin}) {
+	userStart := proto.Event{Kind: proto.EventMessageStarted, MessageID: userID, Role: proto.RoleUser, Content: p.Content, Origin: origin, Key: userKey}
+	userEnd := proto.Event{Kind: proto.EventMessageEnded, MessageID: userID, Role: proto.RoleUser, Content: p.Content, Status: proto.MessageComplete, Origin: origin, Key: userKey}
+	if !emit(proto.Event{Kind: proto.EventTurnStarted}) || !emit(userStart) || !emit(userEnd) {
 		return
 	}
+	entries = append(entries, userStart, userEnd)
 	if strings.Contains(text, "tool") {
 		args, _ := json.Marshal(map[string]string{"text": text})
+		key := st.keyPrefix + "call-" + turnID
 		call := proto.ToolCall{ID: "call-" + turnID, Name: "echo", Status: proto.ToolInProgress, Arguments: args}
-		emit(proto.Event{Kind: proto.EventToolCallStarted, ToolCall: &call})
+		started := proto.Event{Kind: proto.EventToolCallStarted, ToolCall: &call, Key: key}
+		emit(started)
 		time.Sleep(step)
 		emit(proto.Event{Kind: proto.EventToolCallUpdated, ToolCall: &proto.ToolCall{ID: call.ID, Output: "en cours"}})
-		emit(proto.Event{Kind: proto.EventToolCallEnded, ToolCall: &proto.ToolCall{ID: call.ID, Status: proto.ToolCompleted, Output: text}})
+		ended := proto.Event{Kind: proto.EventToolCallEnded, ToolCall: &proto.ToolCall{ID: call.ID, Status: proto.ToolCompleted, Output: text}, Key: key}
+		emit(ended)
+		entries = append(entries, started, ended)
 	}
 	if strings.Contains(text, "unknown") {
 		emit(proto.Event{Kind: "x_future_event", Extra: proto.Extra{a.cfg.Agent.Name: json.RawMessage(`{"note":"à ignorer"}`)}})
 	}
 	reply := "echo: " + text
-	emit(proto.Event{Kind: proto.EventMessageStarted, MessageID: agentID, Role: proto.RoleAgent})
+	agentStart := proto.Event{Kind: proto.EventMessageStarted, MessageID: agentID, Role: proto.RoleAgent, Key: agentKey}
+	emit(agentStart)
 	emit(proto.Event{Kind: proto.EventMessageDelta, MessageID: agentID, Part: proto.PartThought, Text: "je répète"})
 	for _, chunk := range chunks(reply, 3) {
 		time.Sleep(step)
@@ -292,13 +445,63 @@ func (a *Adapter) turn(p *proto.Prompt) {
 		}
 	}
 	if strings.Contains(text, "fail") {
-		emit(proto.Event{Kind: proto.EventMessageEnded, MessageID: agentID, Role: proto.RoleAgent, Status: proto.MessageError, Error: "échec scénarisé", Content: proto.TextContent(reply)})
+		agentEnd := proto.Event{Kind: proto.EventMessageEnded, MessageID: agentID, Role: proto.RoleAgent, Status: proto.MessageError, Error: "échec scénarisé", Content: proto.TextContent(reply), Key: agentKey}
+		emit(agentEnd)
+		entries = append(entries, agentStart, agentEnd)
 		emit(proto.Event{Kind: proto.EventTurnEnded, StopReason: proto.StopError, Error: "échec scénarisé"})
 		return
 	}
-	emit(proto.Event{Kind: proto.EventMessageEnded, MessageID: agentID, Role: proto.RoleAgent, Status: proto.MessageComplete,
-		Content: []proto.Content{{Type: proto.ContentThought, Text: "je répète"}, {Type: proto.ContentText, Text: reply}}})
+	agentEnd := proto.Event{Kind: proto.EventMessageEnded, MessageID: agentID, Role: proto.RoleAgent, Status: proto.MessageComplete,
+		Content: []proto.Content{{Type: proto.ContentThought, Text: "je répète"}, {Type: proto.ContentText, Text: reply}}, Key: agentKey}
+	emit(agentEnd)
+	entries = append(entries, agentStart, agentEnd)
 	emit(proto.Event{Kind: proto.EventTurnEnded, StopReason: proto.StopEndTurn})
+}
+
+// record ajoute les entrées d'un tour à la transcription.
+func (a *Adapter) record(entries []proto.Event) {
+	if a.cfg.Transcript == "" || len(entries) == 0 {
+		return
+	}
+	f, err := os.OpenFile(a.cfg.Transcript, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		a.cfg.Logger.Warn("transcription impossible", "err", err)
+		return
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	for _, ev := range entries {
+		// L'historique ne porte ni tour ni origine de commande.
+		ev.TurnID, ev.Origin = "", nil
+		if err := enc.Encode(ev); err != nil {
+			a.cfg.Logger.Warn("transcription impossible", "err", err)
+			return
+		}
+	}
+}
+
+// readTranscript relit une transcription ; un fichier absent est vide.
+func readTranscript(path string) ([]proto.Event, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+	var out []proto.Event
+	dec := json.NewDecoder(f)
+	for {
+		var ev proto.Event
+		if err := dec.Decode(&ev); err != nil {
+			if errors.Is(err, io.EOF) {
+				return out, nil
+			}
+			return out, err
+		}
+		out = append(out, ev)
+	}
 }
 
 // chunks coupe s en n morceaux environ égaux, sans couper un caractère.
@@ -322,7 +525,10 @@ func chunks(s string, n int) []string {
 // fourni, est appelé à chaque connexion.
 func Serve(ctx context.Context, cfg Config, onConnect func(*Adapter)) error {
 	cfg.defaults()
-	st := &sessionState{}
+	if cfg.Stream == "" {
+		cfg.Stream = fmt.Sprintf("ts-%d", time.Now().UnixNano())
+	}
+	st := newState(cfg)
 	backoff := 50 * time.Millisecond
 	for {
 		st.mu.Lock()

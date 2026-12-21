@@ -2,6 +2,7 @@ package testadapter_test
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -28,6 +29,20 @@ func launcher(cfg testadapter.Config) conformance.Launcher {
 
 func TestConformance(t *testing.T) {
 	conformance.Run(t, launcher(testadapter.Config{Cwd: "/tmp/projet"}), conformance.Options{Timeout: 5 * time.Second, Prompt: "dis bonjour avec un tool"})
+}
+
+// Avec une conversation gardée, l'agent fermé puis relancé transmet
+// l'historique à sa nouvelle session.
+func TestConformanceHistory(t *testing.T) {
+	cfg := testadapter.Config{Cwd: "/tmp/projet", AgentSessionID: "conv-1", ByeOnStop: true, Transcript: filepath.Join(t.TempDir(), "conv.jsonl")}
+	conformance.Run(t, launcher(cfg), conformance.Options{Timeout: 5 * time.Second, Prompt: "dis bonjour avec un tool", Relaunch: launcher(cfg)})
+}
+
+// Un adaptateur qui disparaît puis revient (rechargement) retrouve sa
+// session ; l'historique qu'il renvoie n'y est pas dupliqué.
+func TestConformanceReattachHistory(t *testing.T) {
+	cfg := testadapter.Config{Cwd: "/tmp/projet", AgentSessionID: "conv-2", Transcript: filepath.Join(t.TempDir(), "conv.jsonl")}
+	conformance.Run(t, launcher(cfg), conformance.Options{Timeout: 5 * time.Second, Prompt: "dis bonjour avec un tool", Relaunch: launcher(cfg)})
 }
 
 // Une session qui déclare peu de capacités passe la même suite : les
