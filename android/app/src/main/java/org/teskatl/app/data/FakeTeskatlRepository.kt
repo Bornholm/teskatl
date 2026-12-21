@@ -4,6 +4,7 @@ import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -71,7 +72,11 @@ class FakeTeskatlRepository(
 
     private val machineState = MutableStateFlow(world.machines)
     private val sessionState = MutableStateFlow(world.sessions.associateBy { it.ref })
-    private val journals = world.journals.mapValues { MutableStateFlow(it.value) }.toMutableMap()
+    // Tables internes : le dépôt est appelé depuis plusieurs fils (écrans,
+    // tâches de fond, import) ; elles sont concurrentes, et les écritures de
+    // journal passent par write(), synchronisée.
+    private val journals: MutableMap<SessionRef, MutableStateFlow<List<SessionEvent>>> =
+        ConcurrentHashMap(world.journals.mapValues { MutableStateFlow(it.value) })
     private val commandState = MutableStateFlow(world.commands)
     private val transferState = MutableStateFlow(world.transfers)
     private val draftState = MutableStateFlow(world.drafts)
@@ -80,10 +85,10 @@ class FakeTeskatlRepository(
     private val networkState = MutableStateFlow(NetworkState.ONLINE)
     private val interruptingState = MutableStateFlow<Map<SessionRef, String>>(emptyMap())
 
-    private val simulations = mutableMapOf<SessionRef, Job>()
-    private val idCounters = mutableMapOf<SessionRef, Int>()
-    private val copies = mutableMapOf<String, File>()
-    private var pairingAttempts = mutableMapOf<String, Int>()
+    private val simulations: MutableMap<SessionRef, Job> = ConcurrentHashMap()
+    private val idCounters: MutableMap<SessionRef, Int> = ConcurrentHashMap()
+    private val copies: MutableMap<String, File> = ConcurrentHashMap()
+    private val pairingAttempts: MutableMap<String, Int> = ConcurrentHashMap()
     private var pairingJob: Job? = null
 
     override val identity = DeviceIdentity("tk-7f3a91d0e4b2c21e", "0.1.0")
@@ -260,7 +265,7 @@ class FakeTeskatlRepository(
     }
 
     private fun journal(ref: SessionRef): MutableStateFlow<List<SessionEvent>> =
-        journals.getOrPut(ref) { MutableStateFlow(emptyList()) }
+        journals.computeIfAbsent(ref) { MutableStateFlow(emptyList()) }
 
     override val pendingApprovals: Flow<List<ApprovalRequest>> = flow {
         // Recalcule à chaque changement d'une session.
