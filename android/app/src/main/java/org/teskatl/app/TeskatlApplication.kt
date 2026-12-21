@@ -41,16 +41,23 @@ private fun networkState(context: Context): Flow<NetworkState> = callbackFlow {
         val caps = cm.getNetworkCapabilities(cm.activeNetwork)
         return if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true) NetworkState.ONLINE else NetworkState.OFFLINE
     }
-    val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            trySend(NetworkState.ONLINE)
-        }
-
-        override fun onLost(network: Network) {
-            trySend(current())
-        }
-    }
+    val callback = NetworkStateCallback { trySend(it) }
     trySend(current())
     cm.registerDefaultNetworkCallback(callback)
     awaitClose { cm.unregisterNetworkCallback(callback) }
 }.distinctUntilChanged()
+
+// Suivi du réseau par défaut. Depuis Android 8, onAvailable est toujours
+// suivi de onCapabilitiesChanged, qui porte des capacités à jour : c'est là
+// que se décide l'état, d'après NET_CAPABILITY_INTERNET. La documentation
+// déconseille d'interroger le gestionnaire dans onAvailable (course).
+// onLost signifie qu'il n'y a plus de réseau par défaut.
+class NetworkStateCallback(private val emit: (NetworkState) -> Unit) : ConnectivityManager.NetworkCallback() {
+    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+        emit(if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) NetworkState.ONLINE else NetworkState.OFFLINE)
+    }
+
+    override fun onLost(network: Network) {
+        emit(NetworkState.OFFLINE)
+    }
+}
