@@ -411,6 +411,9 @@ func TestSubscribeCursorAndLive(t *testing.T) {
 	if sub.Err() != nil {
 		t.Fatal("cause inattendue")
 	}
+	if sub, _ := r.Subscribe(s.ID, ^uint64(0)); len(sub.Backlog) != 0 {
+		t.Fatal("rattrapage après un curseur futur")
+	}
 	if _, err := r.Subscribe("nope", 0); err == nil {
 		t.Fatal("abonnement à une session inconnue")
 	}

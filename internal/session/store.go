@@ -86,13 +86,13 @@ func (m *MemoryStore) Read(sessionID string, afterSeq uint64, limit int) ([]prot
 		return nil, ErrNoSession
 	}
 	j := m.journals[sessionID]
+	if len(j) == 0 || afterSeq >= j[len(j)-1].Seq {
+		return nil, nil
+	}
 	// Les numéros se suivent à partir du premier conservé.
 	start := 0
-	if len(j) > 0 && afterSeq >= j[0].Seq {
+	if afterSeq >= j[0].Seq {
 		start = int(afterSeq - j[0].Seq + 1)
-	}
-	if start >= len(j) {
-		return nil, nil
 	}
 	end := len(j)
 	if limit > 0 && start+limit < end {
