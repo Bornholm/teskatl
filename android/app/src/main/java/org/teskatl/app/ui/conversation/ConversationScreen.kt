@@ -1,0 +1,612 @@
+package org.teskatl.app.ui.conversation
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import java.time.Duration
+import kotlinx.coroutines.launch
+import org.teskatl.app.R
+import org.teskatl.app.conversation.TimelineItem
+import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.model.ApprovalDecision
+import org.teskatl.app.model.ApprovalRequest
+import org.teskatl.app.model.ApprovalState
+import org.teskatl.app.model.AttachmentSource
+import org.teskatl.app.model.Capability
+import org.teskatl.app.model.DeliveryMode
+import org.teskatl.app.model.OutgoingCommand
+import org.teskatl.app.model.SessionRef
+import org.teskatl.app.model.Transfer
+import org.teskatl.app.model.TransferState
+import org.teskatl.app.ui.BtnKind
+import org.teskatl.app.ui.IconBtn
+import org.teskatl.app.ui.LocalNow
+import org.teskatl.app.ui.Navigator
+import org.teskatl.app.ui.PillButton
+import org.teskatl.app.ui.Screen
+import org.teskatl.app.ui.TextAction
+import org.teskatl.app.ui.TkIcons
+import org.teskatl.app.ui.agentDisplay
+import org.teskatl.app.ui.attachmentSource
+import org.teskatl.app.ui.connectionChip
+import org.teskatl.app.ui.countdown
+import org.teskatl.app.ui.fileSize
+import org.teskatl.app.ui.openFile
+import org.teskatl.app.ui.relativeTime
+import org.teskatl.app.ui.sessionStateChip
+import org.teskatl.app.ui.shareFile
+import org.teskatl.app.ui.theme.Mono
+import org.teskatl.app.ui.theme.Teskatl
+
+// Actions de l'écran de conversation, regroupées pour les aperçus.
+class ConversationActions(
+    val back: () -> Unit = {},
+    val files: () -> Unit = {},
+    val machineSettings: () -> Unit = {},
+    val queue: () -> Unit = {},
+    val edit: (String) -> Unit = {},
+    val choose: (DeliveryMode) -> Unit = {},
+    val send: () -> Unit = {},
+    val interrupt: () -> Unit = {},
+    val attach: () -> Unit = {},
+    val removeAttachment: (String) -> Unit = {},
+    val decide: (ApprovalDecision) -> Unit = {},
+    val approvalDetail: (ApprovalRequest) -> Unit = {},
+    val toolDetail: (String) -> Unit = {},
+    val editFailed: (OutgoingCommand) -> Unit = {},
+    val retry: (OutgoingCommand) -> Unit = {},
+    val openFile: (Transfer) -> Unit = {},
+    val shareFile: (Transfer) -> Unit = {},
+    val download: (Transfer) -> Unit = {},
+    val cancelTransfer: (Transfer) -> Unit = {},
+    val toggleNotifications: () -> Unit = {},
+    val copied: () -> Unit = {},
+    val dismiss: () -> Unit = {},
+)
+
+@Composable
+fun ConversationRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, attachments: List<AttachmentSource>) {
+    val vm = viewModel(key = "${ref.machineId}/${ref.sessionId}") { ConversationViewModel(repo, ref, attachments) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings by repo.settings.collectAsStateWithLifecycle(null)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        uris.forEach { attachmentSource(context, it)?.let(vm::attach) }
+    }
+    if (!state.loaded) return
+    ConversationScreen(
+        state,
+        autoLimit = settings?.autoDownloadLimit ?: 0,
+        actions = ConversationActions(
+            back = { nav.pop() },
+            files = { nav.push(Screen.Files(ref)) },
+            machineSettings = { nav.push(Screen.MachineSettings(ref.machineId)) },
+            queue = { nav.push(Screen.Queue) },
+            edit = vm::edit,
+            choose = vm::choose,
+            send = vm::send,
+            interrupt = vm::interrupt,
+            attach = { picker.launch(arrayOf("*/*")) },
+            removeAttachment = vm::removeAttachment,
+            decide = vm::decide,
+            approvalDetail = { nav.push(Screen.Approval(ref, it.id)) },
+            toolDetail = { nav.push(Screen.ToolDetail(ref, it)) },
+            editFailed = vm::editFailed,
+            retry = vm::retry,
+            openFile = { t -> scope.launch { repo.localFile(t.id)?.let { openFile(context, it) } } },
+            shareFile = { t -> scope.launch { repo.localFile(t.id)?.let { shareFile(context, it) } } },
+            download = { t -> scope.launch { repo.download(t.id) } },
+            cancelTransfer = { t -> scope.launch { repo.cancelTransfer(t.id) } },
+            toggleNotifications = vm::toggleNotifications,
+            copied = { vm.show(UiMessage.Copied) },
+            dismiss = vm::dismissMessage,
+        ),
+    )
+}
+
+@Composable
+fun ConversationScreen(state: ConversationUiState, autoLimit: Long, actions: ConversationActions) {
+    val c = Teskatl.colors
+    val session = state.session ?: return
+    val composer = state.composer ?: return
+    val machineName = state.machine?.localName ?: ""
+    val agent = agentDisplay(session.agent)
+    Column(Modifier.fillMaxSize().imePadding()) {
+        ConversationHeader(state, machineName, agent, actions)
+        when (composer.link) {
+            Link.OFFLINE -> OfflineBanner(state, actions.queue)
+            Link.RECONNECTING -> LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(4.dp), color = c.primary, trackColor = c.primaryContainer, gapSize = 0.dp,
+            )
+            else -> Unit
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            TimelineList(state, composer, agent, autoLimit, actions)
+            state.message?.let { Snack(it, actions.dismiss, Modifier.align(Alignment.BottomCenter)) }
+        }
+        val approval = state.timeline.pendingApproval
+        if (approval != null && composer.approvalPending) {
+            ApprovalBanner(approval, state.deciding, actions)
+        }
+        if (composer.link == Link.UNAVAILABLE) UnavailableStrip()
+        if (composer.readOnly) {
+            ReadOnlyFooter(composer.link)
+        } else {
+            Composer(state, composer, machineName, actions)
+        }
+    }
+}
+
+@Composable
+private fun ConversationHeader(state: ConversationUiState, machineName: String, agent: String, actions: ConversationActions) {
+    val c = Teskatl.colors
+    val session = state.session ?: return
+    var menu by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    Column {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 4.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconBtn(TkIcons.Back, stringResource(R.string.back_to_sessions), actions.back)
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                Text(machineName, style = Teskatl.type.conversationTitle, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(session.workingDirectory, style = Teskatl.type.codeMeta, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconBtn(TkIcons.File, stringResource(R.string.session_files), actions.files)
+            Box {
+                IconBtn(TkIcons.More, stringResource(R.string.action_more_actions), { menu = true })
+                DropdownMenu(menu, { menu = false }, containerColor = c.surfaceContainerHigh) {
+                    DropdownMenuItem(
+                        { Text(stringResource(if (state.notificationsMuted) R.string.session_unmute else R.string.session_mute)) },
+                        { menu = false; actions.toggleNotifications() },
+                    )
+                    DropdownMenuItem({ Text(stringResource(R.string.session_copy_id)) }, {
+                        menu = false
+                        clipboard.setText(AnnotatedString(session.id))
+                        actions.copied()
+                    })
+                    DropdownMenuItem({ Text(stringResource(R.string.machine_settings_title)) }, { menu = false; actions.machineSettings() })
+                }
+            }
+        }
+        FlowRow(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            org.teskatl.app.ui.AgentChip(agent)
+            sessionStateChip(session.state)
+            state.machine?.let { connectionChip(it.connection, state.network) }
+        }
+    }
+}
+
+@Composable
+private fun OfflineBanner(state: ConversationUiState, onQueue: () -> Unit) {
+    val c = Teskatl.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(c.surfaceContainer).padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(TkIcons.Offline, null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
+        val sync = state.machine?.lastSync
+        Text(
+            if (sync != null) stringResource(R.string.conv_offline_synced, relativeTime(sync)) else stringResource(R.string.conv_offline),
+            style = Teskatl.type.label, color = c.onSurface, modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+        )
+        TextAction(stringResource(R.string.queue_button, state.queued), onQueue)
+    }
+}
+
+@Composable
+private fun UnavailableStrip() {
+    val c = Teskatl.colors
+    Row(
+        Modifier.fillMaxWidth().background(c.surfaceContainer).padding(horizontal = 16.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(TkIcons.Unplugged, null, Modifier.size(20.dp), tint = c.onSurface)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(stringResource(R.string.unavailable_title), style = Teskatl.type.button, color = c.onSurface)
+            Text(stringResource(R.string.unavailable_body), style = Teskatl.type.label, color = c.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun ReadOnlyFooter(link: Link) {
+    val c = Teskatl.colors
+    Row(
+        Modifier.fillMaxWidth().background(c.surfaceContainer).padding(16.dp).semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(if (link == Link.DENIED) TkIcons.Lock else TkIcons.Lock, null, Modifier.size(20.dp), tint = c.onSurfaceVariant)
+        Text(
+            stringResource(if (link == Link.DENIED) R.string.readonly_denied else R.string.readonly_ended),
+            style = Teskatl.type.body, color = c.onSurfaceVariant,
+        )
+    }
+}
+
+// Le fil, ancré en bas : il suit les nouveaux événements tant que
+// l'utilisateur n'a pas remonté l'historique (F07-07, F07-08).
+@Composable
+private fun TimelineList(state: ConversationUiState, composer: ComposerModel, agent: String, autoLimit: Long, actions: ConversationActions) {
+    val session = state.session ?: return
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val atBottom by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 48 } }
+    var seen by remember { mutableIntStateOf(state.timeline.items.size) }
+    LaunchedEffect(state.timeline.lastSeq, atBottom) {
+        if (atBottom) {
+            seen = state.timeline.items.size
+            list.scrollToItem(0)
+        }
+    }
+    val items = state.timeline.items
+    val details = session.can(Capability.TOOL_DETAILS)
+    val stale = composer.link == Link.RECONNECTING || composer.link == Link.OFFLINE || composer.link == Link.UNREACHABLE
+    val offline = composer.link != Link.OK
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize(), state = list, reverseLayout = true,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
+        ) {
+            if (composer.link == Link.RECONNECTING && state.timeline.lastEventAt != null) {
+                item(key = "stale") { StaleView(state.timeline.lastEventAt) }
+            }
+            items(items.asReversed(), key = { it.key }) { item ->
+                when (item) {
+                    is TimelineItem.UserMessage -> UserMessageView(item, offline, actions.editFailed, actions.retry)
+                    is TimelineItem.AgentMessage -> AgentMessageView(item, agent, actions.copied)
+                    is TimelineItem.Tool -> ToolCallCard(
+                        item.call, item.approval, details, stale && item.call.endedAt == null,
+                    ) { actions.toolDetail(item.call.id) }
+                    is TimelineItem.ApprovalDecided -> ApprovalDecidedCard(item.request)
+                    is TimelineItem.File -> FileEntry(
+                        item.transfer, autoLimit, inCard = true, timeLabel = null,
+                        onOpen = { actions.openFile(item.transfer) }, onShare = { actions.shareFile(item.transfer) },
+                        onDownload = { actions.download(item.transfer) }, onCancel = { actions.cancelTransfer(item.transfer) }, onDelete = null,
+                    )
+                    is TimelineItem.TurnEnd -> TurnEndView(item)
+                    is TimelineItem.Gap -> GapView(item)
+                    is TimelineItem.AgentDisconnected -> AgentDisconnectedView(item)
+                    is TimelineItem.SessionEnded -> SessionEndedView(item)
+                    is TimelineItem.Linked -> Unit
+                }
+            }
+            if (!session.can(Capability.HISTORY)) item(key = "history-start") { HistoryStartView() }
+        }
+        val fresh = state.timeline.items.size - seen
+        if (!atBottom && fresh > 0) {
+            NewEventsPill(fresh, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) {
+                scope.launch { list.animateScrollToItem(0) }
+            }
+        } else if (!atBottom) {
+            IconBtn(
+                TkIcons.ArrowDown, stringResource(R.string.jump_to_latest), { scope.launch { list.animateScrollToItem(0) } },
+                Modifier.align(Alignment.BottomEnd).padding(12.dp), container = Teskatl.colors.surfaceContainerHigh,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NewEventsPill(count: Int, modifier: Modifier, onClick: () -> Unit) {
+    val c = Teskatl.colors
+    Row(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(c.primaryContainer)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(TkIcons.ArrowDown, null, Modifier.size(18.dp), tint = c.onPrimaryContainer)
+        Text(org.teskatl.app.ui.plural(R.plurals.new_events, count), style = Teskatl.type.button, color = c.onPrimaryContainer)
+    }
+}
+
+@Composable
+private fun Snack(m: UiMessage, onDismiss: () -> Unit, modifier: Modifier) {
+    val c = Teskatl.colors
+    val text = when (m) {
+        UiMessage.Copied -> stringResource(R.string.copied)
+        is UiMessage.Error -> m.reason
+        is UiMessage.LateDecision -> stringResource(R.string.late_decision, lateReason(m.effective, m.decider))
+    }
+    Row(
+        modifier
+            .padding(12.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(c.inverseSurface)
+            .padding(start = 16.dp, end = 4.dp)
+            .heightIn(min = 48.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = Teskatl.type.body, color = c.inverseOnSurface, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
+        TextAction(stringResource(R.string.action_ok), onDismiss, color = c.primaryContainer)
+    }
+}
+
+@Composable
+private fun lateReason(state: ApprovalState, decider: org.teskatl.app.model.Decider?): String {
+    val who = deciderText(decider)
+    return when (state) {
+        ApprovalState.ACCEPTED -> stringResource(R.string.late_accepted, who)
+        ApprovalState.REFUSED -> stringResource(R.string.late_refused, who)
+        ApprovalState.EXPIRED -> stringResource(R.string.late_expired)
+        else -> stringResource(R.string.late_cancelled)
+    }
+}
+
+// Bandeau épinglé d'une demande d'approbation (F11-03).
+@Composable
+fun ApprovalBanner(r: ApprovalRequest, deciding: Boolean, actions: ConversationActions) {
+    val c = Teskatl.colors
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        Modifier
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(c.attentionContainer)
+            .border(1.dp, c.attention, shape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(TkIcons.Warning, null, Modifier.size(20.dp), tint = c.onAttentionContainer)
+            Text(
+                stringResource(R.string.state_approval), style = Teskatl.type.body.copy(fontWeight = FontWeight.Bold),
+                color = c.onAttentionContainer, modifier = Modifier.weight(1f),
+            )
+            r.deadline?.let { d ->
+                val left = Duration.between(LocalNow.current, d).coerceAtLeast(Duration.ZERO)
+                Icon(TkIcons.Clock, null, Modifier.size(14.dp), tint = c.onAttentionContainer)
+                Text(stringResource(R.string.expires_in, countdown(left)), style = Teskatl.type.label, color = c.onAttentionContainer)
+            }
+        }
+        Text(
+            buildAnnotatedString {
+                append(stringResource(R.string.approval_tool_prefix) + " ")
+                withStyle(SpanStyle(fontFamily = Mono, fontWeight = FontWeight.Bold)) { append(r.toolName) }
+                r.workingDirectory?.let {
+                    append(", " + stringResource(R.string.approval_tool_in) + " ")
+                    withStyle(SpanStyle(fontFamily = Mono)) { append(it) }
+                }
+            },
+            style = Teskatl.type.label, color = c.onAttentionContainer,
+        )
+        Text(
+            r.summary, style = Teskatl.type.code, color = c.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.surface).padding(horizontal = 12.dp, vertical = 10.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(
+                stringResource(R.string.action_refuse), { actions.decide(ApprovalDecision.REFUSE) }, Modifier.weight(1f),
+                BtnKind.ON_ATTENTION_OUTLINED, TkIcons.Close, enabled = !deciding,
+            )
+            PillButton(
+                stringResource(R.string.action_accept), { actions.decide(ApprovalDecision.ACCEPT) }, Modifier.weight(1f),
+                icon = TkIcons.Check, enabled = !deciding,
+            )
+        }
+        TextAction(stringResource(R.string.approval_all_args), { actions.approvalDetail(r) }, TkIcons.ChevronRight, color = c.onAttentionContainer)
+    }
+}
+
+// --- Saisie ---------------------------------------------------------------
+
+@Composable
+private fun Composer(state: ConversationUiState, m: ComposerModel, machineName: String, actions: ConversationActions) {
+    val c = Teskatl.colors
+    val session = state.session ?: return
+    Column(
+        Modifier.fillMaxWidth().background(c.surface).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DestinationLine(machineName, session.displayName)
+        if (m.showModeSelector) {
+            ModeSelector(m.modes, m.mode, actions.choose)
+            Hint(stringResource(if (m.mode == DeliveryMode.STEER) R.string.mode_steer_help else R.string.mode_follow_up_help))
+        } else if (m.singleMode != null) {
+            val title = stringResource(if (m.singleMode == DeliveryMode.STEER) R.string.mode_steer_only else R.string.mode_follow_up_only)
+            val body = stringResource(if (m.singleMode == DeliveryMode.STEER) R.string.mode_steer_only_help else R.string.mode_follow_up_only_help)
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = c.onSurface)) { append(title) }
+                    append(" $body")
+                },
+                style = Teskatl.type.label, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        when (m.link) {
+            Link.OFFLINE -> Hint(stringResource(R.string.hint_offline))
+            Link.RECONNECTING -> Hint(stringResource(R.string.hint_reconnecting))
+            Link.UNREACHABLE -> Hint(stringResource(R.string.hint_unreachable))
+            Link.UNAVAILABLE -> Hint(stringResource(R.string.hint_unavailable))
+            else -> Unit
+        }
+        if (m.noTurnInstruction) Hint(stringResource(R.string.hint_no_turn_instruction))
+        if (state.attachments.isNotEmpty()) {
+            if (state.attachments.any { it.state != TransferState.VERIFIED && it.state != TransferState.FAILED }) {
+                Hint(stringResource(R.string.hint_attachments))
+            }
+            state.attachments.forEach { AttachmentRow(it, actions.removeAttachment) }
+        }
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (m.canAttach) IconBtn(TkIcons.Attach, stringResource(R.string.attach_file), actions.attach, tint = c.onSurfaceVariant)
+            val placeholder = stringResource(if (m.approvalPending) R.string.input_placeholder_pending else R.string.input_placeholder)
+            BasicTextField(
+                state.text, actions.edit,
+                textStyle = Teskatl.type.message.copy(color = c.onSurface),
+                cursorBrush = SolidColor(c.primary),
+                maxLines = 6,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(c.surfaceContainerHigh)
+                    .padding(horizontal = 16.dp, vertical = 13.dp)
+                    .semantics { contentDescription = placeholder },
+                decorationBox = { inner ->
+                    Box {
+                        if (state.text.isEmpty()) Text(placeholder, style = Teskatl.type.message, color = c.onSurfaceVariant)
+                        inner()
+                    }
+                },
+            )
+            if (m.showInterrupt) {
+                if (state.interruptPending) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        Icon(TkIcons.Spinner, stringResource(R.string.interrupt_pending), Modifier.size(22.dp), tint = c.error)
+                    }
+                } else {
+                    IconBtn(TkIcons.Stop, stringResource(R.string.interrupt_turn), actions.interrupt, tint = c.error, border = c.error)
+                }
+            }
+            if (m.showSend) {
+                val (icon, label) = when (m.sendKind) {
+                    SendKind.QUEUE -> TkIcons.Queue to stringResource(R.string.send_queue)
+                    SendKind.STEER -> TkIcons.Steer to stringResource(R.string.mode_steer)
+                    SendKind.FOLLOW_UP -> TkIcons.Send to stringResource(R.string.mode_follow_up)
+                    SendKind.SEND -> TkIcons.Send to stringResource(R.string.send)
+                }
+                IconBtn(
+                    icon, label, actions.send, tint = c.onPrimary,
+                    container = if (m.canSend) c.primary else c.primary.copy(alpha = 0.38f), enabled = m.canSend,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, style = Teskatl.type.label, color = Teskatl.colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+}
+
+// « Vers Station de travail › atlas-api », visible avant tout envoi (F08-02).
+@Composable
+fun DestinationLine(machine: String, session: String) {
+    val c = Teskatl.colors
+    val desc = stringResource(R.string.cd_destination, machine, session)
+    Row(
+        Modifier.padding(horizontal = 4.dp).semantics(mergeDescendants = true) { contentDescription = desc },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(TkIcons.ArrowRight, null, Modifier.size(14.dp), tint = c.onSurfaceVariant)
+        Text(stringResource(R.string.destination_to), style = Teskatl.type.label, color = c.onSurfaceVariant)
+        Text(
+            machine, style = Teskatl.type.labelStrong, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Icon(TkIcons.ChevronRight, null, Modifier.size(14.dp), tint = c.onSurfaceVariant)
+        Text(session, style = Teskatl.type.label.copy(fontFamily = Mono), color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ModeSelector(modes: List<DeliveryMode>, selected: DeliveryMode, onSelect: (DeliveryMode) -> Unit) {
+    val labels = mapOf(DeliveryMode.STEER to stringResource(R.string.mode_steer), DeliveryMode.FOLLOW_UP to stringResource(R.string.mode_follow_up))
+    org.teskatl.app.ui.Segmented(modes.map { it to labels.getValue(it) }, selected, onSelect)
+}
+
+@Composable
+private fun AttachmentRow(t: Transfer, onRemove: (String) -> Unit) {
+    val c = Teskatl.colors
+    val failed = t.state == TransferState.FAILED
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.surfaceContainer)
+            .then(if (failed) Modifier.border(1.dp, c.error, RoundedCornerShape(12.dp)) else Modifier)
+            .padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(transferIcon(t), null, Modifier.size(20.dp), tint = if (failed) c.error else c.onSurfaceVariant)
+        Column(Modifier.weight(1f).padding(vertical = 6.dp).semantics(mergeDescendants = true) {}) {
+            Text(
+                buildAnnotatedString {
+                    append(t.name)
+                    withStyle(SpanStyle(color = c.onSurfaceVariant)) { append(" · ${fileSize(t.size)}") }
+                },
+                style = Teskatl.type.code, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            val (icon, label, color) = when (t.state) {
+                TransferState.VERIFIED -> Triple(TkIcons.Check, stringResource(R.string.attachment_verified), c.primary)
+                TransferState.FAILED -> Triple(TkIcons.Warning, t.failure ?: stringResource(R.string.file_failed), c.error)
+                else -> Triple(TkIcons.Spinner, stringResource(R.string.attachment_sending, (t.progress * 100).toInt()), c.onSurfaceVariant)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(icon, null, Modifier.size(14.dp), tint = color)
+                Text(label, style = Teskatl.type.label, color = color)
+            }
+            if (t.state == TransferState.IN_PROGRESS) ProgressBar(t.progress, Modifier.padding(top = 4.dp))
+        }
+        IconBtn(TkIcons.Close, stringResource(R.string.attachment_remove, t.name), { onRemove(t.id) }, tint = c.onSurfaceVariant)
+    }
+}

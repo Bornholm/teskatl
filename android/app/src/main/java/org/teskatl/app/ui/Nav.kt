@@ -1,0 +1,143 @@
+package org.teskatl.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import java.time.Instant
+import kotlinx.coroutines.delay
+import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.model.AttachmentSource
+import org.teskatl.app.model.SessionRef
+import org.teskatl.app.ui.approval.ApprovalDetailRoute
+import org.teskatl.app.ui.conversation.ConversationRoute
+import org.teskatl.app.ui.conversation.ToolDetailRoute
+import org.teskatl.app.ui.files.FilesRoute
+import org.teskatl.app.ui.machines.AccessDeniedRoute
+import org.teskatl.app.ui.machines.MachinesRoute
+import org.teskatl.app.ui.pairing.PairingRoute
+import org.teskatl.app.ui.queue.QueueRoute
+import org.teskatl.app.ui.sessions.SessionsRoute
+import org.teskatl.app.ui.settings.MachineSettingsRoute
+import org.teskatl.app.ui.settings.SettingsRoute
+import org.teskatl.app.ui.share.ShareRoute
+import org.teskatl.app.ui.theme.Teskatl
+
+// Écrans de l'application (12.3) :
+//
+//   Machines ──► Sessions ──► Conversation ──► Détail d'un appel d'outil
+//      │             │              ├────────► Approbation
+//      │             │              └────────► Fichiers de la session
+//      ├──► Appairage
+//      └──► Réglages ──► File d'envoi, Réglages d'une machine
+//   Bandeau hors ligne ──► File d'envoi
+sealed interface Screen {
+    data object Machines : Screen
+    data class Pairing(val qrPayload: String? = null) : Screen
+    data class Sessions(val machineId: String) : Screen
+    data class AccessDenied(val machineId: String) : Screen
+    data class Conversation(val ref: SessionRef, val attachments: List<AttachmentSource> = emptyList()) : Screen
+    data class ToolDetail(val ref: SessionRef, val callId: String) : Screen
+    data class Approval(val ref: SessionRef, val approvalId: String) : Screen
+    data class Files(val ref: SessionRef) : Screen
+    data object Queue : Screen
+    data object Settings : Screen
+    data class MachineSettings(val machineId: String) : Screen
+    data class Share(val sources: List<AttachmentSource>) : Screen
+}
+
+// Une entrée de la pile : un écran et ses ViewModels, libérés au retour.
+class Entry(val screen: Screen, val id: Long) : ViewModelStoreOwner {
+    override val viewModelStore = ViewModelStore()
+}
+
+class Navigator(start: Screen) {
+    private var ids = 0L
+    val stack = mutableStateListOf(Entry(start, ids++))
+    val top get() = stack.last()
+
+    fun push(s: Screen) {
+        stack.add(Entry(s, ids++))
+    }
+
+    fun pop(): Boolean {
+        if (stack.size <= 1) return false
+        stack.removeAt(stack.lastIndex).viewModelStore.clear()
+        return true
+    }
+
+    fun popToRoot() {
+        while (stack.size > 1) stack.removeAt(stack.lastIndex).viewModelStore.clear()
+    }
+
+    // Remplace l'écran du dessus, par exemple au terme de l'appairage.
+    fun replace(s: Screen) {
+        stack.removeAt(stack.lastIndex).viewModelStore.clear()
+        stack.add(Entry(s, ids++))
+    }
+
+    // Ouvre une conversation avec sa machine en dessous : le retour mène à
+    // la liste des sessions de sa machine (12.3), comme depuis une
+    // notification ou un partage.
+    fun openConversation(ref: SessionRef, attachments: List<AttachmentSource> = emptyList()) {
+        while (stack.size > 1) stack.removeAt(stack.lastIndex).viewModelStore.clear()
+        push(Screen.Sessions(ref.machineId))
+        push(Screen.Conversation(ref, attachments))
+    }
+}
+
+@Composable
+fun TeskatlApp(repo: TeskatlRepository, nav: Navigator, fixedNow: Instant? = null) {
+    var now by androidx.compose.runtime.remember { mutableStateOf(fixedNow ?: Instant.now()) }
+    if (fixedNow == null) {
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(1000)
+                now = Instant.now()
+            }
+        }
+    }
+    BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
+    val holder = rememberSaveableStateHolder()
+    val entry = nav.top
+    CompositionLocalProvider(LocalNow provides now) {
+        Box(Modifier.fillMaxSize().background(Teskatl.colors.surface).safeDrawingPadding()) {
+            holder.SaveableStateProvider(entry.id) {
+                CompositionLocalProvider(LocalViewModelStoreOwner provides entry) {
+                    Route(entry.screen, repo, nav)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Route(screen: Screen, repo: TeskatlRepository, nav: Navigator) {
+    when (screen) {
+        Screen.Machines -> MachinesRoute(repo, nav)
+        is Screen.Pairing -> PairingRoute(repo, nav, screen.qrPayload)
+        is Screen.Sessions -> SessionsRoute(repo, nav, screen.machineId)
+        is Screen.AccessDenied -> AccessDeniedRoute(repo, nav, screen.machineId)
+        is Screen.Conversation -> ConversationRoute(repo, nav, screen.ref, screen.attachments)
+        is Screen.ToolDetail -> ToolDetailRoute(repo, nav, screen.ref, screen.callId)
+        is Screen.Approval -> ApprovalDetailRoute(repo, nav, screen.ref, screen.approvalId)
+        is Screen.Files -> FilesRoute(repo, nav, screen.ref)
+        Screen.Queue -> QueueRoute(repo, nav)
+        Screen.Settings -> SettingsRoute(repo, nav)
+        is Screen.MachineSettings -> MachineSettingsRoute(repo, nav, screen.machineId)
+        is Screen.Share -> ShareRoute(repo, nav, screen.sources)
+    }
+}

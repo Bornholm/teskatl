@@ -1,0 +1,355 @@
+package org.teskatl.app.ui.conversation
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import org.teskatl.app.conversation.Timeline
+import org.teskatl.app.conversation.TimelineBuilder
+import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.model.ApprovalDecision
+import org.teskatl.app.model.ApprovalReplyResult
+import org.teskatl.app.model.ApprovalState
+import org.teskatl.app.model.AttachmentSource
+import org.teskatl.app.model.Capability
+import org.teskatl.app.model.CommandState
+import org.teskatl.app.model.ConnectionState
+import org.teskatl.app.model.Decider
+import org.teskatl.app.model.DeliveryMode
+import org.teskatl.app.model.InterruptResult
+import org.teskatl.app.model.Machine
+import org.teskatl.app.model.NetworkState
+import org.teskatl.app.model.OutgoingCommand
+import org.teskatl.app.model.Session
+import org.teskatl.app.model.SessionRef
+import org.teskatl.app.model.SessionState
+import org.teskatl.app.model.Transfer
+import org.teskatl.app.model.TransferState
+
+// État du lien entre le téléphone et la session, du point de vue de la
+// saisie.
+enum class Link { OK, OFFLINE, RECONNECTING, UNREACHABLE, UNAVAILABLE, ENDED, DENIED }
+
+enum class SendKind { SEND, STEER, FOLLOW_UP, QUEUE }
+
+// Ce que la zone de saisie montre, calculé sans Compose pour être testé.
+data class ComposerModel(
+    val link: Link,
+    // Saisie remplacée par une mention de lecture seule.
+    val readOnly: Boolean,
+    val turnActive: Boolean,
+    // Modes proposés pendant un tour, parmi ceux que la session déclare.
+    val modes: List<DeliveryMode>,
+    val showModeSelector: Boolean,
+    // Mode unique, expliqué sans sélecteur (session à une seule capacité).
+    val singleMode: DeliveryMode?,
+    val mode: DeliveryMode,
+    val showSend: Boolean,
+    val canSend: Boolean,
+    val sendKind: SendKind,
+    val showInterrupt: Boolean,
+    val canAttach: Boolean,
+    val approvalPending: Boolean,
+    // Pendant un tour, la session n'accepte aucune instruction.
+    val noTurnInstruction: Boolean,
+)
+
+fun composerModel(
+    session: Session,
+    machine: Machine?,
+    network: NetworkState,
+    timeline: Timeline,
+    text: String,
+    chosen: DeliveryMode?,
+    attachments: List<Transfer>,
+): ComposerModel {
+    val link = when {
+        machine?.connection == ConnectionState.ACCESS_DENIED -> Link.DENIED
+        session.state == SessionState.ENDED -> Link.ENDED
+        network == NetworkState.OFFLINE -> Link.OFFLINE
+        machine?.connection == ConnectionState.RECONNECTING -> Link.RECONNECTING
+        machine == null || machine.connection == ConnectionState.UNREACHABLE -> Link.UNREACHABLE
+        session.state == SessionState.UNAVAILABLE -> Link.UNAVAILABLE
+        else -> Link.OK
+    }
+    val readOnly = link == Link.ENDED || link == Link.DENIED
+    val turnActive = session.state == SessionState.RUNNING || session.state == SessionState.AWAITING_APPROVAL || timeline.currentTurn != null
+    val approvalPending = timeline.pendingApproval != null && session.can(Capability.APPROVALS)
+    val modes = buildList {
+        if (session.can(Capability.STEER)) add(DeliveryMode.STEER)
+        if (session.can(Capability.FOLLOW_UP)) add(DeliveryMode.FOLLOW_UP)
+    }
+    val hasContent = text.isNotBlank() || attachments.any { it.state != TransferState.FAILED }
+    val live = link == Link.OK
+    val duringTurn = live && turnActive
+    val mode = when {
+        !duringTurn -> DeliveryMode.STANDARD
+        chosen != null && chosen in modes -> chosen
+        else -> modes.firstOrNull() ?: DeliveryMode.STANDARD
+    }
+    val noTurnInstruction = duringTurn && modes.isEmpty()
+    val showSend = when {
+        readOnly -> false
+        !live -> true
+        approvalPending -> false
+        duringTurn -> hasContent && modes.isNotEmpty()
+        else -> true
+    }
+    val kind = when {
+        !live -> SendKind.QUEUE
+        mode == DeliveryMode.STEER -> SendKind.STEER
+        mode == DeliveryMode.FOLLOW_UP -> SendKind.FOLLOW_UP
+        else -> SendKind.SEND
+    }
+    return ComposerModel(
+        link = link,
+        readOnly = readOnly,
+        turnActive = turnActive,
+        modes = modes,
+        showModeSelector = duringTurn && !approvalPending && hasContent && modes.size >= 2,
+        singleMode = if (duringTurn && !approvalPending && hasContent && modes.size == 1) modes.first() else null,
+        mode = mode,
+        showSend = showSend,
+        canSend = showSend && hasContent,
+        sendKind = kind,
+        showInterrupt = live && turnActive && session.can(Capability.CANCEL),
+        canAttach = !readOnly && session.can(Capability.FILE_UPLOAD) && link != Link.UNAVAILABLE,
+        approvalPending = approvalPending && live,
+        noTurnInstruction = noTurnInstruction && !approvalPending,
+    )
+}
+
+// Message temporaire affiché en bas de la conversation.
+sealed interface UiMessage {
+    data class LateDecision(val effective: ApprovalState, val decider: Decider?) : UiMessage
+    data class Error(val reason: String) : UiMessage
+    data object Copied : UiMessage
+}
+
+data class ConversationUiState(
+    val loaded: Boolean = false,
+    val session: Session? = null,
+    val machine: Machine? = null,
+    val network: NetworkState = NetworkState.ONLINE,
+    val timeline: Timeline = Timeline(emptyList(), 0, null, null, null),
+    val text: String = "",
+    val chosenMode: DeliveryMode? = null,
+    val attachments: List<Transfer> = emptyList(),
+    val interruptPending: Boolean = false,
+    val deciding: Boolean = false,
+    val message: UiMessage? = null,
+    val queued: Int = 0,
+    val notificationsMuted: Boolean = false,
+) {
+    val composer: ComposerModel?
+        get() = session?.let { composerModel(it, machine, network, timeline, text, chosenMode, attachments) }
+}
+
+// TimelineSource replie les événements d'une session en fil, à mesure qu'ils
+// arrivent, en y joignant les commandes et les transferts.
+class TimelineSource(repo: TeskatlRepository, ref: SessionRef, scope: CoroutineScope) {
+    private val builder = TimelineBuilder()
+    private val version = MutableStateFlow(0L)
+
+    init {
+        scope.launch {
+            repo.events(ref, 0).collect {
+                builder.apply(it)
+                version.value = builder.lastSeq
+            }
+        }
+    }
+
+    val timeline: StateFlow<Timeline> = combine(version, repo.commands(ref), repo.transfers(ref)) { _, commands, transfers ->
+        builder.build(commands, transfers)
+    }.stateIn(scope, SharingStarted.Eagerly, Timeline(emptyList(), 0, null, null, null))
+}
+
+@OptIn(FlowPreview::class)
+class ConversationViewModel(
+    private val repo: TeskatlRepository,
+    private val ref: SessionRef,
+    initialAttachments: List<AttachmentSource> = emptyList(),
+    private val newId: () -> String = { UUID.randomUUID().toString() },
+) : ViewModel() {
+    private val source = TimelineSource(repo, ref, viewModelScope)
+    private val text = MutableStateFlow("")
+    private val mode = MutableStateFlow<DeliveryMode?>(null)
+    private val attachmentIds = MutableStateFlow<List<String>>(emptyList())
+    private val interruptTurn = MutableStateFlow<String?>(null)
+    private val deciding = MutableStateFlow(false)
+    private val message = MutableStateFlow<UiMessage?>(null)
+    private val draftLoaded = MutableStateFlow(false)
+
+    // Clé d'idempotence de l'instruction en cours de rédaction (F08-14).
+    private var commandId = newId()
+    private var sending = false
+    private var messageJob: Job? = null
+
+    private val context = combine(repo.session(ref), repo.machine(ref.machineId), repo.network, repo.outbox, repo.settings) { s, m, n, o, st ->
+        Context(s, m, n, o.size, ref in st.mutedSessions)
+    }
+
+    private data class Context(val session: Session?, val machine: Machine?, val network: NetworkState, val queued: Int, val muted: Boolean)
+
+    private data class Local(val text: String, val mode: DeliveryMode?, val attachments: List<String>, val interrupt: String?, val deciding: Boolean, val message: UiMessage?)
+
+    private val local = combine(text, mode, attachmentIds, interruptTurn, deciding) { t, m, a, i, d -> Local(t, m, a, i, d, null) }
+        .combine(message) { l, msg -> l.copy(message = msg) }
+
+    val state: StateFlow<ConversationUiState> = combine(context, source.timeline, local, repo.transfers(ref), draftLoaded) { ctx, tl, l, transfers, loaded ->
+        val byId = transfers.associateBy { it.id }
+        ConversationUiState(
+            loaded = loaded && ctx.session != null,
+            session = ctx.session,
+            machine = ctx.machine,
+            network = ctx.network,
+            timeline = tl,
+            text = l.text,
+            chosenMode = l.mode,
+            attachments = l.attachments.mapNotNull { byId[it] },
+            interruptPending = l.interrupt != null && tl.currentTurn == l.interrupt,
+            deciding = l.deciding,
+            message = l.message,
+            queued = ctx.queued,
+            notificationsMuted = ctx.muted,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ConversationUiState())
+
+    init {
+        viewModelScope.launch {
+            text.value = repo.draft(ref).first()
+            draftLoaded.value = true
+            text.drop(1).debounce(400).collect { repo.saveDraft(ref, it) }
+        }
+        viewModelScope.launch { repo.setVisibleSession(ref) }
+        initialAttachments.forEach { attach(it) }
+    }
+
+    fun edit(value: String) {
+        text.value = value
+    }
+
+    fun choose(m: DeliveryMode) {
+        mode.value = m
+    }
+
+    fun attach(source: AttachmentSource) {
+        viewModelScope.launch {
+            val t = repo.attach(ref, source)
+            attachmentIds.value = attachmentIds.value + t.id
+        }
+    }
+
+    fun removeAttachment(id: String) {
+        attachmentIds.value = attachmentIds.value - id
+        viewModelScope.launch { repo.removeAttachment(id) }
+    }
+
+    // Envoie l'instruction en un bloc, ou la met en file. Une double
+    // activation ne crée qu'une commande : même clé, envoi déjà parti.
+    fun send() {
+        val s = state.value
+        val composer = s.composer ?: return
+        if (!composer.canSend || sending) return
+        sending = true
+        val id = commandId
+        val usable = s.attachments.filter { it.state != TransferState.FAILED }.map { it.id }
+        val target = if (composer.mode == DeliveryMode.STEER) s.timeline.currentTurn else null
+        val mode = if (composer.sendKind == SendKind.QUEUE) DeliveryMode.STANDARD else composer.mode
+        viewModelScope.launch {
+            try {
+                repo.sendInstruction(ref, id, s.text.trimEnd(), mode, target, usable)
+                commandId = newId()
+                text.value = ""
+                attachmentIds.value = emptyList()
+                repo.saveDraft(ref, "")
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    fun interrupt() {
+        val turn = state.value.timeline.currentTurn ?: return
+        interruptTurn.value = turn
+        viewModelScope.launch {
+            when (val r = repo.interrupt(ref, turn)) {
+                InterruptResult.Requested -> Unit
+                is InterruptResult.Refused -> {
+                    interruptTurn.value = null
+                    show(UiMessage.Error(r.reason))
+                }
+            }
+        }
+    }
+
+    fun decide(decision: ApprovalDecision) {
+        val approval = state.value.timeline.pendingApproval ?: return
+        if (deciding.value) return
+        deciding.value = true
+        viewModelScope.launch {
+            try {
+                when (val r = repo.replyApproval(ref.machineId, approval.id, decision)) {
+                    is ApprovalReplyResult.Applied -> Unit
+                    is ApprovalReplyResult.Rejected -> show(UiMessage.LateDecision(r.effective, r.decider))
+                    is ApprovalReplyResult.Failed -> show(UiMessage.Error(r.reason))
+                }
+            } finally {
+                deciding.value = false
+            }
+        }
+    }
+
+    // Reprend le texte d'une commande en échec dans la saisie.
+    fun editFailed(command: OutgoingCommand) {
+        text.value = command.text
+        viewModelScope.launch { repo.deleteCommand(command.id) }
+    }
+
+    fun retry(command: OutgoingCommand) {
+        if (command.state != CommandState.FAILED) return
+        viewModelScope.launch { repo.retryCommand(command.id) }
+    }
+
+    fun toggleNotifications() {
+        viewModelScope.launch {
+            repo.updateSettings { s ->
+                s.copy(mutedSessions = if (ref in s.mutedSessions) s.mutedSessions - ref else s.mutedSessions + ref)
+            }
+        }
+    }
+
+    fun show(m: UiMessage) {
+        message.value = m
+        messageJob?.cancel()
+        messageJob = viewModelScope.launch {
+            delay(5000)
+            message.value = null
+        }
+    }
+
+    fun dismissMessage() {
+        message.value = null
+    }
+}
+
+// Détail d'un appel d'outil et détail d'une approbation : même source.
+class TimelineViewModel(repo: TeskatlRepository, ref: SessionRef) : ViewModel() {
+    private val source = TimelineSource(repo, ref, viewModelScope)
+    val timeline: StateFlow<Timeline> = source.timeline
+    val session = repo.session(ref).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val machine = repo.machine(ref.machineId).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+}

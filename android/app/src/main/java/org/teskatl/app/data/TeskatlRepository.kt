@@ -1,0 +1,220 @@
+package org.teskatl.app.data
+
+import java.io.File
+import kotlinx.coroutines.flow.Flow
+import org.teskatl.app.model.ApprovalDecision
+import org.teskatl.app.model.ApprovalReplyResult
+import org.teskatl.app.model.ApprovalRequest
+import org.teskatl.app.model.AttachmentSource
+import org.teskatl.app.model.DeliveryMode
+import org.teskatl.app.model.DeviceIdentity
+import org.teskatl.app.model.InterruptResult
+import org.teskatl.app.model.Machine
+import org.teskatl.app.model.NetworkState
+import org.teskatl.app.model.OutgoingCommand
+import org.teskatl.app.model.PairingInput
+import org.teskatl.app.model.PairingProgress
+import org.teskatl.app.model.Session
+import org.teskatl.app.model.SessionEvent
+import org.teskatl.app.model.SessionRef
+import org.teskatl.app.model.Settings
+import org.teskatl.app.model.StorageUsage
+import org.teskatl.app.model.Transfer
+
+/**
+ * Contrat entre l'interface et le cœur mobile.
+ *
+ * Cette interface décrit tout ce que l'interface attend de la façade
+ * gomobile (phase 7 du plan) : machines et connexions, appairage, sessions,
+ * journal d'événements avec curseur, commandes, approbations, fichiers, file
+ * d'envoi, réglages. La façade réelle l'implémentera en adaptant ses appels
+ * JSON et son interface de rappel ; [FakeTeskatlRepository] en est une mise en
+ * œuvre de démonstration, sans réseau.
+ *
+ * Règles communes :
+ * - Les flux ([Flow]) émettent immédiatement leur valeur courante, puis
+ *   chaque changement. Ils restent valides hors ligne : ils servent alors
+ *   les données en cache (F-13).
+ * - Les fonctions suspendues ne lèvent pas d'exception pour un refus
+ *   fonctionnel : le résultat le décrit. Une exception signale une panne.
+ * - Rien ici ne dépend d'un agent : l'agent d'une session et ses capacités
+ *   sont des données (PF-09).
+ */
+interface TeskatlRepository {
+
+    // --- Machines (F-03, F-19) ---------------------------------------------
+
+    /** Machines appairées, avec leur état de connexion, dans l'ordre d'appairage. */
+    val machines: Flow<List<Machine>>
+
+    /** État du réseau du téléphone. Hors ligne, les envois partent en file. */
+    val network: Flow<NetworkState>
+
+    /** Une machine, ou null si elle a été oubliée. */
+    fun machine(machineId: String): Flow<Machine?>
+
+    /** Demande une tentative de connexion immédiate (F03-07). */
+    suspend fun reconnect(machineId: String)
+
+    /** Change le nom local, sans toucher à l'identité réseau (F03-06). */
+    suspend fun renameMachine(machineId: String, name: String)
+
+    /**
+     * Retire la machine et ses données locales : historique, fichiers reçus,
+     * instructions en file (F03-10). Si [requestRevocation] est vrai, demande
+     * aussi à la machine de révoquer ce téléphone ; le résultat indique si la
+     * machine l'a confirmé (F-04, « oubli » et « révocation » distincts).
+     */
+    suspend fun forgetMachine(machineId: String, requestRevocation: Boolean): RevocationResult
+
+    /** Demande à la machine de retirer l'autorisation de ce téléphone. */
+    suspend fun requestRevocation(machineId: String): RevocationResult
+
+    /** Coupe ou rétablit les notifications d'une machine (F16-11). */
+    suspend fun setMachineNotifications(machineId: String, enabled: Boolean)
+
+    // --- Appairage (F-02) --------------------------------------------------
+
+    /**
+     * Lance une tentative d'appairage et en suit la progression. Le flux se
+     * termine sur un état final : réussite, tentative échouée (le même code
+     * reste utilisable, avec le nombre de tentatives restantes), tentatives
+     * épuisées, code expiré, machine déjà appairée ou annulation. Aucun accès
+     * n'est accordé avant [PairingProgress.Succeeded].
+     */
+    fun pair(input: PairingInput): Flow<PairingProgress>
+
+    /** Abandonne la tentative en cours, avant sa confirmation (F02-06). */
+    suspend fun cancelPairing()
+
+    /** Fixe le nom local d'une machine qui vient d'être appairée (F02-11). */
+    suspend fun finishPairing(machineId: String, localName: String)
+
+    // --- Sessions (F-06, F-20) ---------------------------------------------
+
+    /** Sessions connues d'une machine, actives et terminées, à jour en direct. */
+    fun sessions(machineId: String): Flow<List<Session>>
+
+    /** Une session, ou null si elle est inconnue. */
+    fun session(ref: SessionRef): Flow<Session?>
+
+    /**
+     * Événements d'une session dont le numéro de séquence est strictement
+     * supérieur à [afterSeq] : d'abord l'historique local et le rattrapage
+     * auprès de la machine, puis le direct (CE-11). Un événement n'est émis
+     * qu'une fois par collecte. Si la machine ne conserve plus une partie du
+     * journal, un [SessionEvent.HistoryGap] marque la lacune (CE-12). Les types
+     * d'événements inconnus arrivent en [SessionEvent.Unknown].
+     */
+    fun events(ref: SessionRef, afterSeq: Long = 0): Flow<SessionEvent>
+
+    /** Demandes d'approbation en attente, toutes machines confondues (notifications). */
+    val pendingApprovals: Flow<List<ApprovalRequest>>
+
+    // --- Commandes (F-08, F-09, F-11, F-13) ---------------------------------
+
+    /**
+     * Envoie une instruction à une session, ou la met en file si la machine
+     * ou la session n'est pas joignable. [commandId] est la clé
+     * d'idempotence : un second appel avec la même clé ne crée rien
+     * (F08-14). [attachments] sont des transferts vers l'agent déjà lancés
+     * par [attach] ; l'instruction n'est remise qu'après leur vérification
+     * (F14-11). L'état de la commande se suit par [commands].
+     */
+    suspend fun sendInstruction(
+        ref: SessionRef,
+        commandId: String,
+        text: String,
+        mode: DeliveryMode,
+        targetTurn: String?,
+        attachments: List<String>,
+    ): OutgoingCommand
+
+    /** Commandes sortantes d'une session émises depuis ce téléphone, avec leur état (10.3). */
+    fun commands(ref: SessionRef): Flow<List<OutgoingCommand>>
+
+    /** File d'envoi : commandes en attente de transmission, toutes machines (F13-08). */
+    val outbox: Flow<List<OutgoingCommand>>
+
+    /** Supprime une commande encore non transmise (F13-07). */
+    suspend fun deleteCommand(commandId: String)
+
+    /** Relance une commande en échec, avec une nouvelle clé d'idempotence. */
+    suspend fun retryCommand(commandId: String)
+
+    /**
+     * Demande l'interruption du tour [turnId]. Jamais mise en file (F09-12) :
+     * hors connexion, le résultat est un refus.
+     */
+    suspend fun interrupt(ref: SessionRef, turnId: String): InterruptResult
+
+    /**
+     * Répond à une demande d'approbation. Jamais mise en file (F13-13). Une
+     * réponse tardive est rejetée avec la décision effective et son origine
+     * (F11-13).
+     */
+    suspend fun replyApproval(machineId: String, approvalId: String, decision: ApprovalDecision): ApprovalReplyResult
+
+    // --- Brouillons (F08-13) -----------------------------------------------
+
+    /** Brouillon d'une session, conservé sur le téléphone. */
+    fun draft(ref: SessionRef): Flow<String>
+
+    suspend fun saveDraft(ref: SessionRef, text: String)
+
+    // --- Fichiers (F-14, F-15) ---------------------------------------------
+
+    /**
+     * Commence l'envoi d'une pièce jointe vers une session et renvoie le
+     * transfert créé. Un refus (taille, type, session terminée) arrive comme
+     * un transfert en échec avec son motif (F14-14).
+     */
+    suspend fun attach(ref: SessionRef, source: AttachmentSource): Transfer
+
+    /** Retire une pièce jointe pas encore utilisée par une instruction (F14-05). */
+    suspend fun removeAttachment(transferId: String)
+
+    /** Transferts d'une session, dans les deux sens. */
+    fun transfers(ref: SessionRef): Flow<List<Transfer>>
+
+    /** Lance le téléchargement d'un fichier de l'agent en attente (F15-08). */
+    suspend fun download(transferId: String)
+
+    /** Annule un transfert en cours. */
+    suspend fun cancelTransfer(transferId: String)
+
+    /** Supprime un fichier reçu du téléphone, ou le retire de la liste (F15-13). */
+    suspend fun deleteReceivedFile(transferId: String)
+
+    /** Fichier local d'un transfert vérifié, pour l'ouvrir ou le partager ; null sinon (F15-07). */
+    suspend fun localFile(transferId: String): File?
+
+    // --- Réglages (F-17) ---------------------------------------------------
+
+    val settings: Flow<Settings>
+
+    suspend fun updateSettings(transform: (Settings) -> Settings)
+
+    /** Place occupée par l'historique local et les fichiers reçus (F17-06). */
+    val storage: Flow<StorageUsage>
+
+    /** Efface l'historique local et les fichiers reçus. Les machines restent appairées. */
+    suspend fun purgeLocalData()
+
+    /** Identité de ce téléphone et version de l'application (F17-07). */
+    val identity: DeviceIdentity
+
+    // --- Arrière-plan (F-16), points d'entrée pour plus tard ---------------
+
+    /**
+     * Session affichée à l'écran, ou null. Le cœur ne notifie pas ce que
+     * l'utilisateur voit déjà (F16-09).
+     */
+    suspend fun setVisibleSession(ref: SessionRef?)
+}
+
+sealed interface RevocationResult {
+    data object Confirmed : RevocationResult
+    data object NotRequested : RevocationResult
+    data class NotConfirmed(val reason: String) : RevocationResult
+}

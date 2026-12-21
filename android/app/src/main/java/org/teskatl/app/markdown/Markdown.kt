@@ -1,0 +1,238 @@
+package org.teskatl.app.markdown
+
+// Analyse Markdown réduite aux besoins d'une conversation : titres,
+// paragraphes, listes, citations, séparateurs, blocs de code et différences.
+//
+// Elle tolère un texte incomplet, coupé à n'importe quel caractère pendant
+// la génération (F07-16) : un bloc de code non fermé court jusqu'à la fin,
+// un marqueur en ligne non fermé reste du texte. Elle ne lève jamais
+// d'exception.
+
+sealed interface Block {
+    data class Heading(val level: Int, val inlines: List<Inline>) : Block
+    data class Paragraph(val inlines: List<Inline>) : Block
+    data class ListBlock(val ordered: Boolean, val start: Int, val items: List<List<Inline>>) : Block
+    data class Quote(val inlines: List<Inline>) : Block
+    data class Code(val language: String?, val text: String, val closed: Boolean) : Block
+    data object Rule : Block
+}
+
+sealed interface Inline {
+    data class Text(val text: String) : Inline
+    data class Code(val text: String) : Inline
+    data class Strong(val children: List<Inline>) : Inline
+    data class Emphasis(val children: List<Inline>) : Inline
+    data class Link(val text: String, val url: String) : Inline
+}
+
+object Markdown {
+
+    private val heading = Regex("^(#{1,6})\\s+(.*)$")
+    private val bullet = Regex("^\\s{0,3}[-*+]\\s+(.*)$")
+    private val ordered = Regex("^\\s{0,3}(\\d{1,9})[.)]\\s+(.*)$")
+    private val fence = Regex("^\\s{0,3}(```+|~~~+)\\s*([^`\\s]*)\\s*$")
+    private val rule = Regex("^\\s{0,3}([-*_])(\\s*\\1){2,}\\s*$")
+
+    fun parse(source: String): List<Block> {
+        val lines = source.replace("\r\n", "\n").split('\n')
+        val blocks = mutableListOf<Block>()
+        val para = mutableListOf<String>()
+        var i = 0
+
+        fun flushPara() {
+            if (para.isNotEmpty()) {
+                blocks += Block.Paragraph(inlines(para.joinToString("\n")))
+                para.clear()
+            }
+        }
+
+        while (i < lines.size) {
+            val line = lines[i]
+            val f = fence.matchEntire(line)
+            if (f != null) {
+                flushPara()
+                val marker = f.groupValues[1]
+                val lang = f.groupValues[2].ifBlank { null }
+                val body = mutableListOf<String>()
+                i++
+                var closed = false
+                while (i < lines.size) {
+                    val l = lines[i]
+                    if (l.trim().startsWith(marker.take(3)) && l.trim().trimStart(marker[0]).isBlank()) {
+                        closed = true
+                        i++
+                        break
+                    }
+                    body += l
+                    i++
+                }
+                blocks += Block.Code(lang, body.joinToString("\n"), closed)
+                continue
+            }
+            when {
+                line.isBlank() -> flushPara()
+                rule.matches(line) && para.isEmpty() -> blocks += Block.Rule
+                heading.matches(line) -> {
+                    flushPara()
+                    val m = heading.matchEntire(line)!!
+                    blocks += Block.Heading(m.groupValues[1].length, inlines(m.groupValues[2].trimEnd('#', ' ')))
+                }
+                bullet.matches(line) || ordered.matches(line) -> {
+                    flushPara()
+                    val isOrdered = ordered.matches(line)
+                    val start = ordered.matchEntire(line)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                    val items = mutableListOf<String>()
+                    while (i < lines.size) {
+                        val l = lines[i]
+                        val b = if (isOrdered) ordered.matchEntire(l)?.groupValues?.get(2) else bullet.matchEntire(l)?.groupValues?.get(1)
+                        when {
+                            b != null -> items += b
+                            l.isNotBlank() && items.isNotEmpty() && l.startsWith("  ") -> items[items.lastIndex] = items.last() + " " + l.trim()
+                            else -> break
+                        }
+                        i++
+                    }
+                    blocks += Block.ListBlock(isOrdered, start, items.map { inlines(it) })
+                    continue
+                }
+                line.trimStart().startsWith(">") -> {
+                    flushPara()
+                    val quoted = mutableListOf<String>()
+                    while (i < lines.size && lines[i].trimStart().startsWith(">")) {
+                        quoted += lines[i].trimStart().removePrefix(">").removePrefix(" ")
+                        i++
+                    }
+                    blocks += Block.Quote(inlines(quoted.joinToString("\n")))
+                    continue
+                }
+                else -> para += line
+            }
+            i++
+        }
+        flushPara()
+        return blocks
+    }
+
+    // Analyse en ligne : `code`, **gras**, *italique* ou _italique_, liens.
+    fun inlines(text: String): List<Inline> = InlineParser(text).parse(0, text.length)
+
+    private class InlineParser(val s: String) {
+        fun parse(from: Int, to: Int): List<Inline> {
+            val out = mutableListOf<Inline>()
+            val buf = StringBuilder()
+            fun flush() {
+                if (buf.isNotEmpty()) {
+                    out += Inline.Text(buf.toString())
+                    buf.clear()
+                }
+            }
+            var i = from
+            while (i < to) {
+                val c = s[i]
+                when {
+                    c == '\\' && i + 1 < to && s[i + 1] in "\\`*_[]()#+-.!>" -> {
+                        buf.append(s[i + 1])
+                        i += 2
+                        continue
+                    }
+                    c == '`' -> {
+                        var ticks = 1
+                        while (i + ticks < to && s[i + ticks] == '`') ticks++
+                        val marker = "`".repeat(ticks)
+                        val end = s.indexOf(marker, i + ticks).takeIf { it in 0 until to }
+                        if (end != null) {
+                            flush()
+                            out += Inline.Code(s.substring(i + ticks, end).trim())
+                            i = end + ticks
+                            continue
+                        }
+                    }
+                    (c == '*' || c == '_') && i + 1 < to && s[i + 1] == c -> {
+                        val marker = "$c$c"
+                        val end = s.indexOf(marker, i + 2).takeIf { it in (i + 3) until to }
+                        if (end != null && !s[i + 2].isWhitespace()) {
+                            flush()
+                            out += Inline.Strong(parse(i + 2, end))
+                            i = end + 2
+                            continue
+                        }
+                    }
+                    c == '*' || (c == '_' && (i == from || !s[i - 1].isLetterOrDigit())) -> {
+                        var end = s.indexOf(c, i + 1)
+                        while (end in (i + 1) until to - 1 && s[end + 1] == c) end = s.indexOf(c, end + 2)
+                        val ok = end in (i + 2) until to && !s[i + 1].isWhitespace() && !s[end - 1].isWhitespace() &&
+                            (c == '*' || end + 1 >= to || !s[end + 1].isLetterOrDigit())
+                        if (ok) {
+                            flush()
+                            out += Inline.Emphasis(parse(i + 1, end))
+                            i = end + 1
+                            continue
+                        }
+                    }
+                    c == '[' -> {
+                        val close = s.indexOf(']', i + 1).takeIf { it in 0 until to }
+                        if (close != null && close + 1 < to && s[close + 1] == '(') {
+                            val paren = s.indexOf(')', close + 2).takeIf { it in 0 until to }
+                            if (paren != null) {
+                                flush()
+                                out += Inline.Link(s.substring(i + 1, close), s.substring(close + 2, paren).trim())
+                                i = paren + 1
+                                continue
+                            }
+                        }
+                    }
+                }
+                buf.append(c)
+                i++
+            }
+            flush()
+            return out
+        }
+    }
+}
+
+// --- Différences unifiées -------------------------------------------------
+
+enum class DiffKind { CONTEXT, ADDED, REMOVED, HUNK }
+
+data class DiffLine(val kind: DiffKind, val oldNo: Int?, val newNo: Int?, val text: String)
+
+data class Diff(val file: String?, val lines: List<DiffLine>) {
+    val added get() = lines.count { it.kind == DiffKind.ADDED }
+    val removed get() = lines.count { it.kind == DiffKind.REMOVED }
+}
+
+object DiffParser {
+    private val hunk = Regex("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@(.*)$")
+
+    // Lit une différence unifiée. Les numéros de ligne viennent des en-têtes
+    // de bloc ; sans en-tête, ils partent de 1.
+    fun parse(text: String): Diff {
+        var file: String? = null
+        var oldNo = 1
+        var newNo = 1
+        val out = mutableListOf<DiffLine>()
+        var firstHunk = true
+        for (raw in text.trimEnd('\n').split('\n')) {
+            when {
+                raw.startsWith("+++ ") -> file = raw.removePrefix("+++ ").removePrefix("b/").trim().takeIf { it != "/dev/null" } ?: file
+                raw.startsWith("--- ") -> if (file == null) file = raw.removePrefix("--- ").removePrefix("a/").trim().takeIf { it != "/dev/null" }
+                raw.startsWith("diff ") || raw.startsWith("index ") -> Unit
+                raw.startsWith("@@") -> {
+                    val m = hunk.matchEntire(raw)
+                    if (m != null) {
+                        oldNo = m.groupValues[1].toInt()
+                        newNo = m.groupValues[2].toInt()
+                    }
+                    if (!firstHunk) out += DiffLine(DiffKind.HUNK, null, null, raw)
+                    firstHunk = false
+                }
+                raw.startsWith("+") -> out += DiffLine(DiffKind.ADDED, null, newNo++, raw.substring(1))
+                raw.startsWith("-") -> out += DiffLine(DiffKind.REMOVED, oldNo++, null, raw.substring(1))
+                raw.startsWith("\\") -> Unit
+                else -> out += DiffLine(DiffKind.CONTEXT, oldNo++, newNo++, raw.removePrefix(" "))
+            }
+        }
+        return Diff(file, out)
+    }
+}

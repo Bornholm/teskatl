@@ -1,0 +1,253 @@
+package org.teskatl.app.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import org.teskatl.app.R
+import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.model.DeviceIdentity
+import org.teskatl.app.model.LockScreenContent
+import org.teskatl.app.model.Machine
+import org.teskatl.app.model.NotificationSettings
+import org.teskatl.app.model.Settings
+import org.teskatl.app.model.StorageUsage
+import org.teskatl.app.model.ThemeChoice
+import org.teskatl.app.ui.BtnKind
+import org.teskatl.app.ui.IconBtn
+import org.teskatl.app.ui.Navigator
+import org.teskatl.app.ui.PillButton
+import org.teskatl.app.ui.RadioMark
+import org.teskatl.app.ui.Screen
+import org.teskatl.app.ui.Segmented
+import org.teskatl.app.ui.SettingRow
+import org.teskatl.app.ui.TkIcons
+import org.teskatl.app.ui.TopBar
+import org.teskatl.app.ui.fileSize
+import org.teskatl.app.ui.machines.connectionLook
+import org.teskatl.app.ui.storageSize
+import org.teskatl.app.ui.theme.Teskatl
+
+data class SettingsUiState(
+    val settings: Settings = Settings(),
+    val machines: List<Machine> = emptyList(),
+    val queued: Int = 0,
+    val storage: StorageUsage = StorageUsage(0, 0),
+    val loaded: Boolean = false,
+)
+
+class SettingsViewModel(private val repo: TeskatlRepository) : ViewModel() {
+    val identity: DeviceIdentity = repo.identity
+
+    val state: StateFlow<SettingsUiState> = combine(repo.settings, repo.machines, repo.outbox, repo.storage) { s, m, o, st ->
+        SettingsUiState(s, m, o.count { !it.undeliverable }, st, true)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
+
+    fun update(t: (Settings) -> Settings) {
+        viewModelScope.launch { repo.updateSettings(t) }
+    }
+
+    fun purge() {
+        viewModelScope.launch { repo.purgeLocalData() }
+    }
+}
+
+// Seuils proposés pour le téléchargement automatique (F15-08).
+val AUTO_DOWNLOAD_LIMITS = listOf(0L, 1_000_000L, 10_000_000L, 25_000_000L, 100_000_000L)
+
+@Composable
+fun SettingsRoute(repo: TeskatlRepository, nav: Navigator) {
+    val vm = viewModel { SettingsViewModel(repo) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    if (!state.loaded) return
+    SettingsScreen(
+        state, vm.identity,
+        onBack = { nav.pop() },
+        onUpdate = vm::update,
+        onMachine = { nav.push(Screen.MachineSettings(it)) },
+        onQueue = { nav.push(Screen.Queue) },
+        onPurge = vm::purge,
+    )
+}
+
+@Composable
+fun SettingsScreen(
+    state: SettingsUiState,
+    identity: DeviceIdentity,
+    onBack: () -> Unit,
+    onUpdate: ((Settings) -> Settings) -> Unit,
+    onMachine: (String) -> Unit,
+    onQueue: () -> Unit,
+    onPurge: () -> Unit,
+    initialDialog: String? = null,
+) {
+    val c = Teskatl.colors
+    val s = state.settings
+    var dialog by rememberSaveable { mutableStateOf(initialDialog) }
+    val clipboard = LocalClipboardManager.current
+    fun notif(t: (NotificationSettings) -> NotificationSettings) = onUpdate { it.copy(notifications = t(it.notifications)) }
+    Column(Modifier.fillMaxSize()) {
+        TopBar(stringResource(R.string.settings_title), TkIcons.Back, stringResource(R.string.back_to_machines), onBack)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            Header(R.string.settings_appearance)
+            Segmented(
+                listOf(
+                    ThemeChoice.DARK to stringResource(R.string.theme_dark),
+                    ThemeChoice.LIGHT to stringResource(R.string.theme_light),
+                    ThemeChoice.SYSTEM to stringResource(R.string.theme_system),
+                ),
+                s.theme, { t -> onUpdate { it.copy(theme = t) } }, Modifier.padding(horizontal = 16.dp),
+            )
+            Header(R.string.settings_notifications)
+            SettingRow(
+                null, stringResource(R.string.notif_approvals), stringResource(R.string.notif_approvals_help),
+                toggle = s.notifications.approvals to { v -> notif { it.copy(approvals = v) } },
+            )
+            SettingRow(null, stringResource(R.string.notif_turn_ended), toggle = s.notifications.turnEnded to { v -> notif { it.copy(turnEnded = v) } })
+            SettingRow(null, stringResource(R.string.notif_file), toggle = s.notifications.fileReceived to { v -> notif { it.copy(fileReceived = v) } })
+            SettingRow(null, stringResource(R.string.notif_turn_failed), toggle = s.notifications.turnFailed to { v -> notif { it.copy(turnFailed = v) } })
+            SettingRow(null, stringResource(R.string.lock_screen_title), lockHelp(s.lockScreen))
+            Segmented(
+                listOf(
+                    LockScreenContent.FULL to stringResource(R.string.lock_full),
+                    LockScreenContent.REDUCED to stringResource(R.string.lock_reduced),
+                    LockScreenContent.HIDDEN to stringResource(R.string.lock_hidden),
+                ),
+                s.lockScreen, { l -> onUpdate { it.copy(lockScreen = l) } }, Modifier.padding(horizontal = 16.dp),
+            )
+            Header(R.string.settings_files)
+            SettingRow(
+                TkIcons.Download, stringResource(R.string.auto_download), autoHelp(s.autoDownloadLimit),
+                onClick = { dialog = "limit" },
+            )
+            Header(R.string.settings_machines)
+            state.machines.forEach { m ->
+                SettingRow(TkIcons.Desktop, m.localName, connectionLook(m.connection).label, onClick = { onMachine(m.id) })
+            }
+            Header(R.string.settings_send)
+            SettingRow(
+                TkIcons.Queue, stringResource(R.string.queue_title), pluralStringResource(R.plurals.queue_waiting, state.queued, state.queued),
+                onClick = onQueue,
+            )
+            Header(R.string.settings_storage)
+            SettingRow(TkIcons.Clock, stringResource(R.string.storage_history)) {
+                Text(storageSize(state.storage.historyBytes), style = Teskatl.type.body, color = c.onSurfaceVariant)
+            }
+            SettingRow(TkIcons.Folder, stringResource(R.string.storage_files)) {
+                Text(storageSize(state.storage.filesBytes), style = Teskatl.type.body, color = c.onSurfaceVariant)
+            }
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                PillButton(stringResource(R.string.purge), { dialog = "purge" }, kind = BtnKind.DANGER_OUTLINED, icon = TkIcons.Trash)
+            }
+            Header(R.string.settings_about)
+            SettingRow(TkIcons.Lock, stringResource(R.string.device_identity), shortIdentity(identity.id), subtitleMono = true) {
+                IconBtn(TkIcons.Copy, stringResource(R.string.copy_identity), { clipboard.setText(AnnotatedString(identity.id)) }, tint = c.onSurfaceVariant)
+            }
+            SettingRow(TkIcons.Help, stringResource(R.string.version)) {
+                Text(identity.appVersion, style = Teskatl.type.body, color = c.onSurfaceVariant)
+            }
+        }
+    }
+    when (dialog) {
+        "limit" -> LimitDialog(s.autoDownloadLimit, { dialog = null }) { v ->
+            onUpdate { it.copy(autoDownloadLimit = v) }
+            dialog = null
+        }
+        "purge" -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            containerColor = c.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.purge_title), style = Teskatl.type.screenTitle, color = c.onSurface) },
+            text = { Text(stringResource(R.string.purge_body), style = Teskatl.type.body, color = c.onSurfaceVariant) },
+            dismissButton = { PillButton(stringResource(R.string.action_cancel), { dialog = null }, kind = BtnKind.TEXT) },
+            confirmButton = {
+                PillButton(stringResource(R.string.purge_confirm), {
+                    onPurge()
+                    dialog = null
+                }, kind = BtnKind.TEXT)
+            },
+        )
+    }
+}
+
+fun shortIdentity(id: String) = if (id.length > 12) id.take(7) + "…" + id.takeLast(4) else id
+
+@Composable
+private fun Header(id: Int) {
+    Text(
+        stringResource(id), style = Teskatl.type.button, color = Teskatl.colors.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun lockHelp(l: LockScreenContent) = stringResource(
+    when (l) {
+        LockScreenContent.FULL -> R.string.lock_full_help
+        LockScreenContent.REDUCED -> R.string.lock_reduced_help
+        LockScreenContent.HIDDEN -> R.string.lock_hidden_help
+    },
+)
+
+@Composable
+private fun autoHelp(limit: Long) =
+    if (limit <= 0) stringResource(R.string.auto_download_off) else stringResource(R.string.auto_download_help, fileSize(limit))
+
+@Composable
+private fun LimitDialog(current: Long, onDismiss: () -> Unit, onPick: (Long) -> Unit) {
+    val c = Teskatl.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surfaceContainerHigh,
+        title = { Text(stringResource(R.string.auto_download), style = Teskatl.type.screenTitle, color = c.onSurface) },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                AUTO_DOWNLOAD_LIMITS.forEach { v ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(v == current, role = Role.RadioButton) { onPick(v) },
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        RadioMark(v == current)
+                        Text(
+                            if (v == 0L) stringResource(R.string.auto_download_never) else stringResource(R.string.auto_download_upto, fileSize(v)),
+                            style = Teskatl.type.listBody, color = c.onSurface,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { PillButton(stringResource(R.string.action_cancel), onDismiss, kind = BtnKind.TEXT) },
+    )
+}
+
