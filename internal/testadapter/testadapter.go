@@ -85,7 +85,10 @@ type Config struct {
 	// agent réel garde ses sessions : chaque tour fini y est ajouté, et
 	// une nouvelle instance le rejoue en historique à l'ouverture.
 	Transcript string
-	Logger     *slog.Logger
+	// MaxOffer borne la taille d'un fichier que l'agent offre ; par défaut
+	// DefaultMaxOffer.
+	MaxOffer int64
+	Logger   *slog.Logger
 }
 
 func (c *Config) defaults() {
@@ -97,6 +100,7 @@ func (c *Config) defaults() {
 			proto.CapStreaming, proto.CapSteer, proto.CapFollowUp,
 			proto.CapToolDetails, proto.CapSessionLinks,
 			proto.CapApprovals, proto.CapCancel,
+			proto.CapFileUpload, proto.CapFileOffer,
 		}
 		if c.Transcript != "" || len(c.History) > 0 {
 			c.Capabilities = append(c.Capabilities, proto.CapHistory)
@@ -160,6 +164,10 @@ type sessionState struct {
 	approvals map[string]*pendingApproval
 	resolved  map[string]proto.Resolution
 	approvalN int
+	// offers attendent le résultat d'une offre de fichier ; placed garde
+	// les pièces jointes déposées, par commande, jusqu'à leur tour.
+	offers map[string]chan proto.FileOfferResult
+	placed map[string][]placed
 
 	// out sérialise les envois : numérotation, réserve, écriture.
 	out    sync.Mutex
@@ -184,6 +192,7 @@ func newState(cfg Config) *sessionState {
 	st := &sessionState{
 		stream: cfg.Stream, max: cfg.Buffer, keyPrefix: fmt.Sprintf("k%d-", time.Now().UnixNano()),
 		approvals: map[string]*pendingApproval{}, resolved: map[string]proto.Resolution{},
+		offers: map[string]chan proto.FileOfferResult{}, placed: map[string][]placed{},
 	}
 	if cfg.Transcript != "" {
 		loaded, err := readTranscript(cfg.Transcript)
@@ -361,6 +370,8 @@ func (a *Adapter) Run(ctx context.Context) error {
 			a.onReply(m)
 		case *proto.Cancel:
 			a.onCancel(m)
+		case *proto.FileOfferResult:
+			a.onOfferResult(m)
 		case *proto.Error:
 			a.cfg.Logger.Warn("erreur du démon", "code", m.Code, "message", m.Message)
 		default:
@@ -384,6 +395,30 @@ func (a *Adapter) onPrompt(p *proto.Prompt) {
 	if strings.HasPrefix(text, "reject") {
 		_ = a.w.Write(&proto.CommandAck{CommandID: p.CommandID, Status: proto.AckRejected, Code: proto.CodeAgentRejected, Message: "refus scénarisé"})
 		return
+	}
+	// Les pièces jointes sont déposées avant tout : l'instruction n'est
+	// remise qu'avec des fichiers complets et vérifiés (F14-11).
+	got, err := a.placeFiles(p)
+	if err != nil {
+		_ = a.w.Write(&proto.CommandAck{CommandID: p.CommandID, Status: proto.AckRejected, Code: proto.CodeAgentRejected, Message: err.Error()})
+		return
+	}
+	if len(got) > 0 {
+		// Le message de l'utilisateur cite les fichiers déposés, pas le
+		// stockage du démon.
+		content := append([]proto.Content(nil), p.Content...)
+		j := 0
+		for i, c := range content {
+			if c.Type == proto.ContentFile && c.File != nil {
+				info := got[j].info
+				content[i] = proto.Content{Type: proto.ContentFile, File: &info}
+				j++
+			}
+		}
+		p.Content = content
+		a.state.mu.Lock()
+		a.state.placed[p.CommandID] = got
+		a.state.mu.Unlock()
 	}
 	_ = a.w.Write(&proto.CommandAck{CommandID: p.CommandID, Status: proto.AckAccepted})
 	st := a.state
@@ -441,6 +476,8 @@ func (a *Adapter) turn(p *proto.Prompt) {
 	userID := a.next("m", &st.msgN)
 	agentID := a.next("m", &st.msgN)
 	st.turnID, st.cancel = turnID, cancel
+	got := st.placed[p.CommandID]
+	delete(st.placed, p.CommandID)
 	st.mu.Unlock()
 	defer func() {
 		st.mu.Lock()
@@ -509,10 +546,15 @@ func (a *Adapter) turn(p *proto.Prompt) {
 		emit(ended)
 		entries = append(entries, started, ended)
 	}
+	reply := "echo: " + text
+	if len(got) > 0 || offerArg(text) != "" {
+		if extra := a.fileStep(turnID, text, got, emit); extra != "" {
+			reply += "\n" + extra
+		}
+	}
 	if strings.Contains(text, "unknown") {
 		emit(proto.Event{Kind: "x_future_event", Extra: proto.Extra{a.cfg.Agent.Name: json.RawMessage(`{"note":"à ignorer"}`)}})
 	}
-	reply := "echo: " + text
 	emit(agentStart)
 	agentOpen = true
 	emit(proto.Event{Kind: proto.EventMessageDelta, MessageID: agentID, Part: proto.PartThought, Text: "je répète"})
