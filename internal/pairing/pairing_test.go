@@ -1,0 +1,259 @@
+package pairing
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bornholm/teskatl/internal/p2p/libp2p"
+	"github.com/bornholm/teskatl/internal/p2p/transport"
+)
+
+// pair crée une machine et un appareil reliés sur la boucle locale.
+func pair(t *testing.T) (machine, device *libp2p.Transport, s *Service) {
+	t.Helper()
+	mk := func() *libp2p.Transport {
+		tr, err := libp2p.New(libp2p.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, PublicReachable: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { tr.Close() })
+		return tr
+	}
+	machine, device = mk(), mk()
+	device.AddPeer(transport.PeerInfo{ID: machine.LocalPeer(), Addrs: machine.Addrs()})
+	s, err := NewService(machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return machine, device, s
+}
+
+func info(name string) []byte {
+	b, _ := MarshalDeviceInfo(DeviceInfo{Name: name})
+	return b
+}
+
+// wrong rend un code du même canal, aux mots différents.
+func wrong(c Code) Code {
+	w := c
+	for _, cand := range wordList {
+		if cand != c.Words[0] {
+			w.Words[0] = cand
+			break
+		}
+	}
+	return w
+}
+
+func TestPairingSucceeds(t *testing.T) {
+	machine, device, s := pair(t)
+	var accepted transport.PeerID
+	o, err := s.Offer(OfferOptions{Payload: []byte("machine"), Accept: func(p transport.PeerID, i []byte) error {
+		accepted = p
+		if got := UnmarshalDeviceInfo(i).Name; got != "téléphone" {
+			t.Errorf("nom reçu : %q", got)
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Une seule procédure à la fois.
+	if _, err := s.Offer(OfferOptions{Payload: []byte("x")}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("seconde offre : %v", err)
+	}
+	typed, err := ParseCode(" " + strings.ToUpper(o.Code.String()) + " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Claim(context.Background(), device, machine.LocalPeer(), typed, info("téléphone"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "machine" {
+		t.Fatalf("description reçue : %q", got)
+	}
+	<-o.Done()
+	if r := o.Result(); r.Err != nil || r.Peer != device.LocalPeer() || accepted != device.LocalPeer() {
+		t.Fatalf("issue : %+v", r)
+	}
+	// Le code sert jusqu'à sa première réussite.
+	if _, err := Claim(context.Background(), device, machine.LocalPeer(), typed, nil); !errors.Is(err, ErrNoOffer) {
+		t.Fatalf("après réussite : %v", err)
+	}
+}
+
+// Un code faux ne consomme pas l'offre : le bon code sert ensuite, et
+// l'appareil apprend les essais restants (F02-14, F02-16).
+func TestWrongCodeThenRightCode(t *testing.T) {
+	machine, device, s := pair(t)
+	accepted := 0
+	o, err := s.Offer(OfferOptions{Payload: []byte("machine"), Attempts: 3, Accept: func(transport.PeerID, []byte) error {
+		accepted++
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Claim(context.Background(), device, machine.LocalPeer(), wrong(o.Code), info("a"))
+	var wce *WrongCodeError
+	if !errors.As(err, &wce) || wce.Remaining != 2 || errors.Is(err, ErrExhausted) {
+		t.Fatalf("code faux : %v", err)
+	}
+	if accepted != 0 {
+		t.Fatal("appareil enregistré sur un code faux")
+	}
+	ev := <-o.Events()
+	if ev.Kind != EventAttempt {
+		t.Fatalf("événement : %+v", ev)
+	}
+	if ev = <-o.Events(); ev.Kind != EventFailed || ev.Remaining != 2 {
+		t.Fatalf("événement : %+v", ev)
+	}
+	got, err := Claim(context.Background(), device, machine.LocalPeer(), o.Code, info("a"))
+	if err != nil || string(got) != "machine" {
+		t.Fatalf("bon code : %q %v", got, err)
+	}
+	<-o.Done()
+	if o.Result().Err != nil || accepted != 1 {
+		t.Fatalf("issue : %+v, %d", o.Result(), accepted)
+	}
+}
+
+// Les essais épuisés closent la procédure : même le bon code ne sert plus
+// (F02-17, CA-F02-05).
+func TestAttemptsExhausted(t *testing.T) {
+	machine, device, s := pair(t)
+	o, err := s.Offer(OfferOptions{Payload: []byte("machine"), Attempts: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := wrong(o.Code)
+	_, err = Claim(context.Background(), device, machine.LocalPeer(), bad, nil)
+	var wce *WrongCodeError
+	if !errors.As(err, &wce) || wce.Remaining != 1 {
+		t.Fatalf("premier essai : %v", err)
+	}
+	_, err = Claim(context.Background(), device, machine.LocalPeer(), bad, nil)
+	if !errors.Is(err, ErrExhausted) || !errors.Is(err, ErrWrongCode) {
+		t.Fatalf("dernier essai : %v", err)
+	}
+	select {
+	case <-o.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("offre toujours ouverte")
+	}
+	if !errors.Is(o.Result().Err, ErrExhausted) {
+		t.Fatalf("issue : %+v", o.Result())
+	}
+	if _, err := Claim(context.Background(), device, machine.LocalPeer(), o.Code, nil); !errors.Is(err, ErrNoOffer) {
+		t.Fatalf("bon code après épuisement : %v", err)
+	}
+	// Une nouvelle procédure peut s'ouvrir.
+	if _, err := s.Offer(OfferOptions{Payload: []byte("machine")}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOfferExpires(t *testing.T) {
+	machine, device, s := pair(t)
+	o, err := s.Offer(OfferOptions{Payload: []byte("machine"), TTL: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-o.Done()
+	if !errors.Is(o.Result().Err, ErrExpired) {
+		t.Fatalf("issue : %+v", o.Result())
+	}
+	if _, err := Claim(context.Background(), device, machine.LocalPeer(), o.Code, nil); !errors.Is(err, ErrNoOffer) {
+		t.Fatalf("code expiré : %v", err)
+	}
+}
+
+func TestOfferCanceled(t *testing.T) {
+	machine, device, s := pair(t)
+	o, err := s.Offer(OfferOptions{Payload: []byte("machine")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Cancel()
+	if !errors.Is(o.Result().Err, ErrCanceled) {
+		t.Fatalf("issue : %+v", o.Result())
+	}
+	if _, err := Claim(context.Background(), device, machine.LocalPeer(), o.Code, nil); !errors.Is(err, ErrNoOffer) {
+		t.Fatalf("code annulé : %v", err)
+	}
+}
+
+// Un refus d'enregistrement ne remet pas la description à l'appareil.
+func TestAcceptRefused(t *testing.T) {
+	machine, device, s := pair(t)
+	o, err := s.Offer(OfferOptions{Payload: []byte("machine"), Attempts: 1, Accept: func(transport.PeerID, []byte) error {
+		return errors.New("disque plein")
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Claim(context.Background(), device, machine.LocalPeer(), o.Code, nil); !errors.Is(err, ErrRefused) {
+		t.Fatalf("refus : %v", err)
+	}
+}
+
+func TestInviteRoundTrip(t *testing.T) {
+	inv := Invite{Machine: Descriptor{PeerID: "12D3KooWabc", Name: "poste", Addrs: []string{"/ip4/192.0.2.1/udp/4242/quic-v1"}, Relays: []string{"/dns4/relais.example/tcp/4002/p2p/12D3KooWrelay"}}, Code: "482-abeille-acier-aigle"}
+	s := inv.String()
+	if !IsInvite(s) {
+		t.Fatal(s)
+	}
+	got, code, err := ParseInvite(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Machine.Name != "poste" || code.Channel != 482 || got.Machine.Relays[0] != inv.Machine.Relays[0] {
+		t.Fatalf("%+v %+v", got, code)
+	}
+	if _, _, err := ParseInvite("teskatl1:!!"); !errors.Is(err, ErrBadInvite) {
+		t.Fatal(err)
+	}
+}
+
+func TestDevices(t *testing.T) {
+	store := &MemoryDevices{}
+	d, err := NewDevices(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := d.Add("12D3KooWaaaaaa", "Pixel")
+	b, _ := d.Add("12D3KooWbbbbbb", "pixel")
+	if b.Name != "pixel (2)" {
+		t.Fatalf("nom en double : %q", b.Name)
+	}
+	if _, err := d.Resolve("12D3KooW"); !errors.Is(err, ErrAmbiguousDevice) {
+		t.Fatal(err)
+	}
+	if _, err := d.Revoke("aaaaaa"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := d.Authorized(a.ID); ok {
+		t.Fatal("appareil révoqué autorisé")
+	}
+	// Persisté : une nouvelle liste le relit.
+	d2, _ := NewDevices(store)
+	if _, ok := d2.Authorized(a.ID); ok {
+		t.Fatal("révocation perdue")
+	}
+	if _, ok := d2.Authorized(b.ID); !ok {
+		t.Fatal("autre appareil touché")
+	}
+	// Nouvel appairage : pas de doublon.
+	d2.Add(a.ID, "Pixel")
+	if n := len(d2.List()); n != 2 {
+		t.Fatalf("%d appareils", n)
+	}
+	if r, _ := d2.Rename(b.ID, "  tablette\n"); r.Name != "tablette" {
+		t.Fatalf("%q", r.Name)
+	}
+}
