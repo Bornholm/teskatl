@@ -14,15 +14,34 @@
 //   TESKATL_NO_SPAWN ne jamais démarrer le démon (1)
 //   TESKATL_DISABLE  désactiver l'extension (1)
 //   TESKATL_PI_LOG   fichier de journal de l'extension
+//   TESKATL_APPROVALS          politique d'approbation : never, destructive (défaut), always
+//   TESKATL_APPROVAL_TIMEOUT   échéance d'une demande, en secondes (défaut : aucune)
+//   TESKATL_DESTRUCTIVE_TOOLS  outils toujours soumis à approbation (liste séparée par des virgules)
+//   TESKATL_SAFE_TOOLS         outils jamais soumis à approbation en politique destructive
+//
+// Approbations. Pi n'a pas de mécanisme d'approbation : l'extension en
+// ajoute un selon la politique (voir src/policy.ts). Dans le gestionnaire
+// tool_call, elle ouvre le dialogue local (ctx.ui.confirm, en mode tui) et
+// envoie la demande au démon ; la première issue l'emporte (voir
+// src/approvals.ts). Un refus, une expiration ou une annulation bloquent
+// l'appel et arrêtent l'agent après le lot d'outils en cours (terminate),
+// pour rendre la main à la personne.
+//
+// Sans interface locale (modes rpc, json, print), aucun dialogue n'est
+// ouvert : la demande n'est tranchée que par un client Teskatl, l'échéance
+// ou l'interruption. Si le démon est injoignable au moment de la demande,
+// personne ne peut décider : l'appel est refusé aussitôt.
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { VERSION, type ExtensionAPI, type ExtensionContext, type ToolCallEvent, type ToolCallEventResult } from "@earendil-works/pi-coding-agent";
+import { ApprovalManager } from "./src/approvals.ts";
 import { DeltaCoalescer } from "./src/coalesce.ts";
 import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "./src/connection.ts";
 import { PromptHandler } from "./src/prompts.ts";
-import { Capabilities, PROTOCOL_VERSIONS, type ByeReason, type Event, type Hello, type Link } from "./src/protocol.ts";
-import { EXTRA_KEY, Translator, historyEvents, type PiEntry, type PiMessage, type PiStreamEvent } from "./src/translate.ts";
+import { loadPolicy, needsApproval, type ApprovalPolicy, type ToolHints } from "./src/policy.ts";
+import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type Resolution } from "./src/protocol.ts";
+import { EXTRA_KEY, Translator, historyEvents, toolArguments, type PiEntry, type PiMessage, type PiStreamEvent, type PiToolEvent } from "./src/translate.ts";
 
 const AGENT_NAME = "pi";
 const STATUS_KEY = "teskatl";
@@ -64,10 +83,28 @@ const BYE_REASONS: Record<string, ByeReason> = {
 	reload: "reload",
 };
 
+/** Motif d'un appel bloqué, lu par le modèle et affiché par Pi. */
+function blockReason(res: Resolution): string {
+	switch (res.outcome) {
+		case "denied":
+			return res.decided_by.kind === "client"
+				? `Appel refusé depuis le client Teskatl ${res.decided_by.client ?? ""}`.trim()
+				: "Appel refusé par l'utilisateur";
+		case "expired":
+			return "Appel refusé : la demande d'approbation a expiré sans réponse";
+		default:
+			return `Appel annulé${res.reason ? ` : ${res.reason}` : ""}`;
+	}
+}
+
 /** Une instance par session Pi : connexion, traduction, instructions. */
 class Runtime {
 	readonly translator: Translator;
 	readonly prompts: PromptHandler;
+	readonly approvals: ApprovalManager;
+	private readonly policy: ApprovalPolicy;
+	/** Décision de la politique prise au début de chaque appel. */
+	private readonly gatedCalls = new Map<string, boolean>();
 	private readonly link: DaemonLink;
 	private readonly deltas: DeltaCoalescer;
 	private readonly pi: ExtensionAPI;
@@ -88,10 +125,24 @@ class Runtime {
 			daemonLog: join(dirname(socketPath), "daemon.log"),
 			hello: () => this.hello(),
 			onPrompt: (p) => this.prompts.handle(p),
+			onApprovalReply: (r) => this.approvals.onReply(r),
+			onCancel: (c) => this.cancel(c),
 			onStatus: (s, detail) => this.showStatus(s, detail),
 			log,
 		});
 		this.deltas = new DeltaCoalescer((ev) => this.link.event(ev));
+		this.policy = loadPolicy(process.env, log);
+		log(`politique d'approbation : ${this.policy.mode}${this.policy.timeoutMs ? `, échéance ${this.policy.timeoutMs} ms` : ""}`);
+		this.approvals = new ApprovalManager({
+			send: (msg) => {
+				// Ce qui précède dans la conversation part d'abord.
+				this.deltas.flush();
+				this.link.sendNumbered((seq) => ({ ...msg, seq }));
+			},
+			sendAck: (ack) => this.link.send(ack),
+			connected: () => this.link.connected,
+			log,
+		});
 		this.prompts = new PromptHandler({
 			sendAck: (ack) => this.link.send(ack),
 			agent: { sendUserMessage: (content, options) => this.pi.sendUserMessage(content, options) },
@@ -145,6 +196,73 @@ class Runtime {
 		for (const ev of events) this.deltas.push(ev);
 	}
 
+	/** Indications que l'outil donne sur lui-même (annotations). */
+	private hints(toolName: string): ToolHints | undefined {
+		try {
+			return this.pi.getAllTools().find((t) => t.name === toolName)?.annotations;
+		} catch {
+			return undefined;
+		}
+	}
+
+	/**
+	 * Début d'un appel d'outil : la politique est consultée ici, car Pi
+	 * annonce l'exécution avant d'appeler tool_call. L'appel soumis
+	 * s'annonce en attente d'approbation.
+	 */
+	toolStart(e: PiToolEvent & { toolName: string }): void {
+		const gated = needsApproval(this.policy, e.toolName, this.hints(e.toolName));
+		this.gatedCalls.set(e.toolCallId, gated);
+		if (this.gatedCalls.size > 1000) this.gatedCalls.delete(this.gatedCalls.keys().next().value as string);
+		this.emit(this.translator.toolStart(e, gated));
+	}
+
+	/** Gestionnaire tool_call : demande une décision si la politique l'exige. */
+	async gate(event: ToolCallEvent, ctx: ExtensionContext): Promise<ToolCallEventResult | undefined> {
+		let gated = this.gatedCalls.get(event.toolCallId);
+		this.gatedCalls.delete(event.toolCallId);
+		if (gated === undefined) gated = needsApproval(this.policy, event.toolName, this.hints(event.toolName));
+		if (!gated) return undefined;
+		const local = ctx.mode === "tui" && ctx.hasUI;
+		const res = await this.approvals.request(
+			{
+				toolCall: { id: event.toolCallId, name: event.toolName, ...toolArguments(event.input) },
+				turnId: this.translator.currentTurn,
+			},
+			{
+				confirm: local ? (title, message, signal) => ctx.ui.confirm(title, message, { signal }) : undefined,
+				timeoutMs: this.policy.timeoutMs,
+				signal: ctx.signal,
+			},
+		);
+		if (res.outcome === "accepted") {
+			this.emit(this.translator.toolApproved(event.toolCallId));
+			return undefined;
+		}
+		this.translator.toolRefused(event.toolCallId);
+		return { block: true, reason: blockReason(res), terminate: true };
+	}
+
+	/** Interrompt le tour visé s'il est en cours (F09-07, F09-11). */
+	private cancel(c: Cancel): void {
+		if (!c || typeof c.command_id !== "string" || c.command_id === "") return;
+		const reject = (code: string, message: string) =>
+			this.link.send({ type: "command_ack", command_id: c.command_id, status: "rejected", code, message });
+		const turn = this.translator.currentTurn;
+		if (!turn || turn !== c.turn_id) {
+			reject(Codes.turnEnded, turn ? `le tour ${c.turn_id} est terminé, le tour en cours est ${turn}` : `le tour ${c.turn_id} est terminé`);
+			return;
+		}
+		try {
+			this.ctx.abort();
+		} catch (err) {
+			reject(Codes.agentRejected, `interruption impossible : ${err instanceof Error ? err.message : String(err)}`);
+			return;
+		}
+		log(`tour ${turn} interrompu à la demande d'un client`);
+		this.link.send({ type: "command_ack", command_id: c.command_id, status: "accepted" });
+	}
+
 	private model(): string | undefined {
 		const m = this.ctx.model;
 		return m ? `${m.provider}/${m.id}` : undefined;
@@ -159,7 +277,9 @@ class Runtime {
 			Capabilities.toolDetails,
 			Capabilities.sessionLinks,
 			Capabilities.history,
+			Capabilities.cancel,
 		];
+		if (this.policy.mode !== "never") caps.push(Capabilities.approvals);
 		if (this.ctx.mode === "tui") caps.push(Capabilities.localUI);
 		const sm = this.ctx.sessionManager;
 		const hello: Hello = {
@@ -174,7 +294,10 @@ class Runtime {
 			link: this.startLink,
 			extra: { [EXTRA_KEY]: { session_file: sm.getSessionFile() ?? null, mode: this.ctx.mode } },
 		};
-		if (this.translator.busy || !this.ctx.isIdle()) hello.state = "running";
+		if (this.translator.busy || !this.ctx.isIdle()) {
+			hello.state = "running";
+			hello.turn_id = this.translator.currentTurn;
+		}
 		return hello;
 	}
 
@@ -206,6 +329,7 @@ class Runtime {
 	}
 
 	async shutdown(reason: string): Promise<void> {
+		this.approvals.cancelAll("session fermée");
 		this.deltas.flush();
 		this.prompts.dispose();
 		const sm = this.ctx.sessionManager;
@@ -270,7 +394,21 @@ export default function teskatl(pi: ExtensionAPI): void {
 	pi.on("message_end", (e, ctx) =>
 		run("message_end", ctx, (rt) => rt.emit(rt.translator.messageEnd(e.message as PiMessage))),
 	);
-	pi.on("tool_execution_start", (e, ctx) => run("tool_execution_start", ctx, (rt) => rt.emit(rt.translator.toolStart(e))));
+	pi.on("tool_execution_start", (e, ctx) => run("tool_execution_start", ctx, (rt) => rt.toolStart(e)));
+	// Seul gestionnaire qui peut changer le cours de Pi : il bloque un appel
+	// refusé. Une erreur après la décision de demander bloque l'appel (sûr
+	// par défaut) ; Pi bloque de même un gestionnaire qui lève.
+	pi.on("tool_call", async (event, ctx) => {
+		const rt = runtime;
+		if (!rt) return undefined;
+		try {
+			rt.update(ctx);
+			return await rt.gate(event, ctx);
+		} catch (err) {
+			log(`tool_call : ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+			return { block: true, reason: "Teskatl : demande d'approbation impossible", terminate: true };
+		}
+	});
 	pi.on("tool_execution_update", (e, ctx) =>
 		run("tool_execution_update", ctx, (rt) => rt.emit(rt.translator.toolUpdate(e))),
 	);

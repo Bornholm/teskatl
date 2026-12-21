@@ -33,12 +33,40 @@ export interface ToolCall {
 	name?: string;
 	title?: string;
 	arguments?: unknown;
-	status?: "pending" | "in_progress" | "completed" | "failed";
+	/** pending : en attente d'approbation ; refused : non exécuté faute d'approbation. */
+	status?: "pending" | "in_progress" | "completed" | "failed" | "refused";
 	output?: string;
 	truncated?: boolean;
 }
 
 export type Extra = Record<string, unknown>;
+
+/** Qui a tranché une demande d'approbation. */
+export interface Decider {
+	kind: "local_ui" | "client" | "expiry" | "cancellation";
+	client?: string;
+	command_id?: string;
+}
+
+/** Issue d'une demande d'approbation : définitive. */
+export interface Resolution {
+	outcome: "accepted" | "denied" | "expired" | "cancelled";
+	decided_by: Decider;
+	reason?: string;
+}
+
+/** Demande d'approbation d'un appel d'outil. */
+export interface Approval {
+	id: string;
+	turn_id?: string;
+	tool_call?: ToolCall;
+	/** agent : mécanisme de l'agent ; policy : politique de l'adaptateur. */
+	source: "agent" | "policy";
+	/** Échéance, en RFC 3339. */
+	deadline?: string;
+	resolution?: Resolution;
+	extra?: Extra;
+}
 
 export interface Event {
 	kind: string;
@@ -89,6 +117,8 @@ export interface Hello {
 	model?: string;
 	title?: string;
 	state?: "running";
+	/** Tour en cours, quand state vaut running. */
+	turn_id?: string;
 	link?: Link;
 	/** Flux des messages numérotés de cette instance (reprise, ERR-01). */
 	stream?: string;
@@ -115,6 +145,23 @@ export interface CommandAck {
 	status: "accepted" | "rejected";
 	code?: string;
 	message?: string;
+	/** Issue effective d'une demande visée par une décision rejetée. */
+	resolution?: Resolution;
+}
+
+/** Demande d'approbation, numérotée dans le flux. */
+export interface ApprovalRequest {
+	type: "approval_request";
+	seq?: number;
+	approval: Approval;
+}
+
+/** Issue appliquée d'une demande, numérotée dans le flux. */
+export interface ApprovalResult {
+	type: "approval_result";
+	seq?: number;
+	approval_id: string;
+	resolution: Resolution;
 }
 
 export type ByeReason = "closed" | "new" | "resume" | "fork" | "reload";
@@ -125,7 +172,7 @@ export interface Bye {
 	reason: ByeReason;
 }
 
-export type Outgoing = Hello | EventMsg | History | CommandAck | Bye;
+export type Outgoing = Hello | EventMsg | History | CommandAck | Bye | ApprovalRequest | ApprovalResult;
 
 // Messages du démon vers l'adaptateur.
 
@@ -154,13 +201,30 @@ export interface Prompt {
 	extra?: Extra;
 }
 
+/** Décision d'un client sur une demande d'approbation. */
+export interface ApprovalReply {
+	type: "approval_reply";
+	command_id: string;
+	approval_id: string;
+	decision: "accept" | "deny";
+	origin?: Origin;
+}
+
+/** Interruption d'un tour précis. */
+export interface Cancel {
+	type: "cancel";
+	command_id: string;
+	turn_id: string;
+	origin?: Origin;
+}
+
 export interface DaemonError {
 	type: "error";
 	code: string;
 	message: string;
 }
 
-export type Incoming = Welcome | Refused | Prompt | DaemonError | { type: string };
+export type Incoming = Welcome | Refused | Prompt | ApprovalReply | Cancel | DaemonError | { type: string };
 
 // Codes de rejet utilisés par l'adaptateur.
 export const Codes = {
@@ -168,6 +232,9 @@ export const Codes = {
 	agentRejected: "agent_rejected",
 	notConfirmed: "not_confirmed",
 	unsupportedVersion: "unsupported_version",
+	approvalResolved: "approval_resolved",
+	unknownApproval: "unknown_approval",
+	turnEnded: "turn_ended",
 } as const;
 
 /** Texte d'un contenu, blocs de texte seuls. */

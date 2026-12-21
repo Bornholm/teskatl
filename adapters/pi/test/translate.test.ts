@@ -166,3 +166,23 @@ describe("Translator", () => {
 		assert.deepEqual(toContent([{ type: "thinking", thinking: "secret", redacted: true }]), []);
 	});
 });
+
+describe("Translator, appels soumis à approbation", () => {
+	it("annonce l'appel en attente, puis en cours", async () => {
+		const tr = new Translator();
+		const start = tr.toolStart({ toolCallId: "c1", toolName: "bash", args: { command: "ls" } }, true);
+		assert.equal(start.at(-1)?.tool_call?.status, "pending");
+		assert.deepEqual(tr.toolApproved("c1").map((e) => e.tool_call?.status), ["in_progress"]);
+		assert.equal(tr.toolEnd({ toolCallId: "c1", result: "ok" })[0].tool_call?.status, "completed");
+		assert.deepEqual(tr.toolApproved("c1"), []);
+	});
+
+	it("termine un appel refusé à l'état refused", async () => {
+		const tr = new Translator();
+		tr.toolStart({ toolCallId: "c2", toolName: "write" }, true);
+		tr.toolRefused("c2");
+		const end = tr.toolEnd({ toolCallId: "c2", isError: true, result: { content: [{ type: "text", text: "Appel refusé" }] } });
+		assert.equal(end[0].tool_call?.status, "refused");
+		assert.equal(end[0].tool_call?.output, "Appel refusé");
+	});
+});

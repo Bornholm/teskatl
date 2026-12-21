@@ -215,7 +215,7 @@ export function toolOutput(result: unknown): { output?: string; truncated?: bool
 	return { output: text };
 }
 
-function toolArguments(args: unknown): { arguments?: unknown; truncated?: boolean } {
+export function toolArguments(args: unknown): { arguments?: unknown; truncated?: boolean } {
 	if (args === undefined) return {};
 	try {
 		const json = JSON.stringify(args);
@@ -242,6 +242,9 @@ export class Translator {
 	private currentAgentMessage: string | undefined;
 	private currentUserMessage: string | undefined;
 	private expected: Expected[] = [];
+	/** Appels annoncés en attente d'approbation, puis refusés. */
+	private awaiting = new Set<string>();
+	private refused = new Set<string>();
 	private readonly prefix: string;
 
 	/** prefix distingue les identifiants de deux instances pour une même session. */
@@ -252,6 +255,11 @@ export class Translator {
 	/** Un tour est en cours. */
 	get busy(): boolean {
 		return this.turnId !== undefined;
+	}
+
+	/** Le tour en cours, s'il y en a un. */
+	get currentTurn(): string | undefined {
+		return this.turnId;
 	}
 
 	/** Annonce une instruction injectée, pour relier son message à sa commande. */
@@ -301,6 +309,8 @@ export class Translator {
 		this.turnId = undefined;
 		this.currentAgentMessage = undefined;
 		this.currentUserMessage = undefined;
+		this.awaiting.clear();
+		this.refused.clear();
 		return [ev];
 	}
 
@@ -404,14 +414,34 @@ export class Translator {
 		return out;
 	}
 
-	toolStart(e: PiToolEvent): Event[] {
+	/**
+	 * Début d'un appel d'outil. Pi annonce l'exécution avant de consulter
+	 * les gestionnaires qui peuvent la bloquer : un appel soumis à
+	 * approbation (awaitingApproval) s'annonce donc « en attente », puis
+	 * passe « en cours » (toolApproved) ou « refusé » (toolRefused), et
+	 * jamais « en cours » avant la décision (13.6).
+	 */
+	toolStart(e: PiToolEvent, awaitingApproval = false): Event[] {
 		const out: Event[] = [];
 		this.startTurn(out);
-		const call: ToolCall = { id: e.toolCallId, name: e.toolName ?? "?", status: "in_progress", ...toolArguments(e.args) };
+		if (awaitingApproval) this.awaiting.add(e.toolCallId);
+		const status = awaitingApproval ? "pending" : "in_progress";
+		const call: ToolCall = { id: e.toolCallId, name: e.toolName ?? "?", status, ...toolArguments(e.args) };
 		const ev: Event = { kind: "tool_call_started", turn_id: this.turnId, tool_call: call, key: toolKey(e.toolCallId) };
 		if (e.parentToolCallId) ev.extra = { [EXTRA_KEY]: { parent_tool_call_id: e.parentToolCallId } };
 		out.push(ev);
 		return out;
+	}
+
+	/** L'appel en attente est autorisé : il passe en cours. */
+	toolApproved(toolCallId: string): Event[] {
+		if (!this.awaiting.delete(toolCallId)) return [];
+		return [{ kind: "tool_call_updated", turn_id: this.turnId, tool_call: { id: toolCallId, status: "in_progress" } }];
+	}
+
+	/** L'appel en attente est refusé : sa fin sera « refusé ». */
+	toolRefused(toolCallId: string): void {
+		if (this.awaiting.delete(toolCallId)) this.refused.add(toolCallId);
 	}
 
 	toolUpdate(e: PiToolEvent): Event[] {
@@ -422,11 +452,14 @@ export class Translator {
 	}
 
 	toolEnd(e: PiToolEvent): Event[] {
+		let status: ToolCall["status"] = e.isError ? "failed" : "completed";
+		// Bloqué faute d'approbation, ou abandonné avant la décision.
+		if (this.refused.delete(e.toolCallId) || this.awaiting.delete(e.toolCallId)) status = "refused";
 		return [
 			{
 				kind: "tool_call_ended",
 				turn_id: this.turnId,
-				tool_call: { id: e.toolCallId, status: e.isError ? "failed" : "completed", ...toolOutput(e.result) },
+				tool_call: { id: e.toolCallId, status, ...toolOutput(e.result) },
 				key: toolKey(e.toolCallId),
 			},
 		];

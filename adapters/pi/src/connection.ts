@@ -17,7 +17,7 @@ import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { createConnection as nodeCreateConnection, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { PROTOCOL_VERSIONS, type Bye, type Event, type Hello, type Incoming, type Outgoing, type Prompt } from "./protocol.ts";
+import { PROTOCOL_VERSIONS, type ApprovalReply, type Bye, type Cancel, type Event, type Hello, type Incoming, type Outgoing, type Prompt } from "./protocol.ts";
 
 export type LinkStatus = "connecting" | "connected" | "disconnected" | "refused" | "closed";
 
@@ -30,6 +30,8 @@ export interface LinkOptions {
 	/** Construit l'annonce à chaque connexion : l'état peut avoir changé. */
 	hello: () => Hello;
 	onPrompt: (p: Prompt) => void;
+	onApprovalReply?: (r: ApprovalReply) => void;
+	onCancel?: (c: Cancel) => void;
 	onStatus?: (status: LinkStatus, detail?: string) => void;
 	log?: (msg: string) => void;
 	/** Identifiant du flux de messages numérotés de cette instance. */
@@ -105,8 +107,8 @@ export const MAX_HISTORY_CHUNK = 1 << 20;
 export const MAX_PENDING = 1000;
 
 export class DaemonLink {
-	private readonly opts: Required<Omit<LinkOptions, "daemonLog" | "onStatus" | "log">> &
-		Pick<LinkOptions, "daemonLog" | "onStatus" | "log">;
+	private readonly opts: Required<Omit<LinkOptions, "daemonLog" | "onStatus" | "log" | "onApprovalReply" | "onCancel">> &
+		Pick<LinkOptions, "daemonLog" | "onStatus" | "log" | "onApprovalReply" | "onCancel">;
 	private state: State = "idle";
 	private socket: Socket | undefined;
 	/** Messages numérotés envoyés ou à envoyer, non confirmés. */
@@ -166,6 +168,14 @@ export class DaemonLink {
 	/** Envoie un événement, numéroté, et le garde pour un renvoi. */
 	event(event: Event): void {
 		this.numbered((seq) => ({ type: "event", seq, event }));
+	}
+
+	/**
+	 * Envoie un message numéroté du flux (demande ou issue d'approbation) :
+	 * comme un événement, il est renvoyé après une coupure.
+	 */
+	sendNumbered(build: (seq: number) => Outgoing): void {
+		this.numbered(build);
 	}
 
 	/**
@@ -484,6 +494,12 @@ export class DaemonLink {
 			}
 			case "prompt":
 				if (this.state === "ready") this.opts.onPrompt(msg as Prompt);
+				return;
+			case "approval_reply":
+				if (this.state === "ready") this.opts.onApprovalReply?.(msg as ApprovalReply);
+				return;
+			case "cancel":
+				if (this.state === "ready") this.opts.onCancel?.(msg as Cancel);
 				return;
 			case "error": {
 				const e = msg as Extract<Incoming, { type: "error"; code: string }>;
