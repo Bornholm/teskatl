@@ -48,6 +48,7 @@ func runDaemon(args []string) int {
 	maxAge := fs.Duration("retention-age", session.DefaultMaxAge, "âge au-delà duquel un événement du journal est purgé (négatif : sans limite)")
 	maxSize := fs.String("retention-size", "32MiB", "taille maximale du journal d'une session (0 ou négatif : sans limite)")
 	endedTTL := fs.Duration("ended-retention", session.DefaultEndedTTL, "délai avant d'effacer une session terminée (négatif : jamais)")
+	maxKeys := fs.Int("retention-keys", session.DefaultMaxKeys, "clés d'historique retenues par session pour ne pas réimporter l'historique (négatif : sans limite)")
 	if code, stop := parse(fs, args); stop {
 		return code
 	}
@@ -71,7 +72,7 @@ func runDaemon(args []string) int {
 	reg, err := session.New(session.Options{
 		Store:              st,
 		UnavailableTimeout: *timeout,
-		Retention:          session.Retention{MaxAge: *maxAge, MaxBytes: maxBytes, EndedTTL: *endedTTL},
+		Retention:          session.Retention{MaxAge: *maxAge, MaxBytes: maxBytes, EndedTTL: *endedTTL, MaxKeys: *maxKeys},
 		Logger:             logger,
 	})
 	if err != nil {
