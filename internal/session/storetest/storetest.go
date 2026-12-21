@@ -158,6 +158,42 @@ func Run(t *testing.T, f Factory) {
 		}
 	})
 
+	t.Run("prune_keys", func(t *testing.T) {
+		s := f.New(t)
+		must(t, s.SaveSession(info("s1")))
+		key := func(i int) session.EventKey {
+			return session.EventKey{Kind: proto.EventMessageStarted, Key: string(rune('a' + i))}
+		}
+		for i := 0; i < 6; i++ {
+			_, err := s.Append("s1", t0, proto.Event{Kind: proto.EventMessageStarted, Key: key(i).Key}, nil)
+			must(t, err)
+		}
+		// La clé 0 revient plus tard : elle devient récente.
+		_, err := s.Append("s1", t0, proto.Event{Kind: proto.EventMessageStarted, Key: key(0).Key}, nil)
+		must(t, err)
+		// Seules les clés d'événements purgés (numéro < 5) peuvent partir.
+		n, err := s.PruneKeys("s1", 2, 5)
+		must(t, err)
+		if n != 3 {
+			t.Fatalf("%d clés oubliées, 3 attendues", n)
+		}
+		if f.Reopen != nil {
+			s = f.Reopen(t, s)
+		}
+		all := []session.EventKey{key(0), key(1), key(2), key(3), key(4), key(5)}
+		got, err := s.HasKeys("s1", all)
+		must(t, err)
+		want := []bool{true, false, false, false, true, true}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("clés après oubli : %v, attendu %v", got, want)
+			}
+		}
+		if n, _ := s.PruneKeys("s1", 10, 100); n != 0 {
+			t.Fatalf("oubli sous la borne : %d", n)
+		}
+	})
+
 	t.Run("read_sized", func(t *testing.T) {
 		s := f.New(t)
 		must(t, s.SaveSession(info("s1")))

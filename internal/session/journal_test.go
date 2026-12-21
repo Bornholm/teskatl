@@ -266,6 +266,50 @@ func TestHistoryWithoutKeyRefused(t *testing.T) {
 	}
 }
 
+// Les clés des événements purgés sont bornées par MaxKeys ; celles du
+// journal conservé restent, et l'historique renvoyé n'est pas réimporté.
+func TestPurgeBoundsHistoryKeys(t *testing.T) {
+	r := newReg(t, session.Options{Retention: session.Retention{MaxBytes: 2000, MaxKeys: 4, Interval: -1}})
+	a := adapter{}
+	o, _ := r.Attach(helloStream("conv", ""), a)
+	id := o.Info.ID
+	var hist []proto.Event
+	for i := 0; i < 20; i++ {
+		k := fmt.Sprintf("k%02d", i)
+		hist = append(hist, proto.Event{Kind: proto.EventMessageEnded, MessageID: k, Role: proto.RoleUser, Content: proto.TextContent("une entrée"), Key: k})
+	}
+	_, err := r.History(id, a, hist, 0)
+	must(t, err)
+	r.Purge()
+	info, _ := r.Get(id)
+	if info.FirstSeq <= 1 {
+		t.Fatal("rien n'a été purgé")
+	}
+	// Le renvoi des entrées encore journalisées n'importe rien.
+	recs := all(t, r, id)
+	var kept []proto.Event
+	for _, rec := range recs {
+		if rec.Event.Key != "" {
+			kept = append(kept, rec.Event)
+		}
+	}
+	if n, _ := r.History(id, a, kept, 0); n != 0 {
+		t.Fatalf("entrées conservées réimportées : %d", n)
+	}
+	// Au plus MaxKeys clés en tout : les clés des purgés partent, les plus
+	// anciennes d'abord, jamais celles du journal conservé.
+	purged := 20 - len(kept)
+	if purged <= 4 {
+		t.Fatalf("trop peu de purgés pour le test : %d", purged)
+	}
+	want := purged - max(0, 4-len(kept))
+	n, err := r.History(id, a, hist[:purged], 0)
+	must(t, err)
+	if n != want {
+		t.Fatalf("%d entrées purgées réimportées, %d attendues (borne 4 clés, %d conservées)", n, want, len(kept))
+	}
+}
+
 // Un message numéroté refusé avance quand même le flux : il ne sera pas
 // renvoyé en boucle.
 func TestRejectedNumberedEventConsumed(t *testing.T) {

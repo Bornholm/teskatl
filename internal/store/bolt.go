@@ -52,6 +52,7 @@ var (
 	bMeta     = []byte("meta")
 	bEvents   = []byte("events")
 	bKeys     = []byte("keys")
+	bKeyOrder = []byte("key_order")
 	bCommands = []byte("commands")
 	kInfo     = []byte("info")
 	kSource   = []byte("source")
@@ -140,7 +141,7 @@ func (b *Bolt) SaveSession(info proto.SessionInfo) error {
 		if err != nil {
 			return err
 		}
-		for _, name := range [][]byte{bEvents, bKeys, bCommands} {
+		for _, name := range [][]byte{bEvents, bKeys, bKeyOrder, bCommands} {
 			if _, err := s.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
@@ -289,7 +290,7 @@ func (b *Bolt) Append(sessionID string, at time.Time, ev proto.Event, src *sessi
 			return err
 		}
 		if ev.Key != "" {
-			if err := s.Bucket(bKeys).Put(keyBytes(session.EventKey{Kind: ev.Kind, Key: ev.Key}), nil); err != nil {
+			if err := putKey(s, session.EventKey{Kind: ev.Kind, Key: ev.Key}, seq); err != nil {
 				return err
 			}
 		}
@@ -314,6 +315,21 @@ func (b *Bolt) SetSource(sessionID string, src session.Source) error {
 
 func keyBytes(k session.EventKey) []byte { return []byte(k.Kind + "\x00" + k.Key) }
 
+// putKey retient une clé avec le numéro de l'événement qui l'apporte. Le
+// compartiment key_order range les clés par numéro, pour oublier les plus
+// anciennes ; une entrée périmée (clé revue plus tard) y est tolérée.
+func putKey(s *bolt.Bucket, k session.EventKey, seq uint64) error {
+	order, err := s.CreateBucketIfNotExists(bKeyOrder)
+	if err != nil {
+		return err
+	}
+	kb := keyBytes(k)
+	if err := s.Bucket(bKeys).Put(kb, u64(seq)); err != nil {
+		return err
+	}
+	return order.Put(append(u64(seq), kb...), nil)
+}
+
 // HasKeys implémente session.Store.
 func (b *Bolt) HasKeys(sessionID string, keys []session.EventKey) ([]bool, error) {
 	out := make([]bool, len(keys))
@@ -329,6 +345,51 @@ func (b *Bolt) HasKeys(sessionID string, keys []session.EventKey) ([]bool, error
 		return nil
 	})
 	return out, err
+}
+
+// PruneKeys implémente session.Store.
+func (b *Bolt) PruneKeys(sessionID string, keep int, before uint64) (int, error) {
+	n := 0
+	err := b.db.Update(func(tx *bolt.Tx) error {
+		s, err := mustSession(tx, sessionID)
+		if err != nil {
+			return err
+		}
+		keys := s.Bucket(bKeys)
+		excess := keys.Stats().KeyN - keep
+		order := s.Bucket(bKeyOrder)
+		if excess <= 0 || order == nil {
+			return nil
+		}
+		var stale, drop [][]byte
+		c := order.Cursor()
+		for k, _ := c.First(); k != nil && n < excess; k, _ = c.Next() {
+			seq := binary.BigEndian.Uint64(k[:8])
+			if seq >= before {
+				break
+			}
+			kb := append([]byte(nil), k[8:]...)
+			stale = append(stale, append([]byte(nil), k...))
+			// La clé a pu être revue depuis : seule l'entrée qui porte son
+			// numéro actuel l'oublie.
+			if v := keys.Get(kb); v != nil && len(v) == 8 && binary.BigEndian.Uint64(v) == seq {
+				drop = append(drop, kb)
+				n++
+			}
+		}
+		for _, k := range stale {
+			if err := order.Delete(k); err != nil {
+				return err
+			}
+		}
+		for _, k := range drop {
+			if err := keys.Delete(k); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return n, err
 }
 
 // Read implémente session.Store.

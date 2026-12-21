@@ -76,8 +76,12 @@ type Store interface {
 	SetSource(sessionID string, src Source) error
 	// HasKeys indique, pour chaque couple, si un événement de ce type et de
 	// cette clé a été journalisé dans la session, même s'il a été purgé
-	// depuis. Une seule lecture pour tous.
+	// depuis (dans la limite de PruneKeys). Une seule lecture pour tous.
 	HasKeys(sessionID string, keys []EventKey) ([]bool, error)
+	// PruneKeys oublie les clés les plus anciennes au-delà de keep, parmi
+	// celles des événements de numéro inférieur à before (déjà purgés). Elle
+	// rend le nombre de clés oubliées.
+	PruneKeys(sessionID string, keep int, before uint64) (int, error)
 	// Read rend au plus limit événements de numéro strictement supérieur à
 	// afterSeq, dans l'ordre (limit <= 0 : sans limite).
 	Read(sessionID string, afterSeq uint64, limit int) ([]proto.Record, error)
@@ -91,7 +95,7 @@ type Store interface {
 	// Size rend la taille du journal conservé, en octets encodés.
 	Size(sessionID string) (int64, error)
 	// Trim supprime les événements de numéro strictement inférieur à
-	// firstKept.
+	// firstKept. Les clés de ces événements restent connues.
 	Trim(sessionID string, firstKept uint64) error
 
 	// SaveCommand enregistre ou met à jour l'accusé d'une commande.
@@ -235,6 +239,36 @@ func (m *MemoryStore) HasKeys(sessionID string, keys []EventKey) ([]bool, error)
 		_, out[i] = s.keys[k]
 	}
 	return out, nil
+}
+
+// PruneKeys implémente Store.
+func (m *MemoryStore) PruneKeys(sessionID string, keep int, before uint64) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.get(sessionID)
+	if err != nil {
+		return 0, err
+	}
+	excess := len(s.keys) - keep
+	if excess <= 0 {
+		return 0, nil
+	}
+	type aged struct {
+		k   EventKey
+		seq uint64
+	}
+	var old []aged
+	for k, seq := range s.keys {
+		if seq < before {
+			old = append(old, aged{k, seq})
+		}
+	}
+	sort.Slice(old, func(i, j int) bool { return old[i].seq < old[j].seq })
+	n := min(excess, len(old))
+	for _, a := range old[:n] {
+		delete(s.keys, a.k)
+	}
+	return n, nil
 }
 
 // Read implémente Store.

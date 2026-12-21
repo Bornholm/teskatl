@@ -18,6 +18,10 @@ const (
 	DefaultEndedTTL = 14 * 24 * time.Hour
 	// DefaultPurgeInterval : la purge passe toutes les dix minutes.
 	DefaultPurgeInterval = 10 * time.Minute
+	// DefaultMaxKeys : une session retient au plus 50 000 clés d'historique,
+	// quelques Mio, soit environ 25 000 messages ou appels d'outils (une clé
+	// par début et une par fin).
+	DefaultMaxKeys = 50_000
 )
 
 // Retention borne la conservation des journaux (F12-13). Une valeur nulle
@@ -33,6 +37,19 @@ type Retention struct {
 	// Interval sépare deux purges automatiques. Négatif : aucune purge
 	// automatique, Purge s'appelle à la main.
 	Interval time.Duration
+	// MaxKeys borne le nombre de clés d'historique retenues par session.
+	// Seules les clés d'événements déjà purgés sont oubliées, les plus
+	// anciennes d'abord : celles du journal conservé restent, quitte à
+	// dépasser la borne.
+	//
+	// Compromis : les clés servent à ne pas réimporter l'historique que
+	// l'adaptateur renvoie à chaque raccordement (F12-06), y compris pour
+	// des entrées dont le journal a été purgé. Les garder toutes ferait
+	// croître le fichier d'état sans borne ; en oublier rend possible le
+	// réimport, en fin de journal, des entrées les plus anciennes d'une
+	// conversation qui en compte plus que la borne. La borne par défaut
+	// dépasse de loin une conversation ordinaire.
+	MaxKeys int
 }
 
 func (r *Retention) defaults() {
@@ -47,6 +64,9 @@ func (r *Retention) defaults() {
 	}
 	if r.Interval == 0 {
 		r.Interval = DefaultPurgeInterval
+	}
+	if r.MaxKeys == 0 {
+		r.MaxKeys = DefaultMaxKeys
 	}
 }
 
@@ -99,18 +119,33 @@ func (r *Registry) purgeSession(id string) error {
 	// Le journal avant la coupe ne change plus : la recherche se fait hors
 	// du verrou, seule la coupe elle-même touche au stockage.
 	cut, err := r.cutPoint(id, now)
-	if err != nil || cut == 0 {
+	if err != nil {
 		return err
 	}
-	if err := r.opts.Store.Trim(id, cut); err != nil {
-		return err
+	if cut != 0 {
+		if err := r.opts.Store.Trim(id, cut); err != nil {
+			return err
+		}
+		r.mu.Lock()
+		if e, ok := r.sessions[id]; ok && e.info.FirstSeq < cut {
+			e.info.FirstSeq = cut
+		}
+		r.mu.Unlock()
+		r.opts.Logger.Debug("journal purgé", "session", id, "first_seq", cut)
 	}
-	r.mu.Lock()
-	if e, ok := r.sessions[id]; ok && e.info.FirstSeq < cut {
-		e.info.FirstSeq = cut
+	if ret.MaxKeys > 0 {
+		first, _, err := r.opts.Store.Bounds(id)
+		if err != nil {
+			return err
+		}
+		n, err := r.opts.Store.PruneKeys(id, ret.MaxKeys, first)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			r.opts.Logger.Info("clés d'historique oubliées", "session", id, "keys", n)
+		}
 	}
-	r.mu.Unlock()
-	r.opts.Logger.Debug("journal purgé", "session", id, "first_seq", cut)
 	return nil
 }
 
