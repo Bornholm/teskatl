@@ -139,7 +139,7 @@ func TestReconnectStopsOnDefinitiveRefusal(t *testing.T) {
 	}
 	res := make(chan result, 1)
 	go func() {
-		_, _, stopped, err := reconnect(env.Socket, "inconnue", 0, make(chan os.Signal), func(string) {})
+		_, _, stopped, err := reconnect(socketDialer(env.Socket), "inconnue", 0, make(chan os.Signal), func(string) {})
 		res <- result{stopped, err}
 	}()
 	select {
@@ -164,7 +164,7 @@ func TestReconnectNotifiesWhileWaiting(t *testing.T) {
 	sigs := make(chan os.Signal, 1)
 	done := make(chan bool, 1)
 	go func() {
-		_, _, stopped, _ := reconnect(socket, "s", 0, sigs, func(m string) { notes <- m })
+		_, _, stopped, _ := reconnect(socketDialer(socket), "s", 0, sigs, func(m string) { notes <- m })
 		done <- stopped
 	}()
 	select {

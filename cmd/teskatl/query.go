@@ -38,17 +38,95 @@ func runStatus(args []string) int {
 	fmt.Printf("Contrat    : version %d\n", st.ProtocolVersion)
 	fmt.Printf("Sessions   : %d, dont %d non terminées\n", st.Sessions, st.ActiveSessions)
 	fmt.Printf("Connexions : %d adaptateurs, %d clients\n", st.Adapters, st.Clients)
+	printRemoteStatus(st.Remote)
 	return exitOK
+}
+
+// printRemoteStatus décrit l'accès distant : identité, adresses, relais et
+// appareils connectés.
+func printRemoteStatus(r *proto.RemoteStatus) {
+	if r == nil {
+		fmt.Println("Distant    : désactivé (--no-remote)")
+		return
+	}
+	if r.Error != "" {
+		fmt.Printf("Distant    : indisponible (%s)\n", r.Error)
+		fmt.Printf("Appareils  : %d autorisés\n", r.Devices)
+		return
+	}
+	fmt.Printf("Distant    : machine %q, identité %s\n", r.Name, r.PeerID)
+	for i, a := range r.Listen {
+		label := "Écoute     :"
+		if i > 0 {
+			label = "            "
+		}
+		fmt.Printf("%s %s\n", label, a)
+	}
+	for i, a := range r.Addrs {
+		label := "Annoncées  :"
+		if i > 0 {
+			label = "            "
+		}
+		fmt.Printf("%s %s\n", label, a)
+	}
+	if len(r.Relays) == 0 {
+		fmt.Println("Relais     : aucun configuré (--relay)")
+	}
+	for i, rs := range r.Relays {
+		label := "Relais     :"
+		if i > 0 {
+			label = "            "
+		}
+		state := "injoignable"
+		switch {
+		case rs.Reserved:
+			state = "circuit réservé"
+		case rs.Connected:
+			state = "connecté, sans circuit annoncé"
+		}
+		fmt.Printf("%s %s (%s)\n", label, rs.Addr, state)
+	}
+	if len(r.Rendezvous) == 0 {
+		fmt.Println("Rendez-vous: aucun configuré (--rendezvous)")
+	} else {
+		fmt.Printf("Rendez-vous: %s\n", strings.Join(r.Rendezvous, ", "))
+	}
+	if r.Pairing {
+		fmt.Println("Appairage  : procédure ouverte")
+	}
+	fmt.Printf("Appareils  : %d autorisés, %d connectés\n", r.Devices, len(r.Connected))
+	for _, d := range r.Connected {
+		fmt.Printf("             %s (%s), %s\n", d.Name, d.ID, deviceState(d))
+	}
 }
 
 func runSessions(args []string) int {
 	fs, socket := newFlags("sessions", "")
 	asJSON := fs.Bool("json", false, "sortie JSON")
 	all := fs.Bool("all", false, "inclure les sessions terminées")
+	rf := remoteFlags(fs)
+	machine := fs.String("remote", "", "lister les sessions d'une machine appairée, par libp2p")
 	if code, stop := parse(fs, args); stop {
 		return code
 	}
-	c, err := dial(*socket)
+	connect := socketDialer(*socket)
+	if *machine != "" {
+		rc, err := rf.open()
+		if err != nil {
+			return fail(err)
+		}
+		defer rc.Close()
+		m, err := rc.Machine(*machine)
+		if err != nil {
+			return fail(err)
+		}
+		connect = remoteDialer(rc, m, func(msg string) {
+			if !*asJSON && isTerminal(os.Stderr) {
+				fmt.Fprintf(os.Stderr, "· %s\n", msg)
+			}
+		})
+	}
+	c, err := connect()
 	if err != nil {
 		return fail(err)
 	}

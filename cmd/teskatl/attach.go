@@ -41,6 +41,8 @@ func runAttach(args []string) int {
 	from := fs.Uint64("from", 0, "rejouer le journal après ce numéro de séquence (curseur)")
 	resume := fs.Bool("resume", false, "reprendre après le dernier événement affiché par un attach précédent")
 	asJSON := fs.Bool("json", false, "sortie JSONL : événements et accusés bruts")
+	rf := remoteFlags(fs)
+	machine := fs.String("remote", "", "suivre la session sur une machine appairée, par libp2p (identité, préfixe ou nom de la machine)")
 	if code, stop := parse(fs, args); stop {
 		return code
 	}
@@ -58,7 +60,28 @@ func runAttach(args []string) int {
 		return exitUsage
 	}
 
-	c, err := dial(*socket)
+	// connect ouvre une connexion : le socket local, ou un flux vers la
+	// machine distante. Les deux portent le même contrat.
+	connect := socketDialer(*socket)
+	cursorKey := func(id string) string { return id }
+	if *machine != "" {
+		rc, err := rf.open()
+		if err != nil {
+			return fail(err)
+		}
+		defer rc.Close()
+		m, err := rc.Machine(*machine)
+		if err != nil {
+			return fail(err)
+		}
+		cursorKey = func(id string) string { return "remote-" + m.ID + "-" + id }
+		connect = remoteDialer(rc, m, func(msg string) {
+			if !*asJSON && isTerminal(os.Stderr) {
+				fmt.Fprintf(os.Stderr, "· %s\n", msg)
+			}
+		})
+	}
+	c, err := connect()
 	if err != nil {
 		return fail(err)
 	}
@@ -74,7 +97,7 @@ func runAttach(args []string) int {
 	if *resume {
 		if id, err := resolveRef(c, ref); err == nil {
 			target = id
-			if saved, ok := loadCursor(id); ok && saved > cursor {
+			if saved, ok := loadCursor(cursorKey(id)); ok && saved > cursor {
 				cursor = saved
 			}
 		} else if isTerminal(os.Stderr) {
@@ -112,7 +135,7 @@ func runAttach(args []string) int {
 	// Le curseur est le dernier événement affiché : il est enregistré pour
 	// --resume et rappelé à la sortie.
 	defer func() {
-		saveCursor(info.ID, cursor)
+		saveCursor(cursorKey(info.ID), cursor)
 		if !*asJSON {
 			out.endLine()
 		}
@@ -133,7 +156,7 @@ func runAttach(args []string) int {
 			out.line(ansiYellow, "… historique incomplet : les événements %d à %d ne sont plus conservés, le journal reprend à %d", cursor+1, s.Session.FirstSeq-1, s.Session.FirstSeq)
 		}
 		cursor = afterGap(cursor, s.Session)
-		saveCursor(info.ID, cursor)
+		saveCursor(cursorKey(info.ID), cursor)
 	}
 	gap(sub)
 
@@ -173,7 +196,7 @@ func runAttach(args []string) int {
 				}
 				c.Close()
 				var stopped bool
-				c, sub, stopped, err = reconnect(*socket, info.ID, cursor, sigs, func(msg string) {
+				c, sub, stopped, err = reconnect(connect, info.ID, cursor, sigs, func(msg string) {
 					if *asJSON {
 						fmt.Fprintf(os.Stderr, "teskatl : %s\n", msg)
 					} else {
@@ -364,9 +387,17 @@ func resumeWarning(ref string, cursor uint64, err error) string {
 	return fmt.Sprintf("teskatl : --resume ignoré pour %s (%v) : le journal est rejoué après %d", ref, err, cursor)
 }
 
+// dialer ouvre une connexion au démon, locale ou distante.
+type dialer func() (*local.Client, error)
+
+// socketDialer ouvre une connexion par le socket local.
+func socketDialer(socket string) dialer {
+	return func() (*local.Client, error) { return dial(socket) }
+}
+
 // resubscribe ouvre une connexion et s'abonne après le curseur.
-func resubscribe(socket, id string, cursor uint64) (*local.Client, *local.ClientSubscription, error) {
-	c, err := dial(socket)
+func resubscribe(connect dialer, id string, cursor uint64) (*local.Client, *local.ClientSubscription, error) {
+	c, err := connect()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -387,12 +418,12 @@ var waitNotice = 10 * time.Second
 // passagère (le démon peut redémarrer), en le rappelant par notify toutes
 // les waitNotice. Il rend l'erreur d'un refus définitif, et stopped sur un
 // signal d'arrêt.
-func reconnect(socket, id string, cursor uint64, sigs <-chan os.Signal, notify func(string)) (c *local.Client, sub *local.ClientSubscription, stopped bool, err error) {
+func reconnect(connect dialer, id string, cursor uint64, sigs <-chan os.Signal, notify func(string)) (c *local.Client, sub *local.ClientSubscription, stopped bool, err error) {
 	delay := 100 * time.Millisecond
 	start := time.Now()
 	next := start.Add(waitNotice)
 	for {
-		c, sub, err := resubscribe(socket, id, cursor)
+		c, sub, err := resubscribe(connect, id, cursor)
 		if err == nil {
 			return c, sub, false, nil
 		}
