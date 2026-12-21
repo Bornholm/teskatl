@@ -197,6 +197,16 @@ func newEntry(info proto.SessionInfo) *entry {
 	return e
 }
 
+// setTurn note le tour en cours. Un tour en cours sans identifiant reste
+// inconnu du démon : l'adaptateur tranche alors les interruptions.
+func (e *entry) setTurn(running bool, turn string) {
+	if !running {
+		turn = ""
+	}
+	e.running, e.turn, e.turnKnown = running, turn, !running || turn != ""
+	e.info.TurnID = turn
+}
+
 func newID() string {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
@@ -305,10 +315,8 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		e.info.LastActivity = now
 		received := r.useStream(e, h.Stream)
 		r.save(e)
-		e.running, e.turn, e.turnKnown = initial == proto.StateRunning, h.TurnID, true
-		if e.running && h.TurnID == "" {
-			e.turnKnown = false
-		}
+		e.setTurn(initial == proto.StateRunning, h.TurnID)
+		r.save(e)
 		r.refreshState(e)
 		return Opened{Info: e.info, Resumed: true, Received: received}, nil
 	}
@@ -346,7 +354,7 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 	r.sessions[info.ID] = e
 	r.active[key] = info.ID
 	e.adapter = a
-	e.running, e.turn, e.turnKnown = initial == proto.StateRunning, h.TurnID, initial != proto.StateRunning || h.TurnID != ""
+	e.setTurn(initial == proto.StateRunning, h.TurnID)
 	r.save(e)
 	r.useStream(e, h.Stream)
 	r.append(e, proto.Event{Kind: proto.EventStateChanged, State: initial, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)
@@ -494,11 +502,13 @@ func (r *Registry) PublishSeq(sessionID string, a Adapter, ev proto.Event, seq u
 	}
 	switch ev.Kind {
 	case proto.EventTurnStarted:
-		e.running, e.turn, e.turnKnown = true, ev.TurnID, ev.TurnID != ""
+		e.setTurn(true, ev.TurnID)
 		r.refreshState(e)
+		r.save(e)
 	case proto.EventTurnEnded:
-		e.running, e.turn, e.turnKnown = false, "", true
+		e.setTurn(false, "")
 		r.refreshState(e)
+		r.save(e)
 	case proto.EventSessionUpdated:
 		if ev.Model != "" {
 			e.info.Model = ev.Model

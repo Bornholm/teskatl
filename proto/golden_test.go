@@ -101,7 +101,7 @@ var samples = []struct {
 	{"event_tool_call_refused", &EventMsg{Event: Event{Kind: EventToolCallEnded, TurnID: "t1", Key: "call-2", ToolCall: &ToolCall{ID: "call-2", Status: ToolRefused, Output: "refusé"}}}},
 	{"sessions_awaiting_approval", &Sessions{ID: "r7", Sessions: []SessionInfo{{
 		ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent"}, Capabilities: []string{CapApprovals, CapCancel}, Cwd: "/w",
-		State: StateAwaitingApproval, StartedAt: t0, LastActivity: t0, FirstSeq: 1, LastSeq: 9,
+		State: StateAwaitingApproval, TurnID: "t1", StartedAt: t0, LastActivity: t0, FirstSeq: 1, LastSeq: 9,
 		Approvals: []Approval{{ID: "ap-7f3a", TurnID: "t1", Source: ApprovalSourcePolicy, ToolCall: &ToolCall{ID: "call-2", Name: "bash"}}},
 	}}}},
 	{"hello_running", &Hello{Versions: []int{1}, Agent: Agent{Name: "example-agent"}, Capabilities: []string{CapCancel}, Cwd: "/w", AgentSessionID: "c0ffee", State: StateRunning, TurnID: "t3"}},

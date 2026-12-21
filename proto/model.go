@@ -368,18 +368,21 @@ type Record struct {
 
 // SessionInfo décrit une session vue par le démon.
 type SessionInfo struct {
-	ID             string    `json:"id"`
-	Agent          Agent     `json:"agent"`
-	Capabilities   []string  `json:"capabilities"`
-	Cwd            string    `json:"cwd"`
-	AgentSessionID string    `json:"agent_session_id,omitempty"`
-	Model          string    `json:"model,omitempty"`
-	Title          string    `json:"title,omitempty"`
-	State          string    `json:"state"`
-	Link           *Link     `json:"link,omitempty"`
-	EndReason      string    `json:"end_reason,omitempty"`
-	StartedAt      time.Time `json:"started_at"`
-	LastActivity   time.Time `json:"last_activity"`
+	ID             string   `json:"id"`
+	Agent          Agent    `json:"agent"`
+	Capabilities   []string `json:"capabilities"`
+	Cwd            string   `json:"cwd"`
+	AgentSessionID string   `json:"agent_session_id,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	Title          string   `json:"title,omitempty"`
+	State          string   `json:"state"`
+	// TurnID est le tour en cours, quand le démon le connaît : la cible
+	// d'une interruption.
+	TurnID       string    `json:"turn_id,omitempty"`
+	Link         *Link     `json:"link,omitempty"`
+	EndReason    string    `json:"end_reason,omitempty"`
+	StartedAt    time.Time `json:"started_at"`
+	LastActivity time.Time `json:"last_activity"`
 	// FirstSeq et LastSeq bornent le journal conservé : premier numéro
 	// conservé et dernier numéro attribué. Un journal entièrement purgé a
 	// FirstSeq = LastSeq + 1 ; les numéros ne repartent jamais de zéro.
