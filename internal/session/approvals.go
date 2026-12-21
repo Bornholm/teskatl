@@ -156,16 +156,21 @@ func (r *Registry) RequestApproval(sessionID string, a Adapter, ap proto.Approva
 		return nil
 	}
 	ap.Resolution = nil
-	e.approvals[ap.ID] = &pendingApproval{approval: ap}
-	e.approvalOrder = append(e.approvalOrder, ap.ID)
-	e.syncApprovals()
 	cp := ap
+	// La demande n'existe qu'une fois journalisée : en cas d'échec, ni la
+	// description de la session ni les clients ne la voient, et le flux
+	// n'avance pas (même règle que PublishSeq).
 	if _, err := r.append(e, proto.Event{
 		Kind: proto.EventApprovalRequested, TurnID: ap.TurnID, Key: ap.ID, Approval: &cp,
 		Origin: &proto.Origin{Kind: proto.OriginDaemon},
 	}, src); err != nil {
 		return errorf(proto.CodeInternal, "journalisation impossible : %v", err)
 	}
+	// Le verrou est tenu depuis le début : aucun abonné ne peut lire la
+	// description entre l'écriture et l'enregistrement en mémoire.
+	e.approvals[ap.ID] = &pendingApproval{approval: ap}
+	e.approvalOrder = append(e.approvalOrder, ap.ID)
+	e.syncApprovals()
 	r.save(e)
 	r.refreshState(e)
 	return nil
