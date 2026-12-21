@@ -1,0 +1,188 @@
+package org.teskatl.app
+
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.teskatl.app.data.Demo
+import org.teskatl.app.data.FakeTeskatlRepository
+import org.teskatl.app.model.ApprovalDecision
+import org.teskatl.app.model.ApprovalState
+import org.teskatl.app.model.CommandState
+import org.teskatl.app.model.DeliveryMode
+import org.teskatl.app.model.NetworkState
+import org.teskatl.app.model.SessionRef
+import org.teskatl.app.ui.conversation.ConversationViewModel
+import org.teskatl.app.ui.conversation.SendKind
+import org.teskatl.app.conversation.TimelineItem
+import org.teskatl.app.ui.conversation.UiMessage
+import org.teskatl.app.ui.machines.MachinesViewModel
+import org.teskatl.app.ui.pairing.PairingStage
+import org.teskatl.app.ui.pairing.PairingViewModel
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val zone = ZoneId.of("Europe/Paris")
+    private val now = LocalDate.of(2026, 12, 21).atTime(14, 46, 24).atZone(zone).toInstant()
+    private val atlas = SessionRef(Demo.STATION, "s-atlas-a3f2")
+    private val site = SessionRef(Demo.STATION, "s-site-51be")
+
+    @Before
+    fun setUp() = Dispatchers.setMain(dispatcher)
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    private fun TestScope.repo() = FakeTeskatlRepository(backgroundScope, clock = { now }, chunkDelayMs = 10)
+
+    private fun TestScope.collect(vm: ConversationViewModel) = backgroundScope.launch { vm.state.collect {} }
+
+    @Test
+    fun machinesListed() = runTest(dispatcher) {
+        val vm = MachinesViewModel(repo())
+        backgroundScope.launch { vm.state.collect {} }
+        advanceUntilIdle()
+        assertTrue(vm.state.value.loaded)
+        assertEquals(5, vm.state.value.machines.size)
+    }
+
+    @Test
+    fun sendIsIdempotentAndProgresses() = runTest(dispatcher) {
+        val r = repo()
+        var n = 0
+        val vm = ConversationViewModel(r, site, newId = { "cmd-${n++}" })
+        collect(vm)
+        advanceUntilIdle()
+        vm.edit("Corrige le décalage.")
+        runCurrent()
+        assertEquals(SendKind.SEND, vm.state.value.composer?.sendKind)
+        vm.send()
+        vm.send()
+        runCurrent()
+        val sent = r.commands(site).first().filter { it.text == "Corrige le décalage." }
+        assertEquals(1, sent.size)
+        assertEquals("", vm.state.value.text)
+        advanceTimeBy(700)
+        runCurrent()
+        assertEquals(CommandState.RECEIVED_BY_MACHINE, r.commands(site).first().first { it.id == sent[0].id }.state)
+        advanceTimeBy(800)
+        runCurrent()
+        assertEquals(CommandState.ACCEPTED_BY_AGENT, r.commands(site).first().first { it.id == sent[0].id }.state)
+        val msg = vm.state.value.timeline.items.filterIsInstance<TimelineItem.UserMessage>().last()
+        assertEquals("Corrige le décalage.", msg.text)
+    }
+
+    @Test
+    fun offlineSendIsQueued() = runTest(dispatcher) {
+        val r = repo()
+        r.setNetwork(NetworkState.OFFLINE)
+        val vm = ConversationViewModel(r, site)
+        collect(vm)
+        advanceUntilIdle()
+        vm.edit("Plus tard.")
+        runCurrent()
+        assertEquals(SendKind.QUEUE, vm.state.value.composer?.sendKind)
+        vm.send()
+        runCurrent()
+        val cmd = r.outbox.first().first { it.text == "Plus tard." }
+        assertEquals(CommandState.QUEUED, cmd.state)
+        assertEquals(DeliveryMode.STANDARD, cmd.mode)
+        r.setNetwork(NetworkState.ONLINE)
+        advanceTimeBy(100)
+        runCurrent()
+    }
+
+    @Test
+    fun approvalAcceptedThenLateDecisionReported() = runTest(dispatcher) {
+        val r = repo()
+        val vm = ConversationViewModel(r, atlas)
+        collect(vm)
+        advanceTimeBy(100)
+        runCurrent()
+        val pending = vm.state.value.timeline.pendingApproval
+        assertNotNull(pending)
+        assertTrue(vm.state.value.composer!!.approvalPending)
+        vm.decide(ApprovalDecision.ACCEPT)
+        advanceTimeBy(500)
+        runCurrent()
+        assertNull(vm.state.value.timeline.pendingApproval)
+        val late = r.replyApproval(Demo.STATION, pending!!.id, ApprovalDecision.REFUSE)
+        assertTrue(late is org.teskatl.app.model.ApprovalReplyResult.Rejected)
+        assertEquals(ApprovalState.ACCEPTED, (late as org.teskatl.app.model.ApprovalReplyResult.Rejected).effective)
+    }
+
+    @Test
+    fun draftRestored() = runTest(dispatcher) {
+        val r = repo()
+        r.saveDraft(site, "Brouillon")
+        val vm = ConversationViewModel(r, site)
+        collect(vm)
+        advanceUntilIdle()
+        assertEquals("Brouillon", vm.state.value.text)
+    }
+
+    @Test
+    fun pairingWrongCodeKeepsProcedureThenSucceeds() = runTest(dispatcher) {
+        val r = repo()
+        val vm = PairingViewModel(r, null)
+        vm.showCode()
+        vm.edit("482-cactus-violon-sabre")
+        vm.submitCode()
+        advanceUntilIdle()
+        val failed = vm.stage.value as PairingStage.Failed
+        assertEquals(2, failed.remaining)
+        vm.showCode()
+        assertEquals("482-cactus-violon-sabre", (vm.stage.value as PairingStage.Code).text)
+        vm.edit("482-cactus-violon-sable")
+        vm.submitCode()
+        advanceUntilIdle()
+        val named = vm.stage.value as PairingStage.Name
+        assertEquals("atelier-02", named.proposed)
+        vm.rename("Atelier")
+        assertNotNull(vm.finish())
+        advanceUntilIdle()
+        assertTrue(r.machines.first().any { it.localName == "Atelier" })
+    }
+
+    @Test
+    fun pairingInvalidFormatRejectedLocally() = runTest(dispatcher) {
+        val vm = PairingViewModel(repo(), null)
+        vm.showCode()
+        vm.edit("abc")
+        vm.submitCode()
+        assertTrue((vm.stage.value as PairingStage.Code).invalid)
+        assertFalse(vm.stage.value is PairingStage.Progress)
+    }
+
+    @Test
+    fun copiedMessageClears() = runTest(dispatcher) {
+        val vm = ConversationViewModel(repo(), site)
+        collect(vm)
+        advanceUntilIdle()
+        vm.show(UiMessage.Copied)
+        runCurrent()
+        assertEquals(UiMessage.Copied, vm.state.value.message)
+        advanceTimeBy(6000)
+        runCurrent()
+        assertNull(vm.state.value.message)
+    }
+}

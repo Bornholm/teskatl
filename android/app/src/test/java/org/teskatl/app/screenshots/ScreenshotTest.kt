@@ -1,0 +1,238 @@
+package org.teskatl.app.screenshots
+
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.time.Duration
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.teskatl.app.data.Demo
+import org.teskatl.app.model.Capability
+import org.teskatl.app.model.ConnectionState
+import org.teskatl.app.model.NetworkState
+import org.teskatl.app.model.PairingStep
+import org.teskatl.app.model.SessionState
+import org.teskatl.app.model.ThemeChoice
+import org.teskatl.app.model.Transfer
+import org.teskatl.app.model.TransferDirection
+import org.teskatl.app.model.TransferState
+import org.teskatl.app.screenshots.Shots.ATLAS
+import org.teskatl.app.screenshots.Shots.BACKUPS
+import org.teskatl.app.screenshots.Shots.CONSOLE
+import org.teskatl.app.screenshots.Shots.MIGRATION
+import org.teskatl.app.screenshots.Shots.OUTILS
+import org.teskatl.app.screenshots.Shots.SITE
+import org.teskatl.app.screenshots.Shots.app
+import org.teskatl.app.screenshots.Shots.capture
+import org.teskatl.app.screenshots.Shots.conversation
+import org.teskatl.app.screenshots.Shots.now
+import org.teskatl.app.ui.Screen
+import org.teskatl.app.ui.conversation.ConversationActions
+import org.teskatl.app.ui.conversation.ConversationScreen
+import org.teskatl.app.ui.machines.NoMachineScreen
+import org.teskatl.app.ui.pairing.CameraPlaceholder
+import org.teskatl.app.ui.pairing.PairingScreen
+import org.teskatl.app.ui.pairing.PairingStage
+import org.teskatl.app.ui.settings.MachineSettingsScreen
+import org.teskatl.app.ui.settings.MachineSettingsUiState
+import org.teskatl.app.ui.settings.SettingsScreen
+import org.teskatl.app.ui.settings.SettingsUiState
+import org.teskatl.app.model.DeviceIdentity
+import org.teskatl.app.model.Settings
+import org.teskatl.app.model.StorageUsage
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = Shots.QUALIFIERS)
+class ScreenshotTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    @Before
+    fun setUp() = Shots.setUp()
+
+    // --- Machines ---------------------------------------------------------
+
+    @Test
+    fun machines() = app(rule, "machines", Screen.Machines)
+
+    @Test
+    fun machinesLight() = app(rule, "machines_light", Screen.Machines, theme = ThemeChoice.LIGHT)
+
+    @Test
+    @Config(qualifiers = "en-w390dp-h844dp-xxhdpi")
+    fun conversationEnglish() = app(rule, "conversation_approval_en", Screen.Machines, Screen.Conversation(ATLAS))
+
+    @Test
+    fun machinesEmpty() = capture(rule, "machines_empty") { NoMachineScreen({}, {}) }
+
+    @Test
+    fun accessDenied() = app(rule, "access_denied", Screen.Machines, Screen.AccessDenied(Demo.OFFICE))
+
+    // --- Appairage ----------------------------------------------------------
+
+    private fun pairing(name: String, stage: PairingStage) = capture(rule, name) {
+        PairingScreen(stage, { m -> CameraPlaceholder(m) }, {}, {}, {}, {}, {}, {}, {})
+    }
+
+    @Test
+    fun pairingScan() = pairing("pairing_1_scan", PairingStage.Scan)
+
+    @Test
+    fun pairingCode() = pairing("pairing_2_code", PairingStage.Code("482-cactus-violon-sable"))
+
+    @Test
+    fun pairingCodeInvalid() = pairing("pairing_2_code_invalid", PairingStage.Code("482 cactus", invalid = true))
+
+    @Test
+    fun pairingProgress() = pairing(
+        "pairing_3_progress",
+        PairingStage.Progress(setOf(PairingStep.CODE_READ, PairingStep.MACHINE_FOUND), PairingStep.SECURE_EXCHANGE),
+    )
+
+    @Test
+    fun pairingName() = pairing("pairing_4_name", PairingStage.Name("mx", "atelier-02", "Atelier"))
+
+    @Test
+    fun pairingFailed() = pairing("pairing_5_failed", PairingStage.Failed("482-cactus-violon-sabre", 2))
+
+    @Test
+    fun pairingExpired() = pairing("pairing_6_expired", PairingStage.Expired)
+
+    @Test
+    fun pairingExhausted() = pairing("pairing_6_exhausted", PairingStage.Exhausted("482-cactus-violon-sabre"))
+
+    // --- Sessions -------------------------------------------------------------
+
+    @Test
+    fun sessions() = app(rule, "sessions", Screen.Machines, Screen.Sessions(Demo.STATION))
+
+    @Test
+    fun sessionsUnreachable() = app(rule, "sessions_unreachable", Screen.Machines, Screen.Sessions(Demo.BUILD))
+
+    // --- Conversation ---------------------------------------------------------
+
+    private fun conv(name: String, state: org.teskatl.app.ui.conversation.ConversationUiState) = capture(rule, name) {
+        ConversationScreen(state, 10_000_000, ConversationActions())
+    }
+
+    @Test
+    fun conversationApproval() = app(rule, "conversation_approval", Screen.Machines, Screen.Sessions(Demo.STATION), Screen.Conversation(ATLAS))
+
+    @Test
+    fun conversationSteer() = conv(
+        "conversation_steer",
+        conversation(ATLAS, session = { it.copy(state = SessionState.RUNNING) }, text = "Garde le paramètre limit, ne change que offset.", upTo = 30),
+    )
+
+    @Test
+    fun conversationNoSteer() = conv("conversation_no_steer", conversation(CONSOLE, text = "Ajoute aussi un test pour un code avec des majuscules."))
+
+    @Test
+    fun conversationMessageStates() = conv("conversation_message_states", conversation(BACKUPS))
+
+    @Test
+    fun conversationAttachments() = conv(
+        "conversation_attachments",
+        conversation(
+            SITE, text = "L'en-tête recouvre le titre sur petit écran, voir la capture.",
+            attachments = listOf(
+                upload("u1", "capture-accueil.png", 482_000, "image/png", TransferState.VERIFIED, 1f),
+                upload("u2", "maquette-v2.pdf", 3_400_000, "application/pdf", TransferState.IN_PROGRESS, 0.62f),
+                upload("u3", "journal-build.zip", 48_000_000, "application/zip", TransferState.FAILED, 0f, "Refusé : dépasse la taille maximale de 25 Mo"),
+            ),
+        ),
+    )
+
+    @Test
+    fun conversationOffline() = conv(
+        "conversation_offline",
+        conversation(
+            ATLAS, session = { it.copy(state = SessionState.IDLE) }, network = NetworkState.OFFLINE,
+            machine = { it.copy(lastSync = now.minus(Duration.ofMinutes(6))) }, text = "Puis prépare le message de commit.", queued = 1, upTo = 40,
+        ),
+    )
+
+    @Test
+    fun conversationReconnecting() = conv(
+        "conversation_reconnecting",
+        conversation(ATLAS, session = { it.copy(state = SessionState.RUNNING) }, machine = { it.copy(connection = ConnectionState.RECONNECTING) }, upTo = 30),
+    )
+
+    @Test
+    fun conversationUnavailable() = conv("conversation_unavailable", conversation(OUTILS))
+
+    @Test
+    fun conversationEnded() = conv("conversation_ended", conversation(MIGRATION))
+
+    @Test
+    fun conversationHistory() = conv("conversation_history", conversation(CONSOLE, session = { it.copy(state = SessionState.IDLE) }))
+
+    @Test
+    @Config(qualifiers = "fr-w390dp-h4200dp-xxhdpi")
+    fun conversationAtlasFull() = conv("conversation_full", conversation(ATLAS))
+
+    @Test
+    fun conversationNoCapabilities() = conv(
+        "conversation_minimal_capabilities",
+        conversation(CONSOLE, session = { it.copy(capabilities = setOf(Capability.STREAMING)) }, text = "Une instruction"),
+    )
+
+    // --- Détails --------------------------------------------------------------
+
+    @Test
+    fun toolDetail() = app(rule, "tool_detail", Screen.Machines, Screen.Conversation(ATLAS), Screen.ToolDetail(ATLAS, "call_7Qm2"))
+
+    @Test
+    fun approvalDetail() = app(rule, "approval_detail", Screen.Machines, Screen.Conversation(ATLAS), Screen.Approval(ATLAS, "a-release"))
+
+    @Test
+    fun files() = app(rule, "files", Screen.Machines, Screen.Conversation(ATLAS), Screen.Files(ATLAS))
+
+    @Test
+    fun queue() = app(rule, "queue", Screen.Machines, Screen.Settings, Screen.Queue)
+
+    @Test
+    fun share() = app(
+        rule, "share", Screen.Machines,
+        Screen.Share(listOf(org.teskatl.app.model.AttachmentSource("content://x/1", "capture-accueil.png", 482_000, "image/png"))),
+    )
+
+    // --- Réglages -------------------------------------------------------------
+
+    @Test
+    @Config(qualifiers = "fr-w390dp-h1800dp-xxhdpi")
+    fun settings() = app(rule, "settings", Screen.Machines, Screen.Settings)
+
+    @Test
+    fun settingsLight() = app(rule, "settings_light", Screen.Machines, Screen.Settings, theme = ThemeChoice.LIGHT)
+
+    private fun settingsState() = SettingsUiState(Settings(), Shots.world.machines, 3, StorageUsage(184L shl 20, 96L shl 20), true)
+
+    @Test
+    fun settingsPurge() = capture(rule, "settings_purge_dialog") {
+        SettingsScreen(settingsState(), DeviceIdentity("tk-7f3a91d2c21e", "0.1.0"), {}, {}, {}, {}, {}, initialDialog = "purge")
+    }
+
+    @Test
+    fun settingsLimit() = capture(rule, "settings_limit_dialog") {
+        SettingsScreen(settingsState(), DeviceIdentity("tk-7f3a91d2c21e", "0.1.0"), {}, {}, {}, {}, {}, initialDialog = "limit")
+    }
+
+    @Test
+    fun machineSettings() = app(rule, "machine_settings", Screen.Machines, Screen.Settings, Screen.MachineSettings(Demo.STATION))
+
+    @Test
+    fun machineForget() = capture(rule, "machine_forget_dialog") {
+        MachineSettingsScreen(
+            MachineSettingsUiState(Shots.world.machines.first { it.id == Demo.STATION }, 2, null, true),
+            {}, {}, {}, {}, {}, initialForgetDialog = true,
+        )
+    }
+
+    private fun upload(id: String, name: String, size: Long, mime: String, state: TransferState, progress: Float, failure: String? = null) =
+        Transfer(id, TransferDirection.TO_AGENT, Demo.STATION, SITE.sessionId, name, size, mime, state = state, progress = progress, failure = failure, createdAt = now)
+}

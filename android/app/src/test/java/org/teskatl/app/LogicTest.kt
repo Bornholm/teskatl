@@ -1,0 +1,307 @@
+package org.teskatl.app
+
+import java.time.LocalDate
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.teskatl.app.conversation.Timeline
+import org.teskatl.app.conversation.TimelineBuilder
+import org.teskatl.app.conversation.TimelineItem
+import org.teskatl.app.data.Demo
+import org.teskatl.app.markdown.Block
+import org.teskatl.app.markdown.DiffKind
+import org.teskatl.app.markdown.DiffParser
+import org.teskatl.app.markdown.Markdown
+import org.teskatl.app.model.ApprovalRequest
+import org.teskatl.app.model.ApprovalState
+import org.teskatl.app.model.Capability
+import org.teskatl.app.model.CommandState
+import org.teskatl.app.model.ConnectionState
+import org.teskatl.app.model.Decider
+import org.teskatl.app.model.DeliveryMode
+import org.teskatl.app.model.LockScreenContent
+import org.teskatl.app.model.MessageRole
+import org.teskatl.app.model.MessageStatus
+import org.teskatl.app.model.NetworkState
+import org.teskatl.app.model.NotificationSettings
+import org.teskatl.app.model.Origin
+import org.teskatl.app.model.OutgoingCommand
+import org.teskatl.app.model.SessionEvent
+import org.teskatl.app.model.SessionState
+import org.teskatl.app.model.ToolCall
+import org.teskatl.app.model.ToolStatus
+import org.teskatl.app.notifications.NotificationAction
+import org.teskatl.app.notifications.approvalNotification
+import org.teskatl.app.ui.Ago
+import org.teskatl.app.ui.ago
+import org.teskatl.app.ui.conversation.Link
+import org.teskatl.app.ui.conversation.SendKind
+import org.teskatl.app.ui.conversation.composerModel
+import org.teskatl.app.ui.conversation.formatArguments
+import org.teskatl.app.ui.pairing.isPairingCode
+import org.teskatl.app.ui.queue.queueEntries
+import org.teskatl.app.ui.sessions.sortSessions
+import org.teskatl.app.ui.share.shareGroups
+
+class LogicTest {
+    private val zone = ZoneId.of("Europe/Paris")
+    private val now = LocalDate.of(2026, 12, 21).atTime(14, 46, 24).atZone(zone).toInstant()
+    private val world = Demo.world(now)
+    private fun t(s: Long) = now.plusSeconds(s)
+
+    // --- Fil -----------------------------------------------------------------
+
+    @Test
+    fun timelineIgnoresDuplicatesAndUnknownEvents() {
+        val b = TimelineBuilder()
+        val start = SessionEvent.MessageStarted(1, t(0), "m1", "t1", MessageRole.AGENT, Origin.Agent)
+                b.apply(start)
+        b.apply(SessionEvent.MessageDelta(2, t(1), "m1", "Bon"))
+        b.apply(SessionEvent.MessageDelta(2, t(1), "m1", "Bon"))
+        b.apply(SessionEvent.Unknown(3, t(2), "future.kind"))
+        b.apply(SessionEvent.MessageDelta(4, t(3), "m1", "jour"))
+        val tl = b.build(emptyList(), emptyList())
+        val msg = tl.items.single() as TimelineItem.AgentMessage
+        assertEquals("Bonjour", msg.text)
+        assertEquals(MessageStatus.STREAMING, msg.status)
+        assertEquals(4, tl.lastSeq)
+    }
+
+    @Test
+    fun toolResultJoinsItsCall() {
+        val b = TimelineBuilder()
+        b.apply(SessionEvent.ToolCallStarted(1, t(0), ToolCall("c1", "t", "bash", "ls", status = ToolStatus.IN_PROGRESS, startedAt = t(0))))
+        b.apply(SessionEvent.ToolCallEnded(2, t(4), "c1", ToolStatus.SUCCEEDED, "a\nb", totalLines = 2, exitCode = 0))
+        val tool = b.build(emptyList(), emptyList()).items.single() as TimelineItem.Tool
+        assertEquals(ToolStatus.SUCCEEDED, tool.call.status)
+        assertEquals(0, tool.call.exitCode)
+        assertEquals(t(4), tool.call.endedAt)
+    }
+
+    @Test
+    fun approvalLifecycleAndLateResolutionIgnored() {
+        val b = TimelineBuilder()
+        b.apply(SessionEvent.ToolCallStarted(1, t(0), ToolCall("c1", "t", "bash", "rm", status = ToolStatus.IN_PROGRESS, startedAt = t(0))))
+        val req = ApprovalRequest("a1", "m", "s", "c1", "bash", "rm -rf x", requestedAt = t(0))
+        b.apply(SessionEvent.ApprovalRequested(2, t(0), req))
+        assertEquals("a1", b.build(emptyList(), emptyList()).pendingApproval?.id)
+        b.apply(SessionEvent.ApprovalResolved(3, t(5), "a1", ApprovalState.ACCEPTED, Decider.LocalUi))
+        b.apply(SessionEvent.ApprovalResolved(4, t(6), "a1", ApprovalState.REFUSED, Decider.Expiry))
+        val tl = b.build(emptyList(), emptyList())
+        assertNull(tl.pendingApproval)
+        val decided = tl.items.filterIsInstance<TimelineItem.ApprovalDecided>().single()
+        assertEquals(ApprovalState.ACCEPTED, decided.request.state)
+        assertEquals(Decider.LocalUi, decided.request.decider)
+    }
+
+    @Test
+    fun refusalIsShownOnTheToolCardOnly() {
+        val b = TimelineBuilder()
+        b.apply(SessionEvent.ToolCallStarted(1, t(0), ToolCall("c1", "t", "bash", "rm", status = ToolStatus.IN_PROGRESS, startedAt = t(0))))
+        b.apply(SessionEvent.ApprovalRequested(2, t(0), ApprovalRequest("a1", "m", "s", "c1", "bash", "rm", requestedAt = t(0))))
+        b.apply(SessionEvent.ApprovalResolved(3, t(5), "a1", ApprovalState.REFUSED, Decider.LocalUi))
+        val items = b.build(emptyList(), emptyList()).items
+        assertEquals(1, items.size)
+        assertEquals(ToolStatus.REFUSED, (items.single() as TimelineItem.Tool).call.status)
+    }
+
+    @Test
+    fun commandsMergeWithTheirMessage() {
+        val b = TimelineBuilder()
+        b.apply(SessionEvent.MessageStarted(1, t(0), "u1", "t1", MessageRole.USER, Origin.Device("x", true), "Salut", commandId = "cmd1"))
+        val sent = OutgoingCommand("cmd1", "m", "s", "Salut", DeliveryMode.STANDARD, state = CommandState.ACCEPTED_BY_AGENT, createdAt = t(0))
+        val queued = OutgoingCommand("cmd2", "m", "s", "Ensuite", DeliveryMode.STANDARD, state = CommandState.QUEUED, createdAt = t(1))
+        val draft = queued.copy(id = "cmd3", state = CommandState.DRAFT)
+        val items = b.build(listOf(queued, sent, draft), emptyList()).items.filterIsInstance<TimelineItem.UserMessage>()
+        assertEquals(listOf("Salut", "Ensuite"), items.map { it.text })
+        assertEquals(CommandState.ACCEPTED_BY_AGENT, items[0].command?.state)
+    }
+
+    @Test
+    fun gapDropsTurnDuration() {
+        val b = TimelineBuilder()
+        b.apply(SessionEvent.TurnStarted(1, t(0), "t1"))
+        b.apply(SessionEvent.HistoryGap(2, t(10), t(1), t(9)))
+        b.apply(SessionEvent.TurnEnded(3, t(20), "t1", org.teskatl.app.model.TurnEndReason.COMPLETED))
+        val end = b.build(emptyList(), emptyList()).items.filterIsInstance<TimelineItem.TurnEnd>().single()
+        assertNull(end.startedAt)
+    }
+
+    @Test
+    fun demoJournalsBuildWithoutErrors() {
+        world.journals.forEach { (ref, events) ->
+            val b = TimelineBuilder()
+            events.forEach(b::apply)
+            val tl = b.build(world.commands.filter { it.ref == ref }, world.transfers)
+            assertTrue(tl.items.isNotEmpty())
+        }
+    }
+
+    // --- Markdown et diff ---------------------------------------------------
+
+    @Test
+    fun markdownToleratesUnclosedCodeBlock() {
+        val blocks = Markdown.parse("Texte avec `code\n\n```go\nfunc f() {")
+        val code = blocks.filterIsInstance<Block.Code>().single()
+        assertEquals("go", code.language)
+        assertFalse(code.closed)
+        assertEquals("func f() {", code.text)
+    }
+
+    @Test
+    fun markdownParsesListsAndHeadings() {
+        val blocks = Markdown.parse("# Titre\n\n- un\n- deux\n\n> cité")
+        assertTrue(blocks[0] is Block.Heading)
+        assertTrue(blocks.any { it is Block.ListBlock })
+        assertTrue(blocks.any { it is Block.Quote })
+    }
+
+    @Test
+    fun diffCountsAndNumbersLines() {
+        val d = DiffParser.parse("--- a/x.go\n+++ b/x.go\n@@ -10,3 +10,4 @@\n a\n-b\n+c\n+d\n e")
+        assertEquals("x.go", d.file)
+        assertEquals(2, d.added)
+        assertEquals(1, d.removed)
+        val added = d.lines.filter { it.kind == DiffKind.ADDED }
+        assertEquals(listOf(11, 12), added.map { it.newNo })
+        assertEquals(11, d.lines.first { it.kind == DiffKind.REMOVED }.oldNo)
+    }
+
+    // --- Temps --------------------------------------------------------------
+
+    @Test
+    fun relativeTimes() {
+        assertEquals(Ago.Now, ago(now.minusSeconds(20), now, zone))
+        assertEquals(Ago.Minutes(6), ago(now.minusSeconds(6 * 60 + 5), now, zone))
+        assertTrue(ago(now.minusSeconds(3 * 3600), now, zone) is Ago.Hours)
+        assertTrue(ago(now.minusSeconds(24 * 3600), now, zone) is Ago.Yesterday)
+        assertTrue(ago(now.minusSeconds(5 * 24 * 3600), now, zone) is Ago.Date)
+    }
+
+    // --- Saisie ---------------------------------------------------------------
+
+    private val atlas = world.sessions.first { it.id == "s-atlas-a3f2" }
+    private val console = world.sessions.first { it.id == "s-console-9c41" }
+    private val station = world.machines.first { it.id == Demo.STATION }
+    private val idleTimeline = Timeline(emptyList(), 0, null, null, null)
+    private val runningTimeline = Timeline(emptyList(), 0, "t9", null, null)
+
+    @Test
+    fun idleSessionSendsStandard() {
+        val m = composerModel(atlas.copy(state = SessionState.IDLE), station, NetworkState.ONLINE, idleTimeline, "Bonjour", null, emptyList())
+        assertEquals(Link.OK, m.link)
+        assertTrue(m.canSend)
+        assertEquals(SendKind.SEND, m.sendKind)
+        assertFalse(m.showModeSelector)
+        assertFalse(m.showInterrupt)
+    }
+
+    @Test
+    fun runningSessionOffersDeclaredModesOnly() {
+        val full = composerModel(atlas.copy(state = SessionState.RUNNING), station, NetworkState.ONLINE, runningTimeline, "x", null, emptyList())
+        assertTrue(full.showModeSelector)
+        assertEquals(DeliveryMode.STEER, full.mode)
+        assertEquals(SendKind.STEER, full.sendKind)
+        assertTrue(full.showInterrupt)
+
+        val noSteer = composerModel(console, station, NetworkState.ONLINE, runningTimeline, "x", DeliveryMode.STEER, emptyList())
+        assertFalse(noSteer.showModeSelector)
+        assertEquals(DeliveryMode.FOLLOW_UP, noSteer.singleMode)
+        assertEquals(DeliveryMode.FOLLOW_UP, noSteer.mode)
+
+        val none = composerModel(console.copy(capabilities = setOf(Capability.STREAMING)), station, NetworkState.ONLINE, runningTimeline, "x", null, emptyList())
+        assertFalse(none.showSend)
+        assertFalse(none.showInterrupt)
+        assertFalse(none.canAttach)
+        assertTrue(none.noTurnInstruction)
+    }
+
+    @Test
+    fun offlineAndUnavailableQueue() {
+        val off = composerModel(atlas, station, NetworkState.OFFLINE, runningTimeline, "x", null, emptyList())
+        assertEquals(Link.OFFLINE, off.link)
+        assertEquals(SendKind.QUEUE, off.sendKind)
+        assertFalse(off.showInterrupt)
+        val unavailable = composerModel(atlas.copy(state = SessionState.UNAVAILABLE), station, NetworkState.ONLINE, idleTimeline, "x", null, emptyList())
+        assertEquals(Link.UNAVAILABLE, unavailable.link)
+        assertEquals(SendKind.QUEUE, unavailable.sendKind)
+        assertFalse(unavailable.canAttach)
+    }
+
+    @Test
+    fun endedAndDeniedAreReadOnly() {
+        assertTrue(composerModel(atlas.copy(state = SessionState.ENDED), station, NetworkState.ONLINE, idleTimeline, "", null, emptyList()).readOnly)
+        val denied = station.copy(connection = ConnectionState.ACCESS_DENIED)
+        assertEquals(Link.DENIED, composerModel(atlas, denied, NetworkState.ONLINE, idleTimeline, "", null, emptyList()).link)
+    }
+
+    @Test
+    fun pendingApprovalHidesSend() {
+        val req = ApprovalRequest("a", "m", "s", "c", "bash", "rm", requestedAt = now)
+        val m = composerModel(atlas, station, NetworkState.ONLINE, runningTimeline.copy(pendingApproval = req), "x", null, emptyList())
+        assertTrue(m.approvalPending)
+        assertFalse(m.showSend)
+    }
+
+    // --- Listes ---------------------------------------------------------------
+
+    @Test
+    fun sessionsSortedByPriority() {
+        val (active, ended) = sortSessions(world.sessions.filter { it.machineId == Demo.STATION })
+        assertEquals(SessionState.AWAITING_APPROVAL, active.first().state)
+        assertEquals(SessionState.UNAVAILABLE, active.last().state)
+        assertTrue(ended.all { it.state == SessionState.ENDED })
+    }
+
+    @Test
+    fun queueNumbersPerSession() {
+        val ref = world.sessions.first().ref
+        val c = { id: String, s: Long -> OutgoingCommand(id, ref.machineId, ref.sessionId, id, DeliveryMode.STANDARD, state = CommandState.QUEUED, createdAt = t(s)) }
+        val entries = queueEntries(listOf(c("b", 2), c("a", 1)), world.machines, world.sessions)
+        assertEquals(listOf("a", "b"), entries.map { it.command.id })
+        assertEquals(listOf(1, 2), entries.map { it.rank })
+        assertEquals(2, entries[0].ofSession)
+    }
+
+    @Test
+    fun shareHidesSessionsWithoutUpload() {
+        val groups = shareGroups(world.machines, world.sessions.map { if (it.id == "s-console-9c41") it.copy(capabilities = it.capabilities - Capability.FILE_UPLOAD) else it })
+        val ids = groups.flatMap { g -> g.sessions.map { it.id } }
+        assertFalse("s-console-9c41" in ids)
+        assertFalse(ids.any { id -> world.sessions.first { it.id == id }.state == SessionState.ENDED })
+    }
+
+    @Test
+    fun pairingCodeFormat() {
+        assertTrue(isPairingCode("482-cactus-violon-sable"))
+        assertTrue(isPairingCode(" 482-Cactus-violon-sable "))
+        assertFalse(isPairingCode("482-cactus-violon"))
+        assertFalse(isPairingCode("48-cactus-violon-sable"))
+    }
+
+    @Test
+    fun argumentsAligned() {
+        assertEquals("command  ls\ncwd      ~", formatArguments(listOf("command" to "ls", "cwd" to "~")))
+    }
+
+    // --- Notifications ------------------------------------------------------
+
+    @Test
+    fun reducedNotificationOffersNoDecision() {
+        val req = ApprovalRequest("a", station.id, atlas.id, "c", "bash", "rm -rf ./build", requestedAt = now)
+        val s = NotificationSettings()
+        val full = approvalNotification(req, station, atlas, s, LockScreenContent.FULL, muted = false)!!
+        assertTrue(NotificationAction.ACCEPT in full.actions)
+        val reduced = approvalNotification(req, station, atlas, s, LockScreenContent.REDUCED, muted = false)!!
+        assertEquals(listOf(NotificationAction.OPEN), reduced.actions)
+        assertNull(reduced.publicDetail)
+        assertTrue(reduced.publicDestination)
+        val hidden = approvalNotification(req, station, atlas, s, LockScreenContent.HIDDEN, muted = false)!!
+        assertEquals(listOf(NotificationAction.OPEN), hidden.actions)
+        assertFalse(hidden.publicDestination)
+        assertNull(approvalNotification(req, station, atlas, s, LockScreenContent.FULL, muted = true))
+    }
+}
