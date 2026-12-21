@@ -139,11 +139,18 @@ func (s *Server) serveClient(c *conn, r *proto.Reader, h *proto.ClientHello) {
 
 // pump écrit le rattrapage puis le direct d'un abonnement.
 func (s *Server) pump(c *conn, sub *session.Subscription) {
-	for _, rec := range sub.Backlog {
-		if err := c.Send(&proto.RecordMsg{Record: rec}); err != nil {
-			s.opts.Registry.Unsubscribe(sub)
-			return
+	var sendErr error
+	err := sub.Replay(func(rec proto.Record) error {
+		sendErr = c.Send(&proto.RecordMsg{Record: rec})
+		return sendErr
+	})
+	if err != nil {
+		s.opts.Registry.Unsubscribe(sub)
+		if sendErr == nil {
+			// Rejeu impossible : le client l'apprend et se réabonne.
+			_ = c.Send(&proto.Error{SessionID: sub.SessionID, Code: codeOf(err), Message: err.Error()})
 		}
+		return
 	}
 	for rec := range sub.C() {
 		if err := c.Send(&proto.RecordMsg{Record: rec}); err != nil {

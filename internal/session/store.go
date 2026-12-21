@@ -1,7 +1,9 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
+	"sort"
 	"sync"
 	"time"
 
@@ -11,81 +13,213 @@ import (
 // ErrNoSession signale une session absente du stockage.
 var ErrNoSession = errors.New("session absente du stockage")
 
-// Store garde les sessions et leur journal. Le registre l'appelle sous son
-// verrou : un appel doit être court. La mémoire suffit en phase 1 ; un
-// stockage persistant (bbolt, phase 2) implémentera la même interface.
+// Source situe un événement dans le flux d'un adaptateur : l'identifiant du
+// flux (Hello.Stream) et le numéro du message (EventMsg.Seq).
+type Source struct {
+	Stream string `json:"stream,omitempty"`
+	Seq    uint64 `json:"seq,omitempty"`
+}
+
+// Stored est une session telle que le stockage la rend au démarrage.
+type Stored struct {
+	Info proto.SessionInfo
+	// Source est la position du dernier message journalisé du flux de son
+	// adaptateur.
+	Source Source
+	// Commands sont les accusés des commandes retenues, dans l'ordre de
+	// leur réception.
+	Commands []proto.CommandAck
+}
+
+// Store garde les sessions, leur journal et ce qu'il faut pour les reprendre
+// après un redémarrage du démon. Le registre l'appelle souvent sous son
+// verrou : un appel doit être court.
+//
+// Les numéros de séquence d'une session croissent à partir de 1 et ne sont
+// jamais réutilisés, même quand la purge a vidé le journal (F12-04).
 type Store interface {
 	// SaveSession enregistre ou remplace la description d'une session.
+	// FirstSeq, LastSeq et LastActivity viennent du journal : le stockage
+	// peut les recalculer.
 	SaveSession(info proto.SessionInfo) error
-	// LoadSessions rend toutes les sessions connues, au démarrage du démon.
-	LoadSessions() ([]proto.SessionInfo, error)
+	// LoadSessions rend toutes les sessions connues, au démarrage du démon,
+	// avec leurs bornes de journal à jour.
+	LoadSessions() ([]Stored, error)
+	// DeleteSession efface une session, son journal et ses commandes.
+	DeleteSession(sessionID string) error
+
 	// Append journalise un événement et lui attribue le numéro de séquence
-	// suivant dans sa session, à partir de 1.
-	Append(sessionID string, at time.Time, ev proto.Event) (proto.Record, error)
+	// suivant dans sa session. Si src n'est pas nil, la position du flux de
+	// l'adaptateur est enregistrée dans la même opération. Un événement qui
+	// porte une clé l'ajoute aux clés connues de la session.
+	Append(sessionID string, at time.Time, ev proto.Event, src *Source) (proto.Record, error)
+	// SetSource enregistre la position du flux de l'adaptateur sans
+	// journaliser d'événement.
+	SetSource(sessionID string, src Source) error
+	// HasKey indique si un événement de ce type et de cette clé a été
+	// journalisé dans la session, même s'il a été purgé depuis.
+	HasKey(sessionID, kind, key string) (bool, error)
 	// Read rend au plus limit événements de numéro strictement supérieur à
 	// afterSeq, dans l'ordre (limit <= 0 : sans limite).
 	Read(sessionID string, afterSeq uint64, limit int) ([]proto.Record, error)
-	// Bounds rend les premier et dernier numéros conservés, 0 et 0 pour un
-	// journal vide.
+	// Bounds rend le premier numéro conservé et le dernier numéro attribué :
+	// 0 et 0 pour un journal jamais écrit, last+1 et last pour un journal
+	// entièrement purgé.
 	Bounds(sessionID string) (first, last uint64, err error)
+	// Size rend la taille du journal conservé, en octets encodés.
+	Size(sessionID string) (int64, error)
+	// Trim supprime les événements de numéro strictement inférieur à
+	// firstKept.
+	Trim(sessionID string, firstKept uint64) error
+
+	// SaveCommand enregistre ou met à jour l'accusé d'une commande.
+	SaveCommand(sessionID string, ack proto.CommandAck) error
+	// DeleteCommands oublie des commandes.
+	DeleteCommands(sessionID string, ids []string) error
 }
 
-// MemoryStore est un Store en mémoire.
+// RecordSize rend la taille d'un événement journalisé, telle que la comptent
+// les stockages : la longueur de son encodage JSON.
+func RecordSize(rec proto.Record) int64 {
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return 0
+	}
+	return int64(len(b))
+}
+
+// MemoryStore est un Store en mémoire, pour les tests.
 type MemoryStore struct {
 	mu       sync.Mutex
-	sessions map[string]proto.SessionInfo
-	journals map[string][]proto.Record
+	sessions map[string]*memSession
+}
+
+type memSession struct {
+	info     proto.SessionInfo
+	journal  []proto.Record
+	sizes    []int64
+	size     int64
+	last     uint64
+	source   Source
+	keys     map[string]bool
+	commands map[string]proto.CommandAck
+	order    map[string]int
+	n        int
 }
 
 // NewMemoryStore crée un stockage en mémoire vide.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{sessions: map[string]proto.SessionInfo{}, journals: map[string][]proto.Record{}}
+	return &MemoryStore{sessions: map[string]*memSession{}}
+}
+
+func (m *MemoryStore) get(id string) (*memSession, error) {
+	s, ok := m.sessions[id]
+	if !ok {
+		return nil, ErrNoSession
+	}
+	return s, nil
 }
 
 // SaveSession implémente Store.
 func (m *MemoryStore) SaveSession(info proto.SessionInfo) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.sessions[info.ID] = info
+	s, ok := m.sessions[info.ID]
+	if !ok {
+		s = &memSession{keys: map[string]bool{}, commands: map[string]proto.CommandAck{}, order: map[string]int{}}
+		m.sessions[info.ID] = s
+	}
+	s.info = info
 	return nil
 }
 
 // LoadSessions implémente Store.
-func (m *MemoryStore) LoadSessions() ([]proto.SessionInfo, error) {
+func (m *MemoryStore) LoadSessions() ([]Stored, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]proto.SessionInfo, 0, len(m.sessions))
+	out := make([]Stored, 0, len(m.sessions))
 	for _, s := range m.sessions {
-		out = append(out, s)
+		st := Stored{Info: s.info, Source: s.source}
+		st.Info.FirstSeq, st.Info.LastSeq = s.bounds()
+		if n := len(s.journal); n > 0 && s.journal[n-1].Time.After(st.Info.LastActivity) {
+			st.Info.LastActivity = s.journal[n-1].Time
+		}
+		ids := make([]string, 0, len(s.commands))
+		for id := range s.commands {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return s.order[ids[i]] < s.order[ids[j]] })
+		for _, id := range ids {
+			st.Commands = append(st.Commands, s.commands[id])
+		}
+		out = append(out, st)
 	}
 	return out, nil
 }
 
-// Append implémente Store.
-func (m *MemoryStore) Append(sessionID string, at time.Time, ev proto.Event) (proto.Record, error) {
+// DeleteSession implémente Store.
+func (m *MemoryStore) DeleteSession(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.sessions[sessionID]; !ok {
-		return proto.Record{}, ErrNoSession
+	delete(m.sessions, id)
+	return nil
+}
+
+// Append implémente Store.
+func (m *MemoryStore) Append(sessionID string, at time.Time, ev proto.Event, src *Source) (proto.Record, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.get(sessionID)
+	if err != nil {
+		return proto.Record{}, err
 	}
-	j := m.journals[sessionID]
-	var seq uint64 = 1
-	if n := len(j); n > 0 {
-		seq = j[n-1].Seq + 1
+	s.last++
+	rec := proto.Record{SessionID: sessionID, Seq: s.last, Time: at, Event: ev}
+	size := RecordSize(rec)
+	s.journal = append(s.journal, rec)
+	s.sizes = append(s.sizes, size)
+	s.size += size
+	if src != nil {
+		s.source = *src
 	}
-	rec := proto.Record{SessionID: sessionID, Seq: seq, Time: at, Event: ev}
-	m.journals[sessionID] = append(j, rec)
+	if ev.Key != "" {
+		s.keys[ev.Kind+"\x00"+ev.Key] = true
+	}
 	return rec, nil
+}
+
+// SetSource implémente Store.
+func (m *MemoryStore) SetSource(sessionID string, src Source) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.get(sessionID)
+	if err != nil {
+		return err
+	}
+	s.source = src
+	return nil
+}
+
+// HasKey implémente Store.
+func (m *MemoryStore) HasKey(sessionID, kind, key string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.get(sessionID)
+	if err != nil {
+		return false, err
+	}
+	return s.keys[kind+"\x00"+key], nil
 }
 
 // Read implémente Store.
 func (m *MemoryStore) Read(sessionID string, afterSeq uint64, limit int) ([]proto.Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.sessions[sessionID]; !ok {
-		return nil, ErrNoSession
+	s, err := m.get(sessionID)
+	if err != nil {
+		return nil, err
 	}
-	j := m.journals[sessionID]
+	j := s.journal
 	if len(j) == 0 || afterSeq >= j[len(j)-1].Seq {
 		return nil, nil
 	}
@@ -101,16 +235,84 @@ func (m *MemoryStore) Read(sessionID string, afterSeq uint64, limit int) ([]prot
 	return append([]proto.Record(nil), j[start:end]...), nil
 }
 
+func (s *memSession) bounds() (uint64, uint64) {
+	if len(s.journal) == 0 {
+		if s.last == 0 {
+			return 0, 0
+		}
+		return s.last + 1, s.last
+	}
+	return s.journal[0].Seq, s.last
+}
+
 // Bounds implémente Store.
 func (m *MemoryStore) Bounds(sessionID string) (uint64, uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.sessions[sessionID]; !ok {
-		return 0, 0, ErrNoSession
+	s, err := m.get(sessionID)
+	if err != nil {
+		return 0, 0, err
 	}
-	j := m.journals[sessionID]
-	if len(j) == 0 {
-		return 0, 0, nil
+	first, last := s.bounds()
+	return first, last, nil
+}
+
+// Size implémente Store.
+func (m *MemoryStore) Size(sessionID string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.get(sessionID)
+	if err != nil {
+		return 0, err
 	}
-	return j[0].Seq, j[len(j)-1].Seq, nil
+	return s.size, nil
+}
+
+// Trim implémente Store.
+func (m *MemoryStore) Trim(sessionID string, firstKept uint64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.get(sessionID)
+	if err != nil {
+		return err
+	}
+	n := 0
+	for n < len(s.journal) && s.journal[n].Seq < firstKept {
+		s.size -= s.sizes[n]
+		n++
+	}
+	s.journal = append([]proto.Record(nil), s.journal[n:]...)
+	s.sizes = append([]int64(nil), s.sizes[n:]...)
+	return nil
+}
+
+// SaveCommand implémente Store.
+func (m *MemoryStore) SaveCommand(sessionID string, ack proto.CommandAck) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.get(sessionID)
+	if err != nil {
+		return err
+	}
+	if _, ok := s.order[ack.CommandID]; !ok {
+		s.n++
+		s.order[ack.CommandID] = s.n
+	}
+	s.commands[ack.CommandID] = ack
+	return nil
+}
+
+// DeleteCommands implémente Store.
+func (m *MemoryStore) DeleteCommands(sessionID string, ids []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.get(sessionID)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		delete(s.commands, id)
+		delete(s.order, id)
+	}
+	return nil
 }

@@ -106,10 +106,10 @@ func TestOpenAndStateFromTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"state_changed:idle", "turn_started", "state_changed:running", "turn_ended", "state_changed:idle"}
-	if got := kinds(sub.Backlog); !equal(got, want) {
+	if got := kinds(backlog(t, sub)); !equal(got, want) {
 		t.Fatalf("journal %v, attendu %v", got, want)
 	}
-	for i, rec := range sub.Backlog {
+	for i, rec := range backlog(t, sub) {
 		if rec.Seq != uint64(i+1) {
 			t.Fatalf("numéro %d à la position %d", rec.Seq, i)
 		}
@@ -392,8 +392,8 @@ func TestSubscribeCursorAndLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sub.Backlog) != 3 || sub.Backlog[0].Seq != 4 {
-		t.Fatalf("rattrapage %+v", sub.Backlog)
+	if len(backlog(t, sub)) != 3 || backlog(t, sub)[0].Seq != 4 {
+		t.Fatalf("rattrapage %+v", backlog(t, sub))
 	}
 	must(t, r.Publish(s.ID, a, proto.Event{Kind: proto.EventMessageDelta, MessageID: "m", Text: "y"}))
 	select {
@@ -411,7 +411,7 @@ func TestSubscribeCursorAndLive(t *testing.T) {
 	if sub.Err() != nil {
 		t.Fatal("cause inattendue")
 	}
-	if sub, _ := r.Subscribe(s.ID, ^uint64(0)); len(sub.Backlog) != 0 {
+	if sub, _ := r.Subscribe(s.ID, ^uint64(0)); len(backlog(t, sub)) != 0 {
 		t.Fatal("rattrapage après un curseur futur")
 	}
 	if _, err := r.Subscribe("nope", 0); err == nil {
@@ -480,4 +480,13 @@ func must(t *testing.T, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func backlog(t testing.TB, sub *Subscription) []proto.Record {
+	t.Helper()
+	recs, err := sub.Backlog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recs
 }

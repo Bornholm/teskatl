@@ -61,9 +61,15 @@ type Options struct {
 	// MaxTombstones borne le nombre d'identifiants finalisés gardés après
 	// éviction. Par défaut 16 fois MaxCommands.
 	MaxTombstones int
-	Now           func() time.Time
-	NewID         func() string
-	Logger        *slog.Logger
+	// Retention borne la conservation des journaux et des sessions
+	// terminées. Les valeurs nulles prennent les valeurs par défaut.
+	Retention Retention
+	// ReplayPage est le nombre d'événements lus à la fois pendant un rejeu.
+	// Par défaut 256.
+	ReplayPage int
+	Now        func() time.Time
+	NewID      func() string
+	Logger     *slog.Logger
 }
 
 // Registry est le registre des sessions. Il est sûr en accès concurrent.
@@ -76,13 +82,19 @@ type Registry struct {
 	// Teskatl non terminée correspondante.
 	active map[agentKey]string
 	closed bool
+	stop   chan struct{}
+	// purging évite deux purges simultanées.
+	purging sync.Mutex
 }
 
 type agentKey struct{ agent, agentSessionID string }
 
 type entry struct {
-	info     proto.SessionInfo
-	adapter  Adapter
+	info    proto.SessionInfo
+	adapter Adapter
+	// source est la position du flux de l'adaptateur courant : le dernier
+	// message numéroté journalisé.
+	source   Source
 	commands map[string]*command
 	order    []string
 	// tombs garde l'accusé final des commandes évincées, pour l'idempotence.
@@ -124,21 +136,32 @@ func New(opts Options) (*Registry, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	r := &Registry{opts: opts, sessions: map[string]*entry{}, active: map[agentKey]string{}}
-	infos, err := opts.Store.LoadSessions()
+	if opts.ReplayPage <= 0 {
+		opts.ReplayPage = 256
+	}
+	opts.Retention.defaults()
+	r := &Registry{opts: opts, sessions: map[string]*entry{}, active: map[agentKey]string{}, stop: make(chan struct{})}
+	stored, err := opts.Store.LoadSessions()
 	if err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, info := range infos {
-		e := newEntry(info)
-		r.sessions[info.ID] = e
-		if info.State != proto.StateEnded {
-			r.active[agentKey{info.Agent.Name, info.AgentSessionID}] = info.ID
+	for _, st := range stored {
+		e := newEntry(st.Info)
+		e.source = st.Source
+		r.sessions[st.Info.ID] = e
+		r.loadCommands(e, st.Commands)
+		if st.Info.State != proto.StateEnded {
+			// La session survit au redémarrage, indisponible jusqu'au retour
+			// de son adaptateur (F01-08, F06-09).
+			r.active[agentKey{st.Info.Agent.Name, st.Info.AgentSessionID}] = st.Info.ID
 			r.setState(e, proto.StateUnavailable)
 			r.armTimer(e)
 		}
+	}
+	if opts.Retention.Interval > 0 {
+		go r.retentionLoop()
 	}
 	return r, nil
 }
@@ -153,10 +176,13 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// Close arrête les minuteries et coupe les abonnés.
+// Close arrête les minuteries, la purge et les abonnés. Le stockage reste
+// ouvert : il appartient à l'appelant.
 func (r *Registry) Close() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	if !r.closed {
+		close(r.stop)
+	}
 	r.closed = true
 	for _, e := range r.sessions {
 		if e.timer != nil {
@@ -166,20 +192,41 @@ func (r *Registry) Close() {
 			r.dropSub(e, s, nil)
 		}
 	}
+	r.mu.Unlock()
+	// Une purge en cours se termine avant que l'appelant ferme le stockage.
+	r.purging.Lock()
+	r.purging.Unlock()
+}
+
+// Opened décrit le raccordement d'un adaptateur à sa session.
+type Opened struct {
+	Info proto.SessionInfo
+	// Resumed : la session existait déjà et l'adaptateur s'y rattache.
+	Resumed bool
+	// Received est le dernier numéro journalisé du flux annoncé, 0 si le
+	// démon ne connaît pas ce flux.
+	Received uint64
 }
 
 // Open enregistre la session annoncée par un adaptateur, ou l'y rattache si
 // elle existe et n'est pas terminée (reconnexion, rechargement). Resumed
 // vaut alors vrai.
 func (r *Registry) Open(h proto.Hello, a Adapter) (info proto.SessionInfo, resumed bool, err error) {
+	o, err := r.Attach(h, a)
+	return o.Info, o.Resumed, err
+}
+
+// Attach est Open, avec la position du flux de l'adaptateur.
+func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
+	var info proto.SessionInfo
 	if strings.TrimSpace(h.Agent.Name) == "" {
-		return info, false, errorf(proto.CodeBadRequest, "annonce sans nom d'agent")
+		return o, errorf(proto.CodeBadRequest, "annonce sans nom d'agent")
 	}
 	if strings.TrimSpace(h.AgentSessionID) == "" {
-		return info, false, errorf(proto.CodeBadRequest, "annonce sans identifiant de session de l'agent")
+		return o, errorf(proto.CodeBadRequest, "annonce sans identifiant de session de l'agent")
 	}
 	if strings.TrimSpace(h.Cwd) == "" {
-		return info, false, errorf(proto.CodeBadRequest, "annonce sans répertoire de travail")
+		return o, errorf(proto.CodeBadRequest, "annonce sans répertoire de travail")
 	}
 	initial := proto.StateIdle
 	if h.State == proto.StateRunning {
@@ -192,7 +239,7 @@ func (r *Registry) Open(h proto.Hello, a Adapter) (info proto.SessionInfo, resum
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
-		return info, false, errorf(proto.CodeInternal, "registre fermé")
+		return o, errorf(proto.CodeInternal, "registre fermé")
 	}
 	now := r.opts.Now()
 
@@ -224,9 +271,10 @@ func (r *Registry) Open(h proto.Hello, a Adapter) (info proto.SessionInfo, resum
 			e.info.Extra = h.Extra
 		}
 		e.info.LastActivity = now
+		received := r.useStream(e, h.Stream)
 		r.save(e)
 		r.setState(e, initial)
-		return e.info, true, nil
+		return Opened{Info: e.info, Resumed: true, Received: received}, nil
 	}
 
 	info = proto.SessionInfo{
@@ -252,11 +300,28 @@ func (r *Registry) Open(h proto.Hello, a Adapter) (info proto.SessionInfo, resum
 	r.active[key] = info.ID
 	e.adapter = a
 	r.save(e)
-	r.append(e, proto.Event{Kind: proto.EventStateChanged, State: initial, Origin: &proto.Origin{Kind: proto.OriginDaemon}})
+	r.useStream(e, h.Stream)
+	r.append(e, proto.Event{Kind: proto.EventStateChanged, State: initial, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)
 	if info.Link != nil {
-		r.append(e, proto.Event{Kind: proto.EventSessionLinked, Link: info.Link, Origin: &proto.Origin{Kind: proto.OriginDaemon}})
+		r.append(e, proto.Event{Kind: proto.EventSessionLinked, Link: info.Link, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)
 	}
-	return e.info, false, nil
+	return Opened{Info: e.info}, nil
+}
+
+// useStream adopte le flux annoncé par l'adaptateur et rend le dernier
+// numéro journalisé de ce flux. Un flux nouveau repart de zéro.
+func (r *Registry) useStream(e *entry, stream string) uint64 {
+	if stream != "" && e.source.Stream == stream {
+		return e.source.Seq
+	}
+	if e.source == (Source{Stream: stream}) {
+		return 0
+	}
+	e.source = Source{Stream: stream}
+	if err := r.opts.Store.SetSource(e.info.ID, e.source); err != nil {
+		r.opts.Logger.Error("enregistrement du flux impossible", "session", e.info.ID, "err", err)
+	}
+	return 0
 }
 
 func (r *Registry) uniqueID() string {
@@ -307,21 +372,68 @@ var reservedKinds = map[string]bool{
 	proto.EventSessionLinked: true,
 }
 
-// Publish journalise un événement envoyé par l'adaptateur de la session.
-func (r *Registry) Publish(sessionID string, a Adapter, ev proto.Event) error {
+// checkEvent rend une erreur pour un événement qu'un adaptateur ne peut pas
+// journaliser.
+func checkEvent(ev proto.Event) error {
 	if ev.Kind == "" {
 		return errorf(proto.CodeBadRequest, "événement sans type")
 	}
 	if reservedKinds[ev.Kind] {
 		return errorf(proto.CodeBadRequest, "l'événement %s est réservé au démon", ev.Kind)
 	}
+	return nil
+}
+
+// Publish journalise un événement envoyé par l'adaptateur de la session.
+func (r *Registry) Publish(sessionID string, a Adapter, ev proto.Event) error {
+	return r.PublishSeq(sessionID, a, ev, 0)
+}
+
+// numbered rend la position d'un message numéroté du flux de l'adaptateur,
+// nil pour un message sans numéro, et dup pour un numéro déjà journalisé.
+func (e *entry) numbered(seq uint64) (src *Source, dup bool) {
+	if seq == 0 || e.source.Stream == "" {
+		return nil, false
+	}
+	if seq <= e.source.Seq {
+		return nil, true
+	}
+	return &Source{Stream: e.source.Stream, Seq: seq}, false
+}
+
+// skip avance la position du flux sans rien journaliser.
+func (r *Registry) skip(e *entry, src *Source) {
+	if src == nil {
+		return
+	}
+	e.source = *src
+	if err := r.opts.Store.SetSource(e.info.ID, e.source); err != nil {
+		r.opts.Logger.Error("enregistrement du flux impossible", "session", e.info.ID, "err", err)
+	}
+}
+
+// PublishSeq journalise un événement numéroté seq dans le flux de
+// l'adaptateur (0 : sans numéro). Un numéro déjà journalisé est ignoré
+// sans erreur : c'est un renvoi après reconnexion.
+func (r *Registry) PublishSeq(sessionID string, a Adapter, ev proto.Event, seq uint64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, err := r.current(sessionID, a)
 	if err != nil {
 		return err
 	}
-	r.append(e, ev)
+	src, dup := e.numbered(seq)
+	if dup {
+		return nil
+	}
+	if err := checkEvent(ev); err != nil {
+		// Le message est consommé : il ne sera pas renvoyé.
+		r.skip(e, src)
+		return err
+	}
+	if _, err := r.append(e, ev, src); err != nil {
+		return errorf(proto.CodeInternal, "journalisation impossible : %v", err)
+	}
 	switch ev.Kind {
 	case proto.EventTurnStarted:
 		r.setState(e, proto.StateRunning)
@@ -337,6 +449,57 @@ func (r *Registry) Publish(sessionID string, a Adapter, ev proto.Event) error {
 		r.save(e)
 	}
 	return nil
+}
+
+// History importe des événements antérieurs au raccordement, numérotés seq
+// dans le flux de l'adaptateur. Un événement dont le couple (type, clé) est
+// déjà journalisé est ignoré (F12-06) ; les événements d'historique ne
+// changent pas l'état de la session. Rend le nombre d'événements importés.
+func (r *Registry) History(sessionID string, a Adapter, events []proto.Event, seq uint64) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, err := r.current(sessionID, a)
+	if err != nil {
+		return 0, err
+	}
+	src, dup := e.numbered(seq)
+	if dup {
+		return 0, nil
+	}
+	var keep []proto.Event
+	var bad error
+	for _, ev := range events {
+		if err := checkEvent(ev); err != nil {
+			bad = err
+			continue
+		}
+		if ev.Key != "" {
+			known, err := r.opts.Store.HasKey(e.info.ID, ev.Kind, ev.Key)
+			if err != nil {
+				return 0, errorf(proto.CodeInternal, "lecture du journal impossible : %v", err)
+			}
+			if known {
+				continue
+			}
+		}
+		keep = append(keep, ev)
+	}
+	for i, ev := range keep {
+		// La position du flux accompagne le dernier événement : un arrêt
+		// au milieu fait renvoyer tout le message, et les clés évitent les
+		// doublons.
+		var s *Source
+		if i == len(keep)-1 {
+			s = src
+		}
+		if _, err := r.append(e, ev, s); err != nil {
+			return i, errorf(proto.CodeInternal, "journalisation impossible : %v", err)
+		}
+	}
+	if len(keep) == 0 {
+		r.skip(e, src)
+	}
+	return len(keep), bad
 }
 
 // current rend la session si a en est l'adaptateur actuel.
@@ -407,7 +570,7 @@ func (r *Registry) end(e *entry, reason string) []*command {
 		delete(r.active, key)
 	}
 	e.info.EndReason = reason
-	r.append(e, proto.Event{Kind: proto.EventSessionEnded, Reason: reason, Origin: &proto.Origin{Kind: proto.OriginDaemon}})
+	r.append(e, proto.Event{Kind: proto.EventSessionEnded, Reason: reason, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)
 	r.setState(e, proto.StateEnded)
 	return failed
 }
@@ -438,23 +601,28 @@ func (r *Registry) setState(e *entry, state string) {
 		return
 	}
 	e.info.State = state
-	r.append(e, proto.Event{Kind: proto.EventStateChanged, State: state, Origin: &proto.Origin{Kind: proto.OriginDaemon}})
+	r.append(e, proto.Event{Kind: proto.EventStateChanged, State: state, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)
+	r.save(e)
 }
 
-// append journalise un événement et le diffuse aux abonnés.
-func (r *Registry) append(e *entry, ev proto.Event) {
+// append journalise un événement et le diffuse aux abonnés. Les bornes du
+// journal et la dernière activité ne sont pas enregistrées à chaque
+// événement : le stockage les recalcule au démarrage.
+func (r *Registry) append(e *entry, ev proto.Event, src *Source) (proto.Record, error) {
 	now := r.opts.Now()
-	rec, err := r.opts.Store.Append(e.info.ID, now, ev)
+	rec, err := r.opts.Store.Append(e.info.ID, now, ev, src)
 	if err != nil {
 		r.opts.Logger.Error("journalisation impossible", "session", e.info.ID, "err", err)
-		return
+		return rec, err
 	}
-	if e.info.FirstSeq == 0 {
+	if src != nil {
+		e.source = *src
+	}
+	if e.info.FirstSeq == 0 || e.info.FirstSeq > rec.Seq {
 		e.info.FirstSeq = rec.Seq
 	}
 	e.info.LastSeq = rec.Seq
 	e.info.LastActivity = now
-	r.save(e)
 	for s := range e.subs {
 		select {
 		case s.c <- rec:
@@ -462,6 +630,7 @@ func (r *Registry) append(e *entry, ev proto.Event) {
 			r.dropSub(e, s, errorf(proto.CodeLagging, "abonné trop lent, réabonnement nécessaire depuis %d", rec.Seq-1))
 		}
 	}
+	return rec, nil
 }
 
 func (r *Registry) save(e *entry) {

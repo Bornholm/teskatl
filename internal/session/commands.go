@@ -178,6 +178,7 @@ func checkPrompt(e *entry, p proto.Prompt) (code, msg string) {
 func (r *Registry) remember(e *entry, c *command) {
 	e.commands[c.ack.CommandID] = c
 	e.order = append(e.order, c.ack.CommandID)
+	r.saveCommand(e.info.ID, c.ack)
 	if len(e.commands) <= r.opts.MaxCommands {
 		return
 	}
@@ -193,10 +194,50 @@ func (r *Registry) remember(e *entry, c *command) {
 		kept = append(kept, id)
 	}
 	e.order = kept
+	r.trimTombs(e)
+}
+
+// trimTombs oublie les pierres tombales au-delà de MaxTombstones.
+func (r *Registry) trimTombs(e *entry) {
+	var gone []string
 	for len(e.tombOrder) > r.opts.MaxTombstones {
+		gone = append(gone, e.tombOrder[0])
 		delete(e.tombs, e.tombOrder[0])
 		e.tombOrder = e.tombOrder[1:]
 	}
+	if len(gone) > 0 {
+		if err := r.opts.Store.DeleteCommands(e.info.ID, gone); err != nil {
+			r.opts.Logger.Error("oubli de commandes impossible", "session", e.info.ID, "err", err)
+		}
+	}
+}
+
+// saveCommand enregistre l'accusé d'une commande, pour que l'idempotence
+// survive à un redémarrage du démon.
+func (r *Registry) saveCommand(sessionID string, ack proto.CommandAck) {
+	ack.SessionID = sessionID
+	if err := r.opts.Store.SaveCommand(sessionID, ack); err != nil {
+		r.opts.Logger.Error("enregistrement de commande impossible", "session", sessionID, "err", err)
+	}
+}
+
+// loadCommands recharge les commandes d'une session au démarrage. Une
+// commande encore en attente d'accusé ne le recevra jamais : l'adaptateur
+// qui l'avait reçue était relié à l'ancien démon. Elle est close par un
+// rejet au résultat inconnu, que reçoit tout renvoi de la même commande.
+func (r *Registry) loadCommands(e *entry, acks []proto.CommandAck) {
+	for _, ack := range acks {
+		if ack.Status == proto.AckReceived {
+			ack.Status, ack.Code = proto.AckRejected, proto.CodeSessionUnavailable
+			ack.Message = "le démon a redémarré avant l'accusé de la commande : résultat inconnu"
+			r.saveCommand(e.info.ID, ack)
+		}
+		if _, dup := e.tombs[ack.CommandID]; !dup {
+			e.tombOrder = append(e.tombOrder, ack.CommandID)
+		}
+		e.tombs[ack.CommandID] = ack
+	}
+	r.trimTombs(e)
 }
 
 // Ack reçoit l'accusé de l'adaptateur pour une commande qu'il a reçue.
@@ -247,6 +288,7 @@ func (r *Registry) finalize(c *command, ack proto.CommandAck) bool {
 		c.timer = nil
 	}
 	c.ack.Status, c.ack.Code, c.ack.Message = ack.Status, ack.Code, ack.Message
+	r.saveCommand(c.ack.SessionID, c.ack)
 	for _, n := range c.notify {
 		c.queue = append(c.queue, delivery{n, c.ack})
 	}

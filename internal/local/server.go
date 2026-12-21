@@ -234,14 +234,15 @@ func (s *Server) serveAdapter(c *conn, r *proto.Reader, h *proto.Hello) {
 		return
 	}
 	reg := s.opts.Registry
-	info, resumed, err := reg.Open(*h, c)
+	o, err := reg.Attach(*h, c)
 	if err != nil {
 		_ = c.Send(&proto.Refused{Code: codeOf(err), Message: err.Error()})
 		return
 	}
+	info := o.Info
 	log := s.opts.Logger.With("session", info.ID, "agent", info.Agent.Name)
-	log.Info("adaptateur connecté", "resumed", resumed, "cwd", info.Cwd)
-	if err := c.Send(&proto.Welcome{Version: v, SessionID: info.ID, Resumed: resumed}); err != nil {
+	log.Info("adaptateur connecté", "resumed", o.Resumed, "received", o.Received, "cwd", info.Cwd)
+	if err := c.Send(&proto.Welcome{Version: v, SessionID: info.ID, Resumed: o.Resumed, Received: o.Received}); err != nil {
 		reg.Detach(info.ID, c)
 		return
 	}
@@ -259,13 +260,11 @@ func (s *Server) serveAdapter(c *conn, r *proto.Reader, h *proto.Hello) {
 		var opErr error
 		switch m := m.(type) {
 		case *proto.EventMsg:
-			opErr = reg.Publish(info.ID, c, m.Event)
+			opErr = reg.PublishSeq(info.ID, c, m.Event, m.Seq)
 		case *proto.History:
-			for _, ev := range m.Events {
-				if opErr = reg.Publish(info.ID, c, ev); opErr != nil {
-					break
-				}
-			}
+			var n int
+			n, opErr = reg.History(info.ID, c, m.Events, m.Seq)
+			log.Debug("historique importé", "events", len(m.Events), "imported", n)
 		case *proto.CommandAck:
 			opErr = reg.Ack(info.ID, c, *m)
 		case *proto.Bye:
