@@ -7,10 +7,13 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/internal/store"
@@ -49,12 +52,26 @@ func runDaemon(args []string) int {
 	maxSize := fs.String("retention-size", "32MiB", "taille maximale du journal d'une session (0 ou négatif : sans limite)")
 	endedTTL := fs.Duration("ended-retention", session.DefaultEndedTTL, "délai avant d'effacer une session terminée (négatif : jamais)")
 	maxKeys := fs.Int("retention-keys", session.DefaultMaxKeys, "clés d'historique retenues par session pour ne pas réimporter l'historique (négatif : sans limite)")
+	filesDir := fs.String("files-dir", "", "répertoire des fichiers échangés (défaut : files/ à côté du fichier d'état)")
+	fileMax := fs.String("file-max-size", "64MiB", "taille maximale d'un fichier échangé (0 ou négatif : sans limite)")
+	fileQuota := fs.String("file-quota", "1GiB", "place totale des fichiers échangés (0 ou négatif : sans limite)")
+	fileTTL := fs.Duration("file-retention", files.DefaultTTL, "durée de conservation d'un fichier échangé (négatif : sans limite)")
 	if code, stop := parse(fs, args); stop {
 		return code
 	}
 	maxBytes, err := parseSize(*maxSize)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "teskatl : --retention-size : %v\n", err)
+		return exitUsage
+	}
+	maxFile, err := parseSize(*fileMax)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "teskatl : --file-max-size : %v\n", err)
+		return exitUsage
+	}
+	quota, err := parseSize(*fileQuota)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "teskatl : --file-quota : %v\n", err)
 		return exitUsage
 	}
 	var lvl slog.Level
@@ -69,7 +86,15 @@ func runDaemon(args []string) int {
 		return fail(err)
 	}
 	defer st.Close()
+	if *filesDir == "" {
+		*filesDir = filepath.Join(filepath.Dir(st.Path()), "files")
+	}
+	fstore, err := files.Open(files.Options{Dir: *filesDir, MaxSize: maxFile, Quota: quota, TTL: *fileTTL, Logger: logger})
+	if err != nil {
+		return fail(fmt.Errorf("stockage des fichiers : %w", err))
+	}
 	reg, err := session.New(session.Options{
+		Files:              fstore,
 		Store:              st,
 		UnavailableTimeout: *timeout,
 		Retention:          session.Retention{MaxAge: *maxAge, MaxBytes: maxBytes, EndedTTL: *endedTTL, MaxKeys: *maxKeys},
@@ -79,7 +104,11 @@ func runDaemon(args []string) int {
 		return fail(err)
 	}
 	defer reg.Close()
-	srv, err := local.Listen(local.Options{Path: *socket, Registry: reg, Version: version, Logger: logger})
+	// Les fichiers d'une session effacée par la rétention partent avec elle.
+	stopFiles := make(chan struct{})
+	defer close(stopFiles)
+	go fstore.Run(10*time.Minute, func(id string) bool { _, ok := reg.Get(id); return ok }, stopFiles)
+	srv, err := local.Listen(local.Options{Path: *socket, Registry: reg, Files: fstore, Version: version, Logger: logger})
 	if err != nil {
 		if errors.Is(err, local.ErrAlreadyRunning) {
 			fmt.Fprintf(os.Stderr, "teskatl : %v\n", err)
@@ -87,7 +116,7 @@ func runDaemon(args []string) int {
 		}
 		return fail(err)
 	}
-	logger.Info("démon démarré", "socket", srv.Path(), "state", st.Path(), "version", version, "pid", os.Getpid())
+	logger.Info("démon démarré", "socket", srv.Path(), "state", st.Path(), "files", fstore.Dir(), "version", version, "pid", os.Getpid())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
