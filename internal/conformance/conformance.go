@@ -41,6 +41,19 @@ type Options struct {
 	// la nouvelle session reçoit l'historique (F12-05), si elle déclare la
 	// capacité history.
 	Relaunch Launcher
+	// ApprovalPrompt est une instruction qui déclenche un appel d'outil
+	// soumis à approbation. Sans elle, les scénarios d'approbation sont
+	// sautés, même si la session déclare la capacité.
+	ApprovalPrompt string
+	// ExpiryPrompt déclenche une demande qui expire sans réponse. Sans elle,
+	// le scénario d'expiration est sauté.
+	ExpiryPrompt string
+	// CancelPrompt donne un tour assez long pour être interrompu. Sans
+	// elle, le scénario d'interruption est sauté.
+	CancelPrompt string
+	// Repeat est le nombre de tours du scénario de décisions concurrentes.
+	// Par défaut 1.
+	Repeat int
 }
 
 // Env est l'environnement monté par la suite : un démon complet, avec son
@@ -222,7 +235,23 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 			}
 			checkRejected(t, acks, opts.Timeout, proto.CodeCapabilityMissing)
 		}
+		if !info.HasCapability(proto.CapApprovals) {
+			acks, err := client.Reply(proto.ApprovalReply{CommandID: newCommandID("cap-approvals"), SessionID: info.ID, ApprovalID: "ap-x", Decision: proto.DecisionAccept})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkRejected(t, acks, opts.Timeout, proto.CodeCapabilityMissing)
+		}
+		if !info.HasCapability(proto.CapCancel) {
+			acks, err := client.Cancel(proto.Cancel{CommandID: newCommandID("cap-cancel"), SessionID: info.ID, TurnID: "t-x"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkRejected(t, acks, opts.Timeout, proto.CodeCapabilityMissing)
+		}
 	})
+
+	runApprovals(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
 
 	t.Run("journal", func(t *testing.T) {
 		checkJournal(t, col.all)
@@ -269,6 +298,14 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 		checkJournal(t, col.all)
 		checkKeys(t, col.all)
 	})
+
+	if info.HasCapability(proto.CapApprovals) && opts.ApprovalPrompt != "" {
+		t.Run("approval_daemon_restart", func(t *testing.T) {
+			s := &scenario{env: env, client: client, col: col, info: info, opts: opts}
+			approvalAfterRestart(t, top, s)
+			client, col = s.client, s.col
+		})
+	}
 
 	t.Run("disconnect", func(t *testing.T) {
 		stop()
@@ -568,6 +605,8 @@ func checkJournal(t *testing.T, recs []proto.Record) {
 	open := map[string]bool{}
 	ended := map[string]bool{}
 	tools := map[string]bool{}
+	requested := map[string]bool{}
+	resolved := map[string]bool{}
 	for i, r := range recs {
 		if r.Seq != uint64(i+1) {
 			t.Fatalf("numéro %d à la position %d : trou ou doublon", r.Seq, i)
@@ -601,6 +640,22 @@ func checkJournal(t *testing.T, recs []proto.Record) {
 			if ev.ToolCall == nil || !tools[ev.ToolCall.ID] {
 				t.Error("suite d'un appel d'outil non commencé")
 			}
+		case proto.EventApprovalRequested:
+			if ev.Approval == nil || requested[ev.Approval.ID] {
+				t.Errorf("demande d'approbation vide ou en double : %+v", ev.Approval)
+				continue
+			}
+			requested[ev.Approval.ID] = true
+		case proto.EventApprovalResolved:
+			if ev.Approval == nil || ev.Approval.Resolution == nil {
+				t.Error("issue d'approbation vide")
+				continue
+			}
+			// RG-013 : une seule issue par demande, après la demande.
+			if !requested[ev.Approval.ID] || resolved[ev.Approval.ID] {
+				t.Errorf("issue de %s sans demande ou en double", ev.Approval.ID)
+			}
+			resolved[ev.Approval.ID] = true
 		}
 	}
 }
