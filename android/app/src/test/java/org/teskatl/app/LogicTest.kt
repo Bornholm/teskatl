@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assert.assertNotNull
 import org.teskatl.app.conversation.Timeline
 import org.teskatl.app.conversation.TimelineBuilder
 import org.teskatl.app.conversation.TimelineItem
@@ -27,6 +28,7 @@ import org.teskatl.app.model.MessageRole
 import org.teskatl.app.model.MessageStatus
 import org.teskatl.app.model.NetworkState
 import org.teskatl.app.model.NotificationSettings
+import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.Origin
 import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.SessionEvent
@@ -293,15 +295,29 @@ class LogicTest {
     fun reducedNotificationOffersNoDecision() {
         val req = ApprovalRequest("a", station.id, atlas.id, "c", "bash", "rm -rf ./build", requestedAt = now)
         val s = NotificationSettings()
-        val full = approvalNotification(req, station, atlas, s, LockScreenContent.FULL, muted = false)!!
+        val full = approvalNotification(req, station, atlas, s, LockScreenContent.FULL, muted = false, visible = null)!!
         assertTrue(NotificationAction.ACCEPT in full.actions)
-        val reduced = approvalNotification(req, station, atlas, s, LockScreenContent.REDUCED, muted = false)!!
+        val reduced = approvalNotification(req, station, atlas, s, LockScreenContent.REDUCED, muted = false, visible = null)!!
         assertEquals(listOf(NotificationAction.OPEN), reduced.actions)
         assertNull(reduced.publicDetail)
         assertTrue(reduced.publicDestination)
-        val hidden = approvalNotification(req, station, atlas, s, LockScreenContent.HIDDEN, muted = false)!!
+        val hidden = approvalNotification(req, station, atlas, s, LockScreenContent.HIDDEN, muted = false, visible = null)!!
         assertEquals(listOf(NotificationAction.OPEN), hidden.actions)
         assertFalse(hidden.publicDestination)
-        assertNull(approvalNotification(req, station, atlas, s, LockScreenContent.FULL, muted = true))
+        assertNull(approvalNotification(req, station, atlas, s, LockScreenContent.FULL, muted = true, visible = null))
+    }
+
+    @Test
+    fun approvalNotificationNeedsCapabilityAndHiddenSession() {
+        val req = ApprovalRequest("a", station.id, atlas.id, "c", "bash", "rm -rf ./build", requestedAt = now)
+        val s = NotificationSettings()
+        val other = SessionRef(station.id, "s-autre")
+        assertNotNull(approvalNotification(req, station, atlas, s, LockScreenContent.FULL, muted = false, visible = null))
+        assertNotNull(approvalNotification(req, station, atlas, s, LockScreenContent.FULL, muted = false, visible = other))
+        // La session est à l'écran : la demande y est déjà visible (F16-09).
+        assertNull(approvalNotification(req, station, atlas, s, LockScreenContent.FULL, muted = false, visible = atlas.ref))
+        // Une session sans capacité d'approbation n'en produit pas (PF-09).
+        val noApprovals = atlas.copy(capabilities = atlas.capabilities - Capability.APPROVALS)
+        assertNull(approvalNotification(req, station, noApprovals, s, LockScreenContent.FULL, muted = false, visible = null))
     }
 }

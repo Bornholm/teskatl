@@ -1,6 +1,7 @@
 package org.teskatl.app.notifications
 
 import org.teskatl.app.model.ApprovalRequest
+import org.teskatl.app.model.Capability
 import org.teskatl.app.model.LockScreenContent
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.NotificationSettings
@@ -30,7 +31,8 @@ data class NotificationContent(
 // Notification d'une demande d'approbation (F-11, F-16). Les actions de
 // décision ne sont offertes que si le contenu est complet : une
 // notification réduite ou masquée n'offre aucune décision, elle ouvre
-// l'application. Une session sans capacité d'approbation n'en produit pas.
+// l'application. Une session sans capacité d'approbation n'en produit pas,
+// ni la session affichée à l'écran, où la demande se voit déjà (F16-09).
 fun approvalNotification(
     request: ApprovalRequest,
     machine: Machine,
@@ -38,8 +40,10 @@ fun approvalNotification(
     settings: NotificationSettings,
     lockScreen: LockScreenContent,
     muted: Boolean,
+    visible: SessionRef?,
 ): NotificationContent? {
-    if (!settings.approvals || muted || !machine.notificationsEnabled) return null
+    if (!session.can(Capability.APPROVALS)) return null
+    if (!settings.approvals || muted || !machine.notificationsEnabled || visible == session.ref) return null
     val detail = "${request.toolName}  ${request.summary}"
     val full = lockScreen == LockScreenContent.FULL
     return NotificationContent(
