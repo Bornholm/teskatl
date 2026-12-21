@@ -1,0 +1,331 @@
+// Traduction des événements de Pi vers le modèle commun de Teskatl.
+//
+// Ce module ne dépend pas de Pi à l'exécution : il reçoit des objets dont il
+// lit les champs documentés, ce qui permet de le tester sans Pi. Les noms et
+// les états de Pi s'arrêtent ici ; seul le modèle commun en sort.
+
+import type { Content, Event, ToolCall } from "./protocol.ts";
+
+/** Taille maximale d'une sortie d'outil relayée. */
+export const MAX_OUTPUT = 16 << 10;
+/** Taille maximale des arguments d'un outil relayés. */
+export const MAX_ARGUMENTS = 64 << 10;
+/** Nom de la clé d'extension propre à Pi (CE-07). */
+export const EXTRA_KEY = "pi";
+
+// Formes minimales des objets de Pi lus ici (voir @earendil-works/pi-ai).
+interface PiTextPart {
+	type: "text";
+	text: string;
+}
+interface PiImagePart {
+	type: "image";
+	data: string;
+	mimeType: string;
+}
+interface PiThinkingPart {
+	type: "thinking";
+	thinking: string;
+	redacted?: boolean;
+}
+interface PiToolCallPart {
+	type: "toolCall";
+}
+type PiPart = PiTextPart | PiImagePart | PiThinkingPart | PiToolCallPart | { type: string };
+
+export interface PiMessage {
+	role: string;
+	content?: string | PiPart[];
+	stopReason?: string;
+	errorMessage?: string;
+}
+
+export interface PiStreamEvent {
+	type: string;
+	delta?: string;
+}
+
+export interface PiToolEvent {
+	toolCallId: string;
+	toolName?: string;
+	args?: unknown;
+	partialResult?: unknown;
+	result?: unknown;
+	isError?: boolean;
+	parentToolCallId?: string;
+}
+
+interface Expected {
+	commandId: string;
+	text: string;
+}
+
+/** Contenu d'un message de Pi, en blocs du modèle commun. */
+export function toContent(content: string | PiPart[] | undefined, withThoughts = true): Content[] {
+	if (content === undefined) return [];
+	if (typeof content === "string") return [{ type: "text", text: content }];
+	const out: Content[] = [];
+	for (const part of content) {
+		switch (part.type) {
+			case "text":
+				out.push({ type: "text", text: (part as PiTextPart).text });
+				break;
+			case "image": {
+				const p = part as PiImagePart;
+				out.push({ type: "image", data: p.data, mime_type: p.mimeType });
+				break;
+			}
+			case "thinking": {
+				const p = part as PiThinkingPart;
+				if (withThoughts && !p.redacted && p.thinking) out.push({ type: "thought", text: p.thinking });
+				break;
+			}
+			default:
+			// Appels d'outils et blocs inconnus : les appels ont leurs propres événements.
+		}
+	}
+	return out;
+}
+
+function textOf(content: Content[]): string {
+	return content
+		.filter((c) => c.type === "text")
+		.map((c) => c.text ?? "")
+		.join("\n");
+}
+
+/** Texte d'un résultat d'outil de Pi, tronqué. */
+export function toolOutput(result: unknown): { output?: string; truncated?: boolean } {
+	if (result === undefined || result === null) return {};
+	let text: string;
+	const r = result as { content?: unknown };
+	if (Array.isArray(r.content)) {
+		text = r.content
+			.map((p: { type?: string; text?: string; mimeType?: string }) =>
+				p?.type === "text" ? (p.text ?? "") : p?.type === "image" ? `[image ${p.mimeType ?? ""}]` : "",
+			)
+			.filter((s: string) => s !== "")
+			.join("\n");
+	} else if (typeof result === "string") {
+		text = result;
+	} else {
+		try {
+			text = JSON.stringify(result);
+		} catch {
+			text = String(result);
+		}
+	}
+	if (text.length > MAX_OUTPUT) return { output: text.slice(0, MAX_OUTPUT), truncated: true };
+	return { output: text };
+}
+
+function toolArguments(args: unknown): { arguments?: unknown; truncated?: boolean } {
+	if (args === undefined) return {};
+	try {
+		const json = JSON.stringify(args);
+		if (json === undefined) return {};
+		if (json.length > MAX_ARGUMENTS) return { truncated: true };
+		return { arguments: args };
+	} catch {
+		return {};
+	}
+}
+
+/**
+ * Translator suit l'état nécessaire à la traduction : tour en cours,
+ * identifiants de messages, instructions injectées attendues.
+ */
+export class Translator {
+	private turnN = 0;
+	private msgN = 0;
+	private turnId: string | undefined;
+	private lastError: string | undefined;
+	private ids = new WeakMap<object, string>();
+	private currentAgentMessage: string | undefined;
+	private currentUserMessage: string | undefined;
+	private expected: Expected[] = [];
+	private readonly prefix: string;
+
+	/** prefix distingue les identifiants de deux instances pour une même session. */
+	constructor(prefix = "") {
+		this.prefix = prefix;
+	}
+
+	/** Un tour est en cours. */
+	get busy(): boolean {
+		return this.turnId !== undefined;
+	}
+
+	/** Annonce une instruction injectée, pour relier son message à sa commande. */
+	expect(commandId: string, text: string): void {
+		this.expected.push({ commandId, text });
+		if (this.expected.length > 100) this.expected.shift();
+	}
+
+	/** Oublie une instruction attendue (rejetée ou non confirmée). */
+	forget(commandId: string): void {
+		this.expected = this.expected.filter((e) => e.commandId !== commandId);
+	}
+
+	private startTurn(out: Event[]): void {
+		if (this.turnId) return;
+		this.turnId = `${this.prefix}t${++this.turnN}`;
+		this.lastError = undefined;
+		out.push({ kind: "turn_started", turn_id: this.turnId });
+	}
+
+	private idFor(message: object): string {
+		let id = this.ids.get(message);
+		if (!id) {
+			id = `${this.prefix}m${++this.msgN}`;
+			this.ids.set(message, id);
+		}
+		return id;
+	}
+
+	/** Pi commence une exécution : début de tour s'il n'y en a pas. */
+	agentStart(): Event[] {
+		const out: Event[] = [];
+		this.startTurn(out);
+		return out;
+	}
+
+	/** Pi est stable : fin du tour. */
+	agentSettled(aborted: boolean): Event[] {
+		if (!this.turnId) return [];
+		const ev: Event = { kind: "turn_ended", turn_id: this.turnId, stop_reason: "end_turn" };
+		if (aborted) {
+			ev.stop_reason = "cancelled";
+		} else if (this.lastError) {
+			ev.stop_reason = "error";
+			ev.error = this.lastError;
+		}
+		this.turnId = undefined;
+		this.currentAgentMessage = undefined;
+		this.currentUserMessage = undefined;
+		return [ev];
+	}
+
+	messageStart(message: PiMessage): Event[] {
+		const out: Event[] = [];
+		if (message.role === "user") {
+			this.startTurn(out);
+			const content = toContent(message.content);
+			const id = this.idFor(message);
+			this.currentUserMessage = id;
+			const ev: Event = {
+				kind: "message_started",
+				turn_id: this.turnId,
+				message_id: id,
+				role: "user",
+				content,
+				origin: this.originOf(textOf(content)),
+			};
+			out.push(ev);
+		} else if (message.role === "assistant") {
+			this.startTurn(out);
+			const id = this.idFor(message);
+			this.currentAgentMessage = id;
+			out.push({ kind: "message_started", turn_id: this.turnId, message_id: id, role: "agent" });
+		}
+		return out;
+	}
+
+	private originOf(text: string): Event["origin"] {
+		const i = this.expected.findIndex((e) => e.text === text);
+		if (i >= 0) {
+			const [e] = this.expected.splice(i, 1);
+			return { kind: "client", command_id: e.commandId };
+		}
+		return { kind: "local_ui" };
+	}
+
+	messageUpdate(message: PiMessage, stream: PiStreamEvent | undefined): Event[] {
+		if (message.role !== "assistant" || !stream) return [];
+		let part: "text" | "thought";
+		if (stream.type === "text_delta") part = "text";
+		else if (stream.type === "thinking_delta") part = "thought";
+		else return [];
+		if (!stream.delta) return [];
+		const out: Event[] = [];
+		let id = this.ids.get(message);
+		if (!id) {
+			// Mise à jour sans début connu : le message courant, ou un nouveau.
+			id = this.currentAgentMessage;
+			if (!id) {
+				out.push(...this.messageStart(message));
+				id = this.idFor(message);
+			} else {
+				this.ids.set(message, id);
+			}
+		}
+		out.push({ kind: "message_delta", turn_id: this.turnId, message_id: id, part, text: stream.delta });
+		return out;
+	}
+
+	messageEnd(message: PiMessage): Event[] {
+		if (message.role !== "user" && message.role !== "assistant") return [];
+		const out: Event[] = [];
+		// Pi peut passer un autre objet à la fin qu'au début : le message
+		// courant du même rôle sert alors de référence.
+		let id = this.ids.get(message) ?? (message.role === "assistant" ? this.currentAgentMessage : this.currentUserMessage);
+		if (!id) {
+			out.push(...this.messageStart(message));
+			id = this.idFor(message);
+		}
+		const ev: Event = {
+			kind: "message_ended",
+			turn_id: this.turnId,
+			message_id: id,
+			role: message.role === "user" ? "user" : "agent",
+			content: toContent(message.content),
+			status: "complete",
+		};
+		if (message.role === "user") {
+			this.currentUserMessage = undefined;
+		} else {
+			this.currentAgentMessage = undefined;
+			if (message.stopReason === "aborted") {
+				ev.status = "cancelled";
+			} else if (message.stopReason === "error") {
+				ev.status = "error";
+				ev.error = message.errorMessage || "erreur de l'agent";
+				this.lastError = ev.error;
+			} else if (message.stopReason === "length") {
+				ev.extra = { [EXTRA_KEY]: { stop_reason: "length" } };
+			}
+		}
+		out.push(ev);
+		return out;
+	}
+
+	toolStart(e: PiToolEvent): Event[] {
+		const out: Event[] = [];
+		this.startTurn(out);
+		const call: ToolCall = { id: e.toolCallId, name: e.toolName ?? "?", status: "in_progress", ...toolArguments(e.args) };
+		const ev: Event = { kind: "tool_call_started", turn_id: this.turnId, tool_call: call };
+		if (e.parentToolCallId) ev.extra = { [EXTRA_KEY]: { parent_tool_call_id: e.parentToolCallId } };
+		out.push(ev);
+		return out;
+	}
+
+	toolUpdate(e: PiToolEvent): Event[] {
+		return [
+			{
+				kind: "tool_call_updated",
+				turn_id: this.turnId,
+				tool_call: { id: e.toolCallId, ...toolOutput(e.partialResult) },
+			},
+		];
+	}
+
+	toolEnd(e: PiToolEvent): Event[] {
+		return [
+			{
+				kind: "tool_call_ended",
+				turn_id: this.turnId,
+				tool_call: { id: e.toolCallId, status: e.isError ? "failed" : "completed", ...toolOutput(e.result) },
+			},
+		];
+	}
+}

@@ -1,0 +1,238 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "../src/connection.ts";
+import type { Hello, Prompt } from "../src/protocol.ts";
+
+const dirs: string[] = [];
+after(() => {
+	for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+function socketPath(): string {
+	const dir = mkdtempSync(join(tmpdir(), "tkpi"));
+	dirs.push(dir);
+	return join(dir, "d.sock");
+}
+
+const hello = (): Hello => ({
+	type: "hello",
+	versions: [1],
+	agent: { name: "pi", version: "test" },
+	capabilities: [],
+	cwd: "/w",
+	agent_session_id: "s1",
+});
+
+/** Faux démon : répond à l'annonce et garde les lignes reçues. */
+class FakeDaemon {
+	server: Server;
+	lines: Record<string, unknown>[] = [];
+	sockets: Socket[] = [];
+	reply: (hello: Record<string, unknown>) => object = () => ({ type: "welcome", version: 1, session_id: "abc" });
+	private waiters: (() => void)[] = [];
+	readonly path: string;
+
+	constructor(path: string) {
+		this.path = path;
+		this.server = createServer((s) => {
+			this.sockets.push(s);
+			let buf = "";
+			s.setEncoding("utf8");
+			s.on("data", (chunk: string) => {
+				buf += chunk;
+				let nl: number;
+				while ((nl = buf.indexOf("\n")) >= 0) {
+					const msg = JSON.parse(buf.slice(0, nl));
+					buf = buf.slice(nl + 1);
+					this.lines.push(msg);
+					if (msg.type === "hello") s.write(JSON.stringify(this.reply(msg)) + "\n");
+					for (const w of this.waiters.splice(0)) w();
+				}
+			});
+			s.on("error", () => {});
+		});
+	}
+
+	listen(): Promise<void> {
+		return new Promise((r) => this.server.listen(this.path, r));
+	}
+
+	async close(): Promise<void> {
+		for (const s of this.sockets) s.destroy();
+		await new Promise((r) => this.server.close(r));
+	}
+
+	send(msg: object): void {
+		for (const s of this.sockets) if (!s.destroyed) s.write(JSON.stringify(msg) + "\n");
+	}
+
+	async waitFor(pred: (lines: Record<string, unknown>[]) => boolean, ms = 3000): Promise<void> {
+		const deadline = Date.now() + ms;
+		while (!pred(this.lines)) {
+			if (Date.now() > deadline) throw new Error(`attente dépassée : ${JSON.stringify(this.lines)}`);
+			await new Promise<void>((r) => {
+				this.waiters.push(r);
+				setTimeout(r, 50);
+			});
+		}
+	}
+}
+
+function types(lines: Record<string, unknown>[]): string[] {
+	return lines.map((l) => (l.type === "event" ? `event:${(l.event as { kind: string }).kind}` : String(l.type)));
+}
+
+describe("DaemonLink", () => {
+	it("annonce, garde les messages jusqu'à l'accueil, puis les envoie dans l'ordre", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		await d.listen();
+		const statuses: LinkStatus[] = [];
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {}, onStatus: (s) => statuses.push(s) });
+		link.event({ kind: "turn_started", turn_id: "t1" });
+		link.start();
+		link.event({ kind: "turn_ended", turn_id: "t1" });
+		await d.waitFor((l) => l.length >= 3);
+		assert.deepEqual(types(d.lines), ["hello", "event:turn_started", "event:turn_ended"]);
+		assert.equal(link.sessionId, "abc");
+		assert.ok(statuses.includes("connected"));
+		await link.close({ type: "bye", reason: "closed" });
+		await d.waitFor((l) => l.some((x) => x.type === "bye"));
+		await d.close();
+	});
+
+	it("reçoit les instructions et ignore les types inconnus", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		await d.listen();
+		const prompts: Prompt[] = [];
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: (p) => prompts.push(p) });
+		link.start();
+		await d.waitFor((l) => l.length >= 1);
+		await new Promise((r) => setTimeout(r, 20));
+		d.send({ type: "teleport" });
+		d.send({ type: "prompt", command_id: "c1", content: [{ type: "text", text: "x" }] });
+		for (let i = 0; i < 50 && prompts.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+		assert.equal(prompts[0]?.command_id, "c1");
+		await link.close();
+		await d.close();
+	});
+
+	it("se reconnecte quand le démon redémarre, sans perdre ce qui suit la coupure", async () => {
+		const path = socketPath();
+		let d = new FakeDaemon(path);
+		await d.listen();
+		let disconnected!: () => void;
+		const lost = new Promise<void>((r) => (disconnected = r));
+		const link = new DaemonLink({
+			socketPath: path,
+			daemonCommand: null,
+			hello,
+			onPrompt: () => {},
+			minBackoff: 20,
+			maxBackoff: 50,
+			onStatus: (s) => s === "disconnected" && disconnected(),
+		});
+		link.start();
+		await d.waitFor((l) => l.length >= 1);
+		await d.close();
+		await lost;
+		// Pendant la coupure, les événements attendent.
+		link.event({ kind: "message_delta", text: "a" });
+		d = new FakeDaemon(path);
+		await d.listen();
+		await d.waitFor((l) => l.length >= 2);
+		assert.deepEqual(types(d.lines), ["hello", "event:message_delta"]);
+		await link.close();
+		await d.close();
+	});
+
+	it("signale les événements perdus quand la file déborde", async () => {
+		const path = socketPath();
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {}, maxQueue: 2, minBackoff: 20, maxBackoff: 40 });
+		for (let i = 0; i < 5; i++) link.event({ kind: "message_delta", text: String(i) });
+		link.start();
+		const d = new FakeDaemon(path);
+		await d.listen();
+		await d.waitFor((l) => l.length >= 4);
+		assert.deepEqual(types(d.lines), ["hello", "event:history_gap", "event:message_delta", "event:message_delta"]);
+		assert.equal((d.lines[1].event as { missing: number }).missing, 3);
+		await link.close();
+		await d.close();
+	});
+
+	it("abandonne sur une version refusée", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		d.reply = () => ({ type: "refused", code: "unsupported_version", message: "non", versions: [2] });
+		await d.listen();
+		const statuses: string[] = [];
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {}, onStatus: (s) => statuses.push(s), minBackoff: 10 });
+		link.start();
+		await d.waitFor((l) => l.length >= 1);
+		await new Promise((r) => setTimeout(r, 100));
+		assert.equal(d.lines.filter((l) => l.type === "hello").length, 1);
+		assert.ok(statuses.includes("refused"));
+		link.event({ kind: "turn_started" });
+		await link.close();
+		await d.close();
+	});
+
+	it("démarre le démon absent, une seule fois par intervalle, sans lever", async () => {
+		const path = socketPath();
+		const spawned: string[][] = [];
+		const link = new DaemonLink({
+			socketPath: path,
+			daemonCommand: ["teskatl-introuvable", "daemon"],
+			hello,
+			onPrompt: () => {},
+			minBackoff: 10,
+			maxBackoff: 20,
+			spawn: (cmd, args) => {
+				spawned.push([cmd, ...args]);
+				// Un processus factice : la commande n'existe pas.
+				const handlers: Record<string, (e: Error) => void> = {};
+				const child = {
+					on: (ev: string, h: (e: Error) => void) => {
+						handlers[ev] = h;
+						return child;
+					},
+					unref: () => {},
+				};
+				setTimeout(() => handlers.error?.(new Error("ENOENT")), 5);
+				return child as never;
+			},
+		});
+		link.start();
+		link.event({ kind: "turn_started" });
+		await new Promise((r) => setTimeout(r, 150));
+		assert.deepEqual(spawned, [["teskatl-introuvable", "daemon"]]);
+		assert.equal(link.connected, false);
+		await link.close({ type: "bye", reason: "closed" });
+	});
+
+	it("démarre un vrai processus absent sans lever", async () => {
+		const path = socketPath();
+		const link = new DaemonLink({
+			socketPath: path,
+			daemonCommand: ["/nonexistent/teskatl", "daemon"],
+			daemonLog: join(path, "..", "log", "daemon.log"),
+			hello,
+			onPrompt: () => {},
+			minBackoff: 10,
+		});
+		link.start();
+		await new Promise((r) => setTimeout(r, 100));
+		await link.close();
+	});
+
+	it("calcule le socket comme le démon", () => {
+		assert.equal(defaultSocketPath({ TESKATL_SOCKET: "/x.sock" }), "/x.sock");
+		assert.equal(defaultSocketPath({ XDG_RUNTIME_DIR: "/run/user/7" }), "/run/user/7/teskatl/daemon.sock");
+		assert.deepEqual(defaultDaemonCommand("/s", { TESKATL_BIN: "/opt/teskatl" }), ["/opt/teskatl", "daemon", "--socket", "/s"]);
+	});
+});

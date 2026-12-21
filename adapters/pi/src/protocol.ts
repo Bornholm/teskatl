@@ -1,0 +1,165 @@
+// Types du contrat local de Teskatl, côté adaptateur. Ils reprennent ceux du
+// paquet Go proto ; les fichiers de référence de proto/testdata font foi.
+// Aucun type de Pi ici : ce module décrit le modèle commun.
+
+export const PROTOCOL_VERSIONS = [1];
+
+export interface Agent {
+	name: string;
+	version?: string;
+}
+
+export interface Content {
+	type: "text" | "image" | "thought" | (string & {});
+	text?: string;
+	data?: string;
+	mime_type?: string;
+}
+
+export interface Origin {
+	kind: "local_ui" | "client" | "agent" | "daemon" | (string & {});
+	command_id?: string;
+	client?: string;
+}
+
+export interface Link {
+	relation: "follows" | "resumes" | "forks" | (string & {});
+	agent_session_id?: string;
+	session_id?: string;
+}
+
+export interface ToolCall {
+	id: string;
+	name?: string;
+	title?: string;
+	arguments?: unknown;
+	status?: "pending" | "in_progress" | "completed" | "failed";
+	output?: string;
+	truncated?: boolean;
+}
+
+export type Extra = Record<string, unknown>;
+
+export interface Event {
+	kind: string;
+	turn_id?: string;
+	message_id?: string;
+	role?: "user" | "agent";
+	part?: "text" | "thought";
+	text?: string;
+	content?: Content[];
+	status?: "complete" | "cancelled" | "error";
+	stop_reason?: "end_turn" | "cancelled" | "error" | "max_tokens" | "refusal";
+	error?: string;
+	tool_call?: ToolCall;
+	model?: string;
+	title?: string;
+	missing?: number;
+	origin?: Origin;
+	extra?: Extra;
+}
+
+// Capacités du modèle commun (voir F-20).
+export const Capabilities = {
+	streaming: "streaming",
+	steer: "steer",
+	followUp: "follow_up",
+	cancel: "cancel",
+	approvals: "approvals",
+	images: "images",
+	fileUpload: "file_upload",
+	fileOffer: "file_offer",
+	history: "history",
+	toolDetails: "tool_details",
+	localUI: "local_ui",
+	sessionLinks: "session_links",
+} as const;
+
+// Messages de l'adaptateur vers le démon.
+
+export interface Hello {
+	type: "hello";
+	versions: number[];
+	agent: Agent;
+	capabilities: string[];
+	cwd: string;
+	agent_session_id: string;
+	model?: string;
+	title?: string;
+	state?: "running";
+	link?: Link;
+	extra?: Extra;
+}
+
+export interface EventMsg {
+	type: "event";
+	event: Event;
+}
+
+export interface CommandAck {
+	type: "command_ack";
+	command_id: string;
+	status: "accepted" | "rejected";
+	code?: string;
+	message?: string;
+}
+
+export type ByeReason = "closed" | "new" | "resume" | "fork" | "reload";
+
+export interface Bye {
+	type: "bye";
+	reason: ByeReason;
+	link?: Link;
+}
+
+export type Outgoing = Hello | EventMsg | CommandAck | Bye;
+
+// Messages du démon vers l'adaptateur.
+
+export interface Welcome {
+	type: "welcome";
+	version: number;
+	session_id?: string;
+	resumed?: boolean;
+}
+
+export interface Refused {
+	type: "refused";
+	code: string;
+	message: string;
+	versions?: number[];
+}
+
+export interface Prompt {
+	type: "prompt";
+	command_id: string;
+	content: Content[];
+	delivery?: "standard" | "steer" | "follow_up";
+	origin?: Origin;
+	extra?: Extra;
+}
+
+export interface DaemonError {
+	type: "error";
+	code: string;
+	message: string;
+}
+
+export type Incoming = Welcome | Refused | Prompt | DaemonError | { type: string };
+
+// Codes de rejet utilisés par l'adaptateur.
+export const Codes = {
+	badRequest: "bad_request",
+	agentRejected: "agent_rejected",
+	notConfirmed: "not_confirmed",
+	unsupportedVersion: "unsupported_version",
+} as const;
+
+/** Texte d'un contenu, blocs de texte seuls. */
+export function contentText(content: Content[] | undefined): string {
+	if (!content) return "";
+	return content
+		.filter((c) => c.type === "text" && typeof c.text === "string")
+		.map((c) => c.text as string)
+		.join("\n");
+}

@@ -29,8 +29,8 @@ neutral:
 ADAPTER_PI := adapters/pi
 
 adapter-pi-deps:
-	cd $(ADAPTER_PI) && npm ci --no-audit --no-fund
+	cd $(ADAPTER_PI) && npm ci --ignore-scripts --no-audit --no-fund
 
 adapter-pi: adapter-pi-deps
 	cd $(ADAPTER_PI) && npx tsc --noEmit -p .
-	cd $(ADAPTER_PI) && node --test 'test/*.test.ts'
+	cd $(ADAPTER_PI) && node --test --test-timeout=20000 'test/*.test.ts'

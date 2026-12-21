@@ -1,0 +1,128 @@
+[
+  {
+    "kind": "turn_started",
+    "turn_id": "x.t1"
+  },
+  {
+    "kind": "message_started",
+    "turn_id": "x.t1",
+    "message_id": "x.m1",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Liste les fichiers"
+      }
+    ],
+    "origin": {
+      "kind": "client",
+      "command_id": "cmd-1"
+    }
+  },
+  {
+    "kind": "message_ended",
+    "turn_id": "x.t1",
+    "message_id": "x.m1",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Liste les fichiers"
+      }
+    ],
+    "status": "complete"
+  },
+  {
+    "kind": "message_started",
+    "turn_id": "x.t1",
+    "message_id": "x.m2",
+    "role": "agent"
+  },
+  {
+    "kind": "message_delta",
+    "turn_id": "x.t1",
+    "message_id": "x.m2",
+    "part": "thought",
+    "text": "Je regarde."
+  },
+  {
+    "kind": "message_ended",
+    "turn_id": "x.t1",
+    "message_id": "x.m2",
+    "role": "agent",
+    "content": [
+      {
+        "type": "thought",
+        "text": "Je regarde."
+      }
+    ],
+    "status": "complete"
+  },
+  {
+    "kind": "tool_call_started",
+    "turn_id": "x.t1",
+    "tool_call": {
+      "id": "call-1",
+      "name": "bash",
+      "status": "in_progress",
+      "arguments": {
+        "command": "ls"
+      }
+    }
+  },
+  {
+    "kind": "tool_call_updated",
+    "turn_id": "x.t1",
+    "tool_call": {
+      "id": "call-1",
+      "output": "a"
+    }
+  },
+  {
+    "kind": "tool_call_ended",
+    "turn_id": "x.t1",
+    "tool_call": {
+      "id": "call-1",
+      "status": "completed",
+      "output": "a\nb"
+    }
+  },
+  {
+    "kind": "message_started",
+    "turn_id": "x.t1",
+    "message_id": "x.m3",
+    "role": "agent"
+  },
+  {
+    "kind": "message_delta",
+    "turn_id": "x.t1",
+    "message_id": "x.m3",
+    "part": "text",
+    "text": "Deux "
+  },
+  {
+    "kind": "message_delta",
+    "turn_id": "x.t1",
+    "message_id": "x.m3",
+    "part": "text",
+    "text": "fichiers."
+  },
+  {
+    "kind": "message_ended",
+    "turn_id": "x.t1",
+    "message_id": "x.m3",
+    "role": "agent",
+    "content": [
+      {
+        "type": "text",
+        "text": "Deux fichiers."
+      }
+    ],
+    "status": "complete"
+  },
+  {
+    "kind": "turn_ended",
+    "turn_id": "x.t1",
+    "stop_reason": "end_turn"
+  }
+]
