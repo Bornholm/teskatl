@@ -121,6 +121,19 @@ var samples = []struct {
 	{"record", &RecordMsg{Record{SessionID: "a1b2c3d4e5f6", Seq: 42, Time: t0, Event: Event{Kind: EventStateChanged, State: StateIdle}}}},
 	{"error", &Error{ID: "r5", Code: CodeUnknownSession, Message: "session inconnue : zz"}},
 	{"error_cursor_expired", &Error{SessionID: "a1b2c3d4e5f6", Code: CodeCursorExpired, Message: "journal purgé pendant le rejeu"}},
+	{"status_remote", &Status{ID: "r8", Version: "dev", ProtocolVersion: 1, PID: 4242, Socket: "/run/user/1000/teskatl/daemon.sock", StartedAt: t0, Sessions: 1, ActiveSessions: 1, Adapters: 1, Clients: 1,
+		Remote: &RemoteStatus{PeerID: "12D3KooWMachine", Name: "poste", Listen: []string{"/ip4/0.0.0.0/udp/0/quic-v1"}, Addrs: []string{"/ip4/192.0.2.10/udp/41000/quic-v1/p2p/12D3KooWMachine"},
+			Relays: []RelayStatus{{Addr: "/dns4/relais.example/udp/4002/quic-v1/p2p/12D3KooWRelay", Connected: true, Reserved: true}}, Devices: 1,
+			Connected: []DeviceInfo{{ID: "12D3KooWPhone", Name: "Pixel", PairedAt: t0, Connected: true, Path: "relayed"}}}}},
+	{"pair_start", &PairStart{ID: "r9", TTL: 300, Attempts: 3}},
+	{"pair_offer", &PairOffer{ID: "r9", Code: "482-abeille-acier-aigle", Invite: "teskatl1:oWJpZA", Expires: deadline, Attempts: 3, Machine: "poste", PeerID: "12D3KooWMachine"}},
+	{"pair_update_failed", &PairUpdate{ID: "r9", State: PairAttemptFailed, Remaining: 2, Message: "code d'appairage refusé"}},
+	{"pair_update_succeeded", &PairUpdate{ID: "r9", State: PairSucceeded, Remaining: 2, Device: &DeviceInfo{ID: "12D3KooWPhone", Name: "Pixel", PairedAt: t0}}},
+	{"list_devices", &ListDevices{ID: "r10"}},
+	{"devices", &Devices{ID: "r10", Devices: []DeviceInfo{{ID: "12D3KooWPhone", Name: "Pixel", PairedAt: t0, LastSeen: &deadline}, {ID: "12D3KooWOld", Name: "Ancien", PairedAt: t0, RevokedAt: &deadline}}}},
+	{"revoke_device", &RevokeDevice{ID: "r11", Device: "Pixel"}},
+	{"rename_device", &RenameDevice{ID: "r12", Device: "12D3KooWPhone", Name: "Téléphone"}},
+	{"device", &DeviceMsg{ID: "r12", Device: DeviceInfo{ID: "12D3KooWPhone", Name: "Téléphone", PairedAt: t0}}},
 }
 
 func TestGolden(t *testing.T) {

@@ -1,188 +1,149 @@
 package local
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"sync"
+	"time"
 
-	"github.com/bornholm/teskatl/internal/session"
+	"github.com/bornholm/teskatl/internal/clientapi"
 	"github.com/bornholm/teskatl/proto"
 )
 
-// serveClient sert un client local : état, liste des sessions, abonnements
-// et commandes (instructions, décisions d'approbation, interruptions).
-func (s *Server) serveClient(c *conn, r *proto.Reader, h *proto.ClientHello) {
-	v := proto.Negotiate(proto.SupportedVersions, h.Versions)
-	if v == 0 {
-		_ = c.Send(&proto.Refused{
-			Code:     proto.CodeUnsupportedVersion,
-			Message:  fmt.Sprintf("aucune version commune : le client parle %v, le démon %v", h.Versions, proto.SupportedVersions),
-			Versions: proto.SupportedVersions,
-		})
-		return
-	}
-	if err := c.Send(&proto.Welcome{Version: v}); err != nil {
-		return
-	}
-	reg := s.opts.Registry
-	log := s.opts.Logger.With("client", h.Client)
-	origin := proto.Origin{Kind: proto.OriginClient, Client: h.Client}
+// Admin administre l'accès distant pour les clients locaux : appairage et
+// appareils. Ses erreurs portent leur code dans une *session.Error.
+type Admin interface {
+	// RemoteStatus décrit l'accès distant.
+	RemoteStatus() *proto.RemoteStatus
+	// StartPairing ouvre une procédure d'appairage.
+	StartPairing(ttl time.Duration, attempts int) (Pairing, error)
+	Devices() []proto.DeviceInfo
+	RevokeDevice(ref string) (proto.DeviceInfo, error)
+	RenameDevice(ref, name string) (proto.DeviceInfo, error)
+}
 
+// Pairing est une procédure d'appairage ouverte.
+type Pairing interface {
+	// Offer décrit la procédure (sans identifiant de requête).
+	Offer() proto.PairOffer
+	// Updates livre la progression ; le canal est fermé après l'état
+	// final.
+	Updates() <-chan proto.PairUpdate
+	// Cancel annule la procédure si elle est encore ouverte.
+	Cancel()
+}
+
+// serveClient sert un client local : le contrat commun des clients, plus
+// l'administration de l'accès distant.
+func (s *Server) serveClient(c *conn, r *proto.Reader, h *proto.ClientHello) {
 	var (
-		mu   sync.Mutex
-		subs = map[string]*session.Subscription{}
-		wg   sync.WaitGroup
+		mu       sync.Mutex
+		pairings []Pairing
+		wg       sync.WaitGroup
 	)
+	// Une procédure d'appairage vit tant que la connexion qui l'a ouverte
+	// (F02-06 : annuler à tout moment).
 	defer func() {
 		mu.Lock()
-		for _, sub := range subs {
-			reg.Unsubscribe(sub)
+		for _, p := range pairings {
+			p.Cancel()
 		}
 		mu.Unlock()
 		wg.Wait()
 	}()
-
+	admin := s.opts.Admin
 	fail := func(id string, err error) {
-		_ = c.Send(&proto.Error{ID: id, Code: codeOf(err), Message: err.Error()})
+		_ = c.Send(&proto.Error{ID: id, Code: clientapi.CodeOf(err), Message: err.Error()})
 	}
-	// resolveCommand trouve la session visée par une commande, ou rejette
-	// la commande.
-	resolveCommand := func(commandID, ref string) (string, bool) {
-		id, err := reg.Resolve(ref)
-		if err != nil {
-			_ = c.Send(&proto.CommandAck{
-				CommandID: commandID, SessionID: ref, Status: proto.AckRejected,
-				Code: codeOf(err), Message: err.Error(),
-			})
-			return "", false
-		}
-		return id, true
+	unavailable := func(id string) {
+		_ = c.Send(&proto.Error{ID: id, Code: proto.CodeRemoteUnavailable, Message: "accès distant désactivé sur ce démon"})
 	}
-	acker := func(id string) session.Notify {
-		return func(ack proto.CommandAck) {
-			ack.SessionID = id
-			_ = c.Send(&ack)
-		}
-	}
-
-	for {
-		m, err := r.Read()
-		if err != nil {
-			if errors.Is(err, proto.ErrMalformed) {
-				log.Warn("ligne ignorée", "err", err)
-				_ = c.Send(&proto.Error{Code: proto.CodeBadRequest, Message: err.Error()})
-				continue
-			}
-			return
-		}
+	handle := func(m proto.Message) bool {
 		switch m := m.(type) {
-		case *proto.GetStatus:
-			n, active, adapters := reg.Counts()
-			_ = c.Send(&proto.Status{
-				ID: m.ID, Version: s.opts.Version, ProtocolVersion: v, PID: os.Getpid(),
-				Socket: s.opts.Path, StartedAt: s.startedAt, Sessions: n, ActiveSessions: active,
-				Adapters: adapters, Clients: int(s.clients.Load()),
-			})
-
-		case *proto.ListSessions:
-			_ = c.Send(&proto.Sessions{ID: m.ID, Sessions: reg.List()})
-
-		case *proto.Subscribe:
-			id, err := reg.Resolve(m.SessionID)
-			if err != nil {
-				fail(m.ID, err)
-				continue
+		case *proto.PairStart:
+			if admin == nil {
+				unavailable(m.ID)
+				return true
 			}
-			sub, err := reg.Subscribe(id, m.AfterSeq)
+			p, err := admin.StartPairing(time.Duration(m.TTL)*time.Second, m.Attempts)
 			if err != nil {
 				fail(m.ID, err)
-				continue
+				return true
 			}
 			mu.Lock()
-			if old := subs[id]; old != nil {
-				reg.Unsubscribe(old)
-			}
-			subs[id] = sub
+			pairings = append(pairings, p)
 			mu.Unlock()
-			if err := c.Send(&proto.Subscribed{ID: m.ID, Session: sub.Session, Gap: sub.Gap}); err != nil {
-				return
-			}
+			offer := p.Offer()
+			offer.ID = m.ID
+			_ = c.Send(&offer)
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				s.pump(c, sub)
-				mu.Lock()
-				if subs[id] == sub {
-					delete(subs, id)
+				for u := range p.Updates() {
+					u.ID = m.ID
+					_ = c.Send(&u)
 				}
-				mu.Unlock()
 			}()
-
-		case *proto.Unsubscribe:
-			id, err := reg.Resolve(m.SessionID)
+		case *proto.ListDevices:
+			if admin == nil {
+				_ = c.Send(&proto.Devices{ID: m.ID, Devices: []proto.DeviceInfo{}})
+				return true
+			}
+			_ = c.Send(&proto.Devices{ID: m.ID, Devices: admin.Devices()})
+		case *proto.RevokeDevice:
+			if admin == nil {
+				unavailable(m.ID)
+				return true
+			}
+			d, err := admin.RevokeDevice(m.Device)
 			if err != nil {
 				fail(m.ID, err)
-				continue
+				return true
 			}
-			mu.Lock()
-			if sub := subs[id]; sub != nil {
-				reg.Unsubscribe(sub)
+			_ = c.Send(&proto.DeviceMsg{ID: m.ID, Device: d})
+		case *proto.RenameDevice:
+			if admin == nil {
+				unavailable(m.ID)
+				return true
 			}
-			mu.Unlock()
-
-		case *proto.Prompt:
-			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
-				p := *m
-				p.SessionID = id
-				reg.Submit(p, origin, acker(id))
+			d, err := admin.RenameDevice(m.Device, m.Name)
+			if err != nil {
+				fail(m.ID, err)
+				return true
 			}
-
-		case *proto.ApprovalReply:
-			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
-				p := *m
-				p.SessionID = id
-				reg.Reply(p, origin, acker(id))
-			}
-
-		case *proto.Cancel:
-			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
-				p := *m
-				p.SessionID = id
-				reg.Cancel(p, origin, acker(id))
-			}
-
-		case *proto.Unknown:
-			log.Debug("type de message inconnu ignoré", "type", m.Type)
-
+			_ = c.Send(&proto.DeviceMsg{ID: m.ID, Device: d})
 		default:
-			_ = c.Send(&proto.Error{Code: proto.CodeBadRequest, Message: "message inattendu d'un client : " + m.MessageType()})
+			return false
 		}
+		return true
 	}
+	clientapi.Serve(&lineServerConn{c: c, r: r}, h, clientapi.Options{
+		Registry: s.opts.Registry,
+		Origin:   proto.Origin{Kind: proto.OriginClient, Client: h.Client},
+		Logger:   s.opts.Logger,
+		Status:   s.status,
+		Handle:   handle,
+	})
 }
 
-// pump écrit le rattrapage puis le direct d'un abonnement.
-func (s *Server) pump(c *conn, sub *session.Subscription) {
-	var sendErr error
-	err := sub.Replay(func(rec proto.Record) error {
-		sendErr = c.Send(&proto.RecordMsg{Record: rec})
-		return sendErr
-	})
-	if err != nil {
-		s.opts.Registry.Unsubscribe(sub)
-		if sendErr == nil {
-			// Rejeu impossible : le client l'apprend et se réabonne.
-			_ = c.Send(&proto.Error{SessionID: sub.SessionID, Code: codeOf(err), Message: err.Error()})
-		}
-		return
+// status rend l'état du démon.
+func (s *Server) status(id string, version int) *proto.Status {
+	n, active, adapters := s.opts.Registry.Counts()
+	st := &proto.Status{
+		ID: id, Version: s.opts.Version, ProtocolVersion: version, PID: os.Getpid(),
+		Socket: s.opts.Path, StartedAt: s.startedAt, Sessions: n, ActiveSessions: active,
+		Adapters: adapters, Clients: int(s.clients.Load()),
 	}
-	for rec := range sub.C() {
-		if err := c.Send(&proto.RecordMsg{Record: rec}); err != nil {
-			s.opts.Registry.Unsubscribe(sub)
-			return
-		}
+	if s.opts.Admin != nil {
+		st.Remote = s.opts.Admin.RemoteStatus()
 	}
-	if err := sub.Err(); err != nil {
-		_ = c.Send(&proto.Error{SessionID: sub.SessionID, Code: codeOf(err), Message: err.Error()})
-	}
+	return st
 }
+
+// lineServerConn adapte une connexion du socket à clientapi.Conn.
+type lineServerConn struct {
+	c *conn
+	r *proto.Reader
+}
+
+func (l *lineServerConn) Read() (proto.Message, error) { return l.r.Read() }
+func (l *lineServerConn) Send(m proto.Message) error   { return l.c.Send(m) }

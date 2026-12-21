@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/clientapi"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -33,6 +34,8 @@ type Options struct {
 	// adaptateur refusé en tout ou partie (la suite de conformance s'en
 	// sert).
 	OnRefused func(sessionID, messageType string, err error)
+	// Admin administre l'accès distant ; nil si le démon n'en a pas.
+	Admin Admin
 }
 
 // Server sert le contrat local sur un socket Unix.
@@ -219,13 +222,7 @@ func (s *Server) handle(nc net.Conn) {
 }
 
 // codeOf rend le code du contrat d'une erreur.
-func codeOf(err error) string {
-	var e *session.Error
-	if errors.As(err, &e) {
-		return e.Code
-	}
-	return proto.CodeInternal
-}
+func codeOf(err error) string { return clientapi.CodeOf(err) }
 
 func (s *Server) serveAdapter(c *conn, r *proto.Reader, h *proto.Hello) {
 	v := proto.Negotiate(proto.SupportedVersions, h.Versions)

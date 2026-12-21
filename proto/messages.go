@@ -232,6 +232,8 @@ type Status struct {
 	ActiveSessions  int       `json:"active_sessions"`
 	Adapters        int       `json:"adapters"`
 	Clients         int       `json:"clients"`
+	// Remote décrit l'accès distant ; absent pour un client distant.
+	Remote *RemoteStatus `json:"remote,omitempty"`
 }
 
 // ListSessions demande la liste des sessions.
