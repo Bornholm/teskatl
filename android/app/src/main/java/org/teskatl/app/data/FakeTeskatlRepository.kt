@@ -167,6 +167,7 @@ class FakeTeskatlRepository(
         machineState.update { l -> l.filterNot { it.id == machineId } }
         sessionState.update { m -> m.filterKeys { it.machineId != machineId } }
         commandState.update { l -> l.filterNot { it.machineId == machineId } }
+        transferState.value.filter { it.machineId == machineId }.forEach { dropCopy(it.id) }
         transferState.update { l -> l.filterNot { it.machineId == machineId } }
         draftState.update { m -> m.filterKeys { it.machineId != machineId } }
         return result
@@ -603,7 +604,7 @@ class FakeTeskatlRepository(
             copies[created.id] = File(source.path)
             scope.launch { uploadProgress(created.id) }
         } else {
-            File(source.path).delete()
+            deleteSourceCopy(File(source.path))
         }
         return created
     }
@@ -626,10 +627,11 @@ class FakeTeskatlRepository(
 
     // Supprime la copie privée d'une pièce jointe, et son répertoire.
     private fun dropCopy(id: String) {
-        copies.remove(id)?.let { f ->
-            f.delete()
-            f.parentFile?.delete()
-        }
+        copies.remove(id)?.let(::deleteSourceCopy)
+    }
+
+    private fun deleteSourceCopy(f: File) {
+        filesDir?.let { deleteCopy(f, outgoingDir(it)) }
     }
 
     private suspend fun downloadProgress(id: String) {
@@ -691,6 +693,11 @@ class FakeTeskatlRepository(
     override suspend fun purgeLocalData() {
         storageState.value = StorageUsage(0, 0)
         draftState.value = emptyMap()
+        // Copies sortantes : toutes, y compris celles d'un partage pas encore
+        // envoyé ; les envois en cours qu'elles portaient sont retirés.
+        copies.keys.toList().forEach(::dropCopy)
+        transferState.update { l -> l.filterNot { it.direction == TransferDirection.TO_AGENT && it.state == TransferState.IN_PROGRESS } }
+        filesDir?.let { outgoingDir(it).deleteRecursively() }
         transferState.update { l -> l.filterNot { it.direction == TransferDirection.TO_DEVICE && it.state == TransferState.VERIFIED } }
         filesDir?.let { File(it, "received").deleteRecursively() }
     }

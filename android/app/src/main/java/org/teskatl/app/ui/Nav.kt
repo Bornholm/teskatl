@@ -1,5 +1,6 @@
 package org.teskatl.app.ui
 
+import android.app.Application
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -15,14 +16,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.delay
 import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.data.deleteCopy
+import org.teskatl.app.data.outgoingDir
 import org.teskatl.app.model.AttachmentSource
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.ui.approval.ApprovalDetailRoute
@@ -74,34 +78,59 @@ class Navigator private constructor(entries: List<Entry>, private var ids: Long)
     val stack = mutableStateListOf<Entry>().apply { addAll(entries) }
     val top get() = stack.last()
 
+    // Reçoit les copies d'un partage abandonné : celles d'un écran de
+    // partage retiré de la pile, qu'aucun écran restant ne porte.
+    var onDiscard: (List<AttachmentSource>) -> Unit = {}
+
     fun push(s: Screen) {
         stack.add(Entry(s, ids++))
     }
 
     fun pop(): Boolean {
         if (stack.size <= 1) return false
-        stack.removeAt(stack.lastIndex).viewModelStore.clear()
+        change { stack.removeAt(stack.lastIndex) }
         return true
     }
 
-    fun popToRoot() {
-        while (stack.size > 1) stack.removeAt(stack.lastIndex).viewModelStore.clear()
+    fun popToRoot() = change {
+        while (stack.size > 1) stack.removeAt(stack.lastIndex)
     }
 
     // Remplace l'écran du dessus, par exemple au terme de l'appairage.
-    fun replace(s: Screen) {
-        stack.removeAt(stack.lastIndex).viewModelStore.clear()
+    fun replace(s: Screen) = change {
+        stack.removeAt(stack.lastIndex)
         stack.add(Entry(s, ids++))
     }
 
     // Ouvre une conversation avec sa machine en dessous : le retour mène à
     // la liste des sessions de sa machine (12.3), comme depuis une
     // notification ou un partage.
-    fun openConversation(ref: SessionRef, attachments: List<AttachmentSource> = emptyList()) {
-        while (stack.size > 1) stack.removeAt(stack.lastIndex).viewModelStore.clear()
+    fun openConversation(ref: SessionRef, attachments: List<AttachmentSource> = emptyList()) = change {
+        while (stack.size > 1) stack.removeAt(stack.lastIndex)
         push(Screen.Sessions(ref.machineId))
         push(Screen.Conversation(ref, attachments))
     }
+
+    // Applique [block], libère les ViewModels des entrées retirées et
+    // signale les copies abandonnées.
+    private fun change(block: () -> Unit) {
+        val before = stack.toList()
+        block()
+        val removed = before.filter { e -> stack.none { it === e } }
+        removed.forEach { it.viewModelStore.clear() }
+        val kept = stack.flatMap { sourcesOf(it.screen) }.map { it.path }.toSet()
+        val dropped = removed.map { it.screen }.filterIsInstance<Screen.Share>().flatMap { it.sources }.filter { it.path !in kept }
+        if (dropped.isNotEmpty()) onDiscard(dropped)
+    }
+
+    private fun sourcesOf(s: Screen) = when (s) {
+        is Screen.Share -> s.sources
+        is Screen.Conversation -> s.attachments
+        else -> emptyList()
+    }
+
+    // Copies des partages encore dans la pile.
+    fun pendingShares(): List<AttachmentSource> = stack.map { it.screen }.filterIsInstance<Screen.Share>().flatMap { it.sources }
 
     // Libère les ViewModels de toute la pile.
     fun clear() = stack.forEach { it.viewModelStore.clear() }
@@ -131,14 +160,21 @@ class Navigator private constructor(entries: List<Entry>, private var ids: Long)
 // La pile appartient à l'activité, pas à sa vue : elle survit à une
 // rotation avec ses ViewModels, et à la recréation du processus par l'état
 // enregistré.
-class NavViewModel(handle: SavedStateHandle) : ViewModel() {
+class NavViewModel(application: Application, handle: SavedStateHandle) : AndroidViewModel(application) {
+    private val outgoing = outgoingDir(application.filesDir)
     val nav: Navigator = Navigator.restore(handle.get<Bundle>(KEY)) ?: Navigator(Screen.Machines)
 
     init {
         handle.setSavedStateProvider(KEY) { nav.saveState() }
+        nav.onDiscard = { l -> l.forEach { deleteCopy(File(it.path), outgoing) } }
     }
 
-    override fun onCleared() = nav.clear()
+    // L'activité se termine : les partages restés sans destination sont
+    // abandonnés.
+    override fun onCleared() {
+        nav.pendingShares().forEach { deleteCopy(File(it.path), outgoing) }
+        nav.clear()
+    }
 
     companion object {
         const val KEY = "teskatl.nav"

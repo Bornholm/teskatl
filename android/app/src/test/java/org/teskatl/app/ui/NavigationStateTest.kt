@@ -65,7 +65,7 @@ class NavigationStateTest {
         val nav = Navigator(Screen.Machines)
         nav.push(Screen.Sessions(Demo.STATION))
         nav.push(Screen.Conversation(site))
-        val vm = NavViewModel(SavedStateHandle(mapOf(NavViewModel.KEY to throughParcel(nav.saveState()))))
+        val vm = NavViewModel(androidx.test.core.app.ApplicationProvider.getApplicationContext(), SavedStateHandle(mapOf(NavViewModel.KEY to throughParcel(nav.saveState()))))
         assertEquals(nav.stack.map { it.screen }, vm.nav.stack.map { it.screen })
     }
 
@@ -84,5 +84,32 @@ class NavigationStateTest {
                 assertEquals(listOf(Screen.Machines, Screen.Sessions(Demo.STATION), Screen.Conversation(site)), it.navigator.stack.map { e -> e.screen })
             }
         }
+    }
+
+    // Un partage abandonné libère ses copies ; un partage poursuivi les
+    // confie à la conversation, puis au dépôt.
+    @Test
+    fun abandonedShareDiscardsItsCopies() {
+        val a = AttachmentSource("/o/1/a", "a", 1, null)
+        val b = AttachmentSource("/o/2/b", "b", 1, null)
+        val dropped = mutableListOf<AttachmentSource>()
+        val nav = Navigator(Screen.Machines).also { it.onDiscard = { l -> dropped += l } }
+
+        nav.push(Screen.Share(listOf(a)))
+        nav.pop()
+        assertEquals(listOf(a), dropped)
+
+        dropped.clear()
+        nav.push(Screen.Share(listOf(b)))
+        nav.openConversation(site, listOf(b))
+        assertEquals(emptyList<AttachmentSource>(), dropped)
+        // La conversation a joint les fichiers : ils sont au dépôt.
+        nav.popToRoot()
+        assertEquals(emptyList<AttachmentSource>(), dropped)
+
+        nav.push(Screen.Settings)
+        nav.push(Screen.Share(listOf(a, b)))
+        nav.popToRoot()
+        assertEquals(listOf(a, b), dropped)
     }
 }
