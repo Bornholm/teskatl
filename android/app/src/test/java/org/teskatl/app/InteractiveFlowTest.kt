@@ -2,7 +2,10 @@ package org.teskatl.app
 
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -227,5 +230,21 @@ class InteractiveFlowTest {
         assertTrue(u >= 0)
         assertEquals(2, t.items().drop(u + 1).filterIsInstance<TimelineItem.AgentMessage>().size)
         assertDistinctKeys(t)
+    }
+
+    @Test
+    fun followUpEndsWhenSessionDisappears() = runTest {
+        val job = SupervisorJob(backgroundScope.coroutineContext[Job])
+        val r = FakeTeskatlRepository(CoroutineScope(backgroundScope.coroutineContext + job), clock = { now }, chunkDelayMs = 10)
+        r.sendInstruction(site, "cmd-1", "Corrige le pied de page.", DeliveryMode.STANDARD, null, emptyList())
+        advanceTimeBy(2_000)
+        runCurrent()
+        r.sendInstruction(site, "cmd-2", "Ensuite, le changelog.", DeliveryMode.FOLLOW_UP, null, emptyList())
+        advanceTimeBy(1_400)
+        runCurrent()
+        // La mise à la suite attend la fin du tour ; la machine est oubliée.
+        r.forgetMachine(Demo.STATION, requestRevocation = false)
+        settle()
+        assertTrue("remise encore suspendue", job.children.none { it.isActive })
     }
 }

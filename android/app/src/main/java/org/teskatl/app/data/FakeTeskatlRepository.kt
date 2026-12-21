@@ -347,9 +347,14 @@ class FakeTeskatlRepository(
         val session = sessionState.value[cmd.ref] ?: return
         val running = session.state == SessionState.RUNNING || session.state == SessionState.AWAITING_APPROVAL
         if (running && cmd.mode == DeliveryMode.FOLLOW_UP) {
-            // Mise à la suite : acceptée quand le tour en cours se termine.
-            sessionState.first { it[cmd.ref]?.state == SessionState.IDLE || it[cmd.ref]?.state == SessionState.ENDED }
-            if (sessionState.value[cmd.ref]?.state == SessionState.ENDED) {
+            // Mise à la suite : acceptée quand le tour en cours se termine. Une
+            // session qui disparaît (machine oubliée) met fin à l'attente.
+            val after = sessionState.first { m -> m[cmd.ref].let { it == null || it.state == SessionState.IDLE || it.state == SessionState.ENDED } }[cmd.ref]
+            if (after == null) {
+                updateCommand(id) { it.copy(state = CommandState.FAILED, failure = Failure.Known(FailureCode.UNKNOWN_SESSION)) }
+                return
+            }
+            if (after.state == SessionState.ENDED) {
                 updateCommand(id) { it.copy(state = CommandState.FAILED, failure = Failure.Known(FailureCode.SESSION_ENDED)) }
                 return
             }
