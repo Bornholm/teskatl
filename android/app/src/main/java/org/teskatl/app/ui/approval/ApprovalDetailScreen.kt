@@ -63,7 +63,7 @@ fun ApprovalDetailRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef
     val machine by vm.machine.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var late by remember { mutableStateOf<String?>(null) }
+    var late by remember { mutableStateOf<ApprovalReplyResult?>(null) }
     val request = timeline.pendingApproval?.takeIf { it.id == approvalId }
         ?: timeline.items.firstNotNullOfOrNull { item ->
             when (item) {
@@ -81,8 +81,7 @@ fun ApprovalDetailRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef
             scope.launch {
                 when (val r = repo.replyApproval(ref.machineId, approvalId, d)) {
                     is ApprovalReplyResult.Applied -> nav.pop()
-                    is ApprovalReplyResult.Rejected -> late = r.effective.name
-                    is ApprovalReplyResult.Failed -> late = r.reason
+                    else -> late = r
                 }
                 busy = false
             }
@@ -96,7 +95,7 @@ fun ApprovalDetailScreen(
     session: Session,
     machine: String,
     busy: Boolean,
-    error: String?,
+    error: ApprovalReplyResult?,
     onBack: () -> Unit,
     onDecide: (ApprovalDecision) -> Unit,
 ) {
@@ -142,7 +141,12 @@ fun ApprovalDetailScreen(
                     style = Teskatl.type.label, color = c.onSurfaceVariant,
                 )
             }
-            if (error != null) Text(stringResource(R.string.approval_not_applied, error), style = Teskatl.type.label, color = c.error)
+            val reason = when (error) {
+                is ApprovalReplyResult.Rejected -> org.teskatl.app.ui.conversation.lateReason(error.effective, error.decider)
+                is ApprovalReplyResult.Failed -> error.reason
+                else -> null
+            }
+            if (reason != null) Text(stringResource(R.string.approval_not_applied, reason), style = Teskatl.type.label, color = c.error)
         }
         if (r.state == ApprovalState.PENDING) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -391,7 +391,7 @@ private fun Snack(m: UiMessage, onDismiss: () -> Unit, modifier: Modifier) {
 }
 
 @Composable
-private fun lateReason(state: ApprovalState, decider: org.teskatl.app.model.Decider?): String {
+fun lateReason(state: ApprovalState, decider: org.teskatl.app.model.Decider?): String {
     val who = deciderText(decider)
     return when (state) {
         ApprovalState.ACCEPTED -> stringResource(R.string.late_accepted, who)
