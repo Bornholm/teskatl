@@ -16,3 +16,20 @@ fun receivedFile(dir: File, name: String): File? {
     val f = File(root, base).canonicalFile
     return if (f.parentFile == root) f else null
 }
+
+// Répertoire des copies privées des pièces jointes à envoyer.
+fun outgoingDir(filesDir: File) = File(filesDir, "outgoing")
+
+// Supprime la copie privée [file] d'une pièce jointe, et son répertoire si
+// c'est une boîte propre à la copie, directement sous [outgoing]. Seul moyen
+// de supprimer une copie, quelle que soit l'issue : transfert vérifié,
+// refusé ou retiré, partage abandonné, import interrompu. Ne touche à rien
+// hors de [outgoing].
+fun deleteCopy(file: File, outgoing: File) {
+    val root = outgoing.canonicalFile
+    val f = file.canonicalFile
+    val box = f.parentFile ?: return
+    if (box.parentFile != root) return
+    f.delete()
+    if (box.list().isNullOrEmpty()) box.delete()
+}

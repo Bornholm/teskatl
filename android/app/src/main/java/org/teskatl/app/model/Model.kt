@@ -409,6 +409,10 @@ data class Transfer(
     val awaitingUser: Boolean = false,
 )
 
+// Taille maximale d'une pièce jointe copiée par le téléphone. Une machine
+// peut accepter moins : elle refuse alors le transfert (FILE_TOO_LARGE).
+const val MAX_ATTACHMENT_BYTES = 25L * 1000 * 1000
+
 // Pièce jointe choisie sur le téléphone, avant transfert. [path] est une
 // copie privée, dans le stockage de l'application, faite dès réception tant
 // que l'autorisation de lecture de l'expéditeur était valide ; jamais une URI

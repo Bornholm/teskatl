@@ -85,7 +85,7 @@ import org.teskatl.app.ui.Screen
 import org.teskatl.app.ui.TextAction
 import org.teskatl.app.ui.TkIcons
 import org.teskatl.app.ui.agentDisplay
-import org.teskatl.app.ui.importAttachment
+import org.teskatl.app.ui.importAttachments
 import org.teskatl.app.ui.connectionChip
 import org.teskatl.app.ui.countdown
 import org.teskatl.app.ui.fileSize
@@ -132,7 +132,7 @@ fun ConversationRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         // Copie immédiate, pendant que l'autorisation du sélecteur vaut.
         scope.launch {
-            withContext(Dispatchers.IO) { uris.mapNotNull { importAttachment(context, it) } }.forEach(vm::attach)
+            withContext(Dispatchers.IO) { importAttachments(context, uris).sources }.forEach(vm::attach)
         }
     }
     if (!state.loaded) return

@@ -21,7 +21,7 @@ import org.teskatl.app.ui.NavViewModel
 import org.teskatl.app.ui.Navigator
 import org.teskatl.app.ui.Screen
 import org.teskatl.app.ui.TeskatlApp
-import org.teskatl.app.ui.importAttachment
+import org.teskatl.app.ui.importAttachments
 import org.teskatl.app.ui.theme.TeskatlTheme
 import org.teskatl.app.ui.theme.isDarkTheme
 
@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
         if (uris.isEmpty()) return
         // Copie immédiate, pendant que l'autorisation de l'expéditeur vaut.
         lifecycleScope.launch {
-            val sources = withContext(Dispatchers.IO) { uris.mapNotNull { importAttachment(this@MainActivity, it) } }
+            val sources = withContext(Dispatchers.IO) { importAttachments(this@MainActivity, uris).sources }
             if (sources.isNotEmpty()) nav.push(Screen.Share(sources))
         }
     }

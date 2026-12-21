@@ -11,34 +11,110 @@ import java.io.File
 import java.io.InputStream
 import java.util.UUID
 import org.teskatl.app.R
+import kotlin.coroutines.cancellation.CancellationException
+import org.teskatl.app.data.deleteCopy
+import org.teskatl.app.data.outgoingDir
 import org.teskatl.app.data.receivedFile
+import org.teskatl.app.model.MAX_ATTACHMENT_BYTES
 import org.teskatl.app.model.AttachmentSource
+
+// Issue de la copie d'un contenu partagé ou choisi.
+sealed interface Imported {
+    data class Copied(val source: AttachmentSource) : Imported
+
+    // Plus grand que [MAX_ATTACHMENT_BYTES] : rien n'est gardé.
+    data class TooLarge(val name: String) : Imported
+
+    // Contenu illisible (autorisation retirée, flux coupé) : rien n'est gardé.
+    data object Unreadable : Imported
+}
+
+// Résultat de l'import de plusieurs contenus.
+data class ImportOutcome(val sources: List<AttachmentSource>, val tooLarge: Int, val unreadable: Int) {
+    val failed get() = tooLarge + unreadable
+}
 
 // Copie un contenu partagé ou choisi dans le stockage privé, avec son nom
 // et son type. L'autorisation de lecture accordée par l'expéditeur est
 // transitoire : la copie se fait dès réception, et la pièce jointe désigne
-// ensuite la copie, jamais l'URI (contrat de [AttachmentSource]). À appeler
-// hors du fil principal.
-fun importAttachment(context: Context, uri: Uri): AttachmentSource? = runCatching {
+// ensuite la copie, jamais l'URI (contrat de [AttachmentSource]). La taille
+// annoncée est lue avant toute copie. À appeler hors du fil principal.
+fun importAttachment(context: Context, uri: Uri, keepGoing: () -> Boolean = { true }): Imported {
     var name: String? = null
-    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-        if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
+    var size: Long? = null
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                if (!c.isNull(0)) name = c.getString(0)
+                if (!c.isNull(1)) size = c.getLong(1)
+            }
+        }
     }
     val fallback = context.getString(R.string.file_unnamed)
-    val input = context.contentResolver.openInputStream(uri) ?: return null
-    input.use { copyAttachment(it, outgoingDir(context), name ?: uri.lastPathSegment ?: fallback, context.contentResolver.getType(uri), fallback) }
-}.getOrNull()
+    val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+    return importContent(
+        outgoingDir(context.filesDir), name ?: uri.lastPathSegment ?: fallback, size, mime,
+        fallback = fallback, keepGoing = keepGoing,
+    ) { context.contentResolver.openInputStream(uri) }
+}
 
-// Répertoire des copies de pièces jointes, dans le stockage de l'application.
-fun outgoingDir(context: Context) = File(context.filesDir, "outgoing")
+fun importAttachments(context: Context, uris: List<Uri>, keepGoing: () -> Boolean = { true }): ImportOutcome {
+    val results = uris.map { importAttachment(context, it, keepGoing) }
+    return ImportOutcome(
+        results.filterIsInstance<Imported.Copied>().map { it.source },
+        results.count { it is Imported.TooLarge },
+        results.count { it == Imported.Unreadable },
+    )
+}
 
-// Copie [input] dans un sous-répertoire neuf de [dir]. Le nom est réduit à
-// son nom de base ; un nom refusé prend [fallback].
-fun copyAttachment(input: InputStream, dir: File, name: String, mimeType: String?, fallback: String = "file"): AttachmentSource {
-    val box = File(dir, UUID.randomUUID().toString()).apply { mkdirs() }
-    val f = receivedFile(box, name.split('/', '\\').last()) ?: File(box, fallback)
-    val size = f.outputStream().use { input.copyTo(it) }
-    return AttachmentSource(f.absolutePath, f.name, size, mimeType)
+// Copie le flux ouvert par [open] dans un sous-répertoire neuf de [dir].
+// Une taille annoncée au-delà de [limit] est refusée sans lecture ; la
+// copie elle-même est bornée, car la taille annoncée peut manquer ou
+// mentir. Le nom est réduit à son nom de base ; un nom refusé prend
+// [fallback]. Une copie qui n'aboutit pas (trop grande, illisible,
+// annulée par [keepGoing]) est supprimée avec son répertoire.
+fun importContent(
+    dir: File,
+    name: String,
+    announcedSize: Long?,
+    mimeType: String?,
+    limit: Long = MAX_ATTACHMENT_BYTES,
+    fallback: String = "file",
+    keepGoing: () -> Boolean = { true },
+    open: () -> InputStream?,
+): Imported {
+    val base = name.split('/', '\\').last()
+    if (announcedSize != null && announcedSize > limit) return Imported.TooLarge(base)
+    val box = File(dir, UUID.randomUUID().toString())
+    try {
+        val input = runCatching { open() }.getOrNull() ?: return Imported.Unreadable
+        box.mkdirs()
+        val f = receivedFile(box, base) ?: File(box, fallback)
+        var total = 0L
+        input.use { inp ->
+            f.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    if (!keepGoing()) throw CancellationException("import annulé")
+                    val n = inp.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > limit) {
+                        deleteCopy(f, dir)
+                        return Imported.TooLarge(f.name)
+                    }
+                    out.write(buf, 0, n)
+                }
+            }
+        }
+        return Imported.Copied(AttachmentSource(f.absolutePath, f.name, total, mimeType))
+    } catch (e: CancellationException) {
+        box.deleteRecursively()
+        throw e
+    } catch (_: Exception) {
+        box.deleteRecursively()
+        return Imported.Unreadable
+    }
 }
 
 private fun uriFor(context: Context, file: File): Uri = FileProvider.getUriForFile(context, "org.teskatl.app.files", file)
