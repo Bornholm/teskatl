@@ -133,3 +133,15 @@ func TestSessionsStatusAttach(t *testing.T) {
 		t.Fatalf("session inconnue : %d", code)
 	}
 }
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]int64{"32MiB": 32 << 20, "512KiB": 512 << 10, "1GiB": 1 << 30, "1000": 1000, "10B": 10, "0": -1, "-5MiB": -1} {
+		got, err := parseSize(in)
+		if err != nil || got != want {
+			t.Errorf("%s : %d %v, attendu %d", in, got, err, want)
+		}
+	}
+	if _, err := parseSize("beaucoup"); err == nil {
+		t.Error("taille illisible acceptée")
+	}
+}

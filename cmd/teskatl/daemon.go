@@ -7,18 +7,54 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/session"
+	"github.com/bornholm/teskatl/internal/store"
 )
+
+// parseSize lit une taille : un nombre d'octets, ou suivi de KiB, MiB, GiB.
+// Une taille nulle ou négative lève la borne.
+func parseSize(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	mult := int64(1)
+	for _, u := range []struct {
+		suffix string
+		mult   int64
+	}{{"KiB", 1 << 10}, {"MiB", 1 << 20}, {"GiB", 1 << 30}, {"B", 1}} {
+		if strings.HasSuffix(s, u.suffix) {
+			s, mult = strings.TrimSpace(strings.TrimSuffix(s, u.suffix)), u.mult
+			break
+		}
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("taille illisible : %q", s)
+	}
+	if n <= 0 {
+		return -1, nil
+	}
+	return n * mult, nil
+}
 
 func runDaemon(args []string) int {
 	fs, socket := newFlags("daemon", "")
 	level := fs.String("log-level", "info", "niveau de journalisation : debug, info, warn, error")
 	timeout := fs.Duration("unavailable-timeout", 0, "durée avant de terminer une session dont l'adaptateur a disparu (défaut 1h)")
+	statePath := fs.String("state", store.DefaultPath(), "fichier d'état : sessions et journaux ($"+store.EnvState+" le remplace aussi)")
+	maxAge := fs.Duration("retention-age", session.DefaultMaxAge, "âge au-delà duquel un événement du journal est purgé (négatif : sans limite)")
+	maxSize := fs.String("retention-size", "32MiB", "taille maximale du journal d'une session (0 ou négatif : sans limite)")
+	endedTTL := fs.Duration("ended-retention", session.DefaultEndedTTL, "délai avant d'effacer une session terminée (négatif : jamais)")
 	if code, stop := parse(fs, args); stop {
 		return code
+	}
+	maxBytes, err := parseSize(*maxSize)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "teskatl : --retention-size : %v\n", err)
+		return exitUsage
 	}
 	var lvl slog.Level
 	if err := lvl.UnmarshalText([]byte(*level)); err != nil {
@@ -27,7 +63,17 @@ func runDaemon(args []string) int {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
 
-	reg, err := session.New(session.Options{UnavailableTimeout: *timeout, Logger: logger})
+	st, err := store.Open(*statePath)
+	if err != nil {
+		return fail(err)
+	}
+	defer st.Close()
+	reg, err := session.New(session.Options{
+		Store:              st,
+		UnavailableTimeout: *timeout,
+		Retention:          session.Retention{MaxAge: *maxAge, MaxBytes: maxBytes, EndedTTL: *endedTTL},
+		Logger:             logger,
+	})
 	if err != nil {
 		return fail(err)
 	}
@@ -40,7 +86,7 @@ func runDaemon(args []string) int {
 		}
 		return fail(err)
 	}
-	logger.Info("démon démarré", "socket", srv.Path(), "version", version, "pid", os.Getpid())
+	logger.Info("démon démarré", "socket", srv.Path(), "state", st.Path(), "version", version, "pid", os.Getpid())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
