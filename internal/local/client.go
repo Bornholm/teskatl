@@ -142,15 +142,24 @@ func (c *Client) dispatch(m proto.Message) {
 	switch m := m.(type) {
 	case *proto.RecordMsg:
 		if s := c.subs[m.SessionID]; s != nil {
-			// Le lecteur attend le consommateur : la file du démon prend le
-			// relais, et coupe l'abonnement s'il traîne trop.
-			c.mu.Unlock()
-			s.records <- m.Record
-			c.mu.Lock()
+			// Le lecteur n'attend jamais un consommateur : un abonné dont la
+			// file est pleine est coupé, comme le fait le démon, et se
+			// réabonne avec son curseur.
+			select {
+			case s.records <- m.Record:
+			default:
+				delete(c.subs, m.SessionID)
+				s.finish(&RemoteError{Code: proto.CodeLagging, Message: fmt.Sprintf("abonné trop lent, réabonnement nécessaire depuis %d", m.Seq-1)})
+				go c.w.Write(&proto.Unsubscribe{SessionID: m.SessionID})
+			}
 		}
 	case *proto.CommandAck:
 		if ch := c.acks[m.CommandID]; ch != nil {
-			ch <- *m
+			// Le canal a la place des deux accusés d'une commande.
+			select {
+			case ch <- *m:
+			default:
+			}
 			if m.Status != proto.AckReceived {
 				close(ch)
 				delete(c.acks, m.CommandID)
@@ -238,6 +247,10 @@ func (c *Client) Sessions(ctx context.Context) ([]proto.SessionInfo, error) {
 	return m.(*proto.Sessions).Sessions, nil
 }
 
+// SubscriptionBuffer est la file d'un abonnement côté client. Un
+// consommateur qui la laisse se remplir perd son abonnement.
+const SubscriptionBuffer = 4096
+
 // ClientSubscription reçoit les événements d'une session.
 type ClientSubscription struct {
 	Session proto.SessionInfo
@@ -264,7 +277,7 @@ func (s *ClientSubscription) finish(err error) {
 // Subscribe s'abonne à une session, désignée par son identifiant ou un
 // préfixe, à partir du numéro qui suit afterSeq.
 func (c *Client) Subscribe(ctx context.Context, ref string, afterSeq uint64) (*ClientSubscription, error) {
-	sub := &ClientSubscription{records: make(chan proto.Record, 256)}
+	sub := &ClientSubscription{records: make(chan proto.Record, SubscriptionBuffer)}
 	_, err := c.request(ctx, func(id string) proto.Message {
 		return &proto.Subscribe{ID: id, SessionID: ref, AfterSeq: afterSeq}
 	}, sub)
@@ -286,6 +299,10 @@ func (c *Client) Prompt(p proto.Prompt) (<-chan proto.CommandAck, error) {
 	if c.err != nil {
 		c.mu.Unlock()
 		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, c.err)
+	}
+	if _, busy := c.acks[p.CommandID]; busy {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("une commande %s attend déjà ses accusés sur cette connexion", p.CommandID)
 	}
 	c.acks[p.CommandID] = ch
 	c.mu.Unlock()
