@@ -174,6 +174,7 @@ class FakeTeskatlRepository(
         sessionState.update { m -> m.filterKeys { it.machineId != machineId } }
         commandState.update { l -> l.filterNot { it.machineId == machineId } }
         transferState.value.filter { it.machineId == machineId }.forEach { dropCopy(it.id) }
+        receivedDir(machineId)?.deleteRecursively()
         transferState.update { l -> l.filterNot { it.machineId == machineId } }
         draftState.update { m -> m.filterKeys { it.machineId != machineId } }
         return result
@@ -672,14 +673,21 @@ class FakeTeskatlRepository(
     }
 
     override suspend fun deleteReceivedFile(transferId: String) {
+        transferState.value.firstOrNull { it.id == transferId }?.let { t -> receivedPath(t)?.delete() }
         transferState.update { l -> l.filterNot { it.id == transferId } }
     }
+
+    // Répertoire des fichiers reçus d'une machine : un par machine, pour
+    // que l'oubli d'une machine retire ses fichiers et eux seuls.
+    private fun receivedDir(machineId: String): File? = filesDir?.let { receivedFile(File(it, "received"), machineId) }
+
+    private fun receivedPath(t: Transfer): File? = receivedDir(t.machineId)?.let { receivedFile(it, t.name) }
 
     override suspend fun localFile(transferId: String): File? {
         val t = transferState.value.firstOrNull { it.id == transferId } ?: return null
         if (t.state != TransferState.VERIFIED) return null
-        val dir = filesDir?.let { File(it, "received").apply { mkdirs() } } ?: return null
-        val f = receivedFile(dir, t.name) ?: return null
+        receivedDir(t.machineId)?.mkdirs() ?: return null
+        val f = receivedPath(t) ?: return null
         if (!f.exists()) {
             when {
                 t.name.endsWith(".md") -> f.writeText(Demo.REPORT)

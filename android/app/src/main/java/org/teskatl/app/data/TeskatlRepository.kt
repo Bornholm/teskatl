@@ -198,7 +198,7 @@ interface TeskatlRepository {
     /** Annule un transfert en cours. */
     suspend fun cancelTransfer(transferId: String)
 
-    /** Supprime un fichier reçu du téléphone, ou le retire de la liste (F15-13). */
+    /** Supprime un fichier reçu du téléphone, fichier local compris, ou le retire de la liste (F15-13). */
     suspend fun deleteReceivedFile(transferId: String)
 
     /**

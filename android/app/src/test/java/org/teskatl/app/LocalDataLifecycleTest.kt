@@ -125,4 +125,27 @@ class LocalDataLifecycleTest {
         job.cancel()
         return seen
     }
+
+    // --- Fichiers reçus -------------------------------------------------------
+
+    private fun received() = File(files, "received").walkTopDown().filter { it.isFile }.map { it.name }.toSet()
+
+    @Test
+    fun receivedFilesFollowDeletionPurgeAndForget() = runTest {
+        val r = repo()
+        val report = r.localFile("f-rapport")!!
+        val capture = r.localFile("f-capture-liste")!!
+        assertTrue(report.exists() && capture.exists())
+        // Suppression d'un fichier reçu : le fichier disparaît du téléphone.
+        r.deleteReceivedFile("f-rapport")
+        assertFalse(report.exists())
+        // Oubli : les fichiers de la machine oubliée, pas ceux des autres.
+        val other = File(files, "received/${Demo.SERVER}/serveur.txt").apply { parentFile!!.mkdirs(); writeText("x") }
+        r.forgetMachine(Demo.STATION, requestRevocation = false)
+        assertEquals(setOf("serveur.txt"), received())
+        // Purge : tout.
+        r.purgeLocalData()
+        assertFalse(other.exists())
+        assertEquals(emptySet<String>(), received())
+    }
 }
