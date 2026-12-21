@@ -191,12 +191,11 @@ func TestHistoryDeduplicated(t *testing.T) {
 			hist := []proto.Event{
 				{Kind: proto.EventMessageStarted, MessageID: "h1", Role: proto.RoleUser, Content: proto.TextContent("avant"), Key: "e1"},
 				{Kind: proto.EventMessageEnded, MessageID: "h1", Role: proto.RoleUser, Content: proto.TextContent("avant"), Key: "e1"},
-				{Kind: proto.EventTurnStarted},
 				{Kind: proto.EventMessageEnded, MessageID: "h2", Role: proto.RoleAgent, Content: proto.TextContent("réponse"), Key: "e2"},
 			}
 			n, err := r.History(id, a, hist, 1)
 			must(t, err)
-			if n != 4 {
+			if n != 3 {
 				t.Fatalf("%d importés", n)
 			}
 			if got, _ := r.Get(id); got.State != proto.StateIdle {
@@ -212,7 +211,7 @@ func TestHistoryDeduplicated(t *testing.T) {
 			r2 := newReg(t, session.Options{Store: reopen()})
 			a2 := adapter{}
 			r2.Attach(helloStream("conv", "s2"), a2)
-			more := append(hist[:2:2], hist[3], proto.Event{Kind: proto.EventMessageStarted, MessageID: "h3", Role: proto.RoleUser, Content: proto.TextContent("après"), Key: "e3"})
+			more := append(hist[:3:3], proto.Event{Kind: proto.EventMessageStarted, MessageID: "h3", Role: proto.RoleUser, Content: proto.TextContent("après"), Key: "e3"})
 			n, err = r2.History(id, a2, more, 1)
 			must(t, err)
 			if n != 1 {
@@ -228,6 +227,42 @@ func TestHistoryDeduplicated(t *testing.T) {
 				t.Fatalf("%d événements d'historique dans le journal, 4 attendus", keys)
 			}
 		})
+	}
+}
+
+// Un événement d'historique sans clé n'est jamais journalisé : renvoyé à
+// chaque raccordement, il serait dupliqué (F12-06). Les autres événements
+// du message passent, et le refus est signalé.
+func TestHistoryWithoutKeyRefused(t *testing.T) {
+	r := newReg(t, session.Options{})
+	for i := 0; i < 2; i++ {
+		a := adapter{}
+		o, err := r.Attach(helloStream("conv", ""), a)
+		must(t, err)
+		hist := []proto.Event{
+			{Kind: proto.EventMessageStarted, MessageID: "h1", Role: proto.RoleUser, Content: proto.TextContent("avant"), Key: "k1"},
+			{Kind: proto.EventMessageEnded, MessageID: "h1", Role: proto.RoleUser, Content: proto.TextContent("avant")},
+			{Kind: proto.EventMessageStarted, MessageID: "h1", Role: proto.RoleUser, Content: proto.TextContent("avant"), Key: "k1"},
+		}
+		n, err := r.History(o.Info.ID, a, hist, 0)
+		var se *session.Error
+		if !errors.As(err, &se) || se.Code != proto.CodeBadRequest {
+			t.Fatalf("passage %d : refus non signalé : %v", i, err)
+		}
+		if want := 1 - i; n != want {
+			t.Fatalf("passage %d : %d importés, %d attendu", i, n, want)
+		}
+		r.Detach(o.Info.ID, a)
+	}
+	o, _ := r.Attach(helloStream("conv", ""), adapter{})
+	count := 0
+	for _, rec := range all(t, r, o.Info.ID) {
+		if rec.Event.MessageID == "h1" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("%d événements d'historique journalisés, 1 attendu", count)
 	}
 }
 

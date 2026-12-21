@@ -460,6 +460,11 @@ func (r *Registry) PublishSeq(sessionID string, a Adapter, ev proto.Event, seq u
 // dans le flux de l'adaptateur. Un événement dont le couple (type, clé) est
 // déjà journalisé est ignoré (F12-06) ; les événements d'historique ne
 // changent pas l'état de la session. Rend le nombre d'événements importés.
+//
+// Un événement d'historique sans clé est refusé : l'historique est renvoyé
+// à chaque raccordement et seule la clé évite de le journaliser à nouveau.
+// Les autres événements du message sont importés ; l'erreur rendue signale
+// le refus.
 func (r *Registry) History(sessionID string, a Adapter, events []proto.Event, seq uint64) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -474,13 +479,21 @@ func (r *Registry) History(sessionID string, a Adapter, events []proto.Event, se
 	var bad error
 	var valid []proto.Event
 	var keys []EventKey
+	keyless := 0
 	for _, ev := range events {
 		if err := checkEvent(ev); err != nil {
 			bad = err
 			continue
 		}
+		if ev.Key == "" {
+			keyless++
+			continue
+		}
 		valid = append(valid, ev)
 		keys = append(keys, EventKey{ev.Kind, ev.Key})
+	}
+	if keyless > 0 {
+		bad = errorf(proto.CodeBadRequest, "%d événements d'historique sans clé ignorés : chaque événement d'historique doit porter une clé", keyless)
 	}
 	// Une seule lecture des clés pour tout le message.
 	var known []bool
@@ -490,10 +503,13 @@ func (r *Registry) History(sessionID string, a Adapter, events []proto.Event, se
 		}
 	}
 	var keep []proto.Event
+	seen := map[EventKey]bool{}
 	for i, ev := range valid {
-		if ev.Key != "" && known[i] {
+		// Un même couple répété dans le message n'est importé qu'une fois.
+		if known[i] || seen[keys[i]] {
 			continue
 		}
+		seen[keys[i]] = true
 		keep = append(keep, ev)
 	}
 	for i, ev := range keep {

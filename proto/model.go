@@ -268,7 +268,10 @@ type Event struct {
 	// conversation que l'événement décrit : un message, un appel d'outil.
 	// Les événements d'une même entrée partagent la clé. Le démon retient
 	// les couples (type, clé) journalisés dans une session et n'importe pas
-	// deux fois un événement d'historique (F12-06). Facultative.
+	// deux fois un événement d'historique (F12-06). Obligatoire dans un
+	// "history" (un événement sans clé y est refusé) ; facultative dans un
+	// "event", où elle doit valoir celle que l'historique donnera à la même
+	// entrée.
 	Key string `json:"key,omitempty"`
 
 	Origin *Origin `json:"origin,omitempty"`

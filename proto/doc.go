@@ -45,7 +45,9 @@
 //
 // L'historique antérieur au raccordement voyage dans "history". Chaque
 // événement y porte une clé stable (champ key) : le démon n'importe pas un
-// événement dont le couple (type, clé) est déjà dans le journal (F12-06).
+// événement dont le couple (type, clé) est déjà dans le journal (F12-06), et
+// refuse un événement d'historique sans clé, qui serait dupliqué à chaque
+// raccordement.
 //
 // # Client
 //

@@ -103,7 +103,8 @@ type EventMsg struct {
 // History porte des entrées de la conversation antérieures au raccordement,
 // dans l'ordre. Un adaptateur peut l'envoyer en plusieurs messages et le
 // renvoyer à chaque connexion : le démon ignore les événements dont le
-// couple (type, clé) est déjà journalisé dans la session. Les événements
+// couple (type, clé) est déjà journalisé dans la session, et refuse ceux
+// qui n'ont pas de clé. Les événements
 // d'historique ne changent pas l'état de la session.
 type History struct {
 	// Seq numérote le message dans le flux de l'adaptateur, comme EventMsg.
