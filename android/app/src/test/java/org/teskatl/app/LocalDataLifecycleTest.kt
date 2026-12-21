@@ -6,6 +6,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -20,6 +21,8 @@ import org.teskatl.app.data.Demo
 import org.teskatl.app.data.FakeTeskatlRepository
 import org.teskatl.app.data.outgoingDir
 import org.teskatl.app.model.AttachmentSource
+import org.teskatl.app.model.DeliveryMode
+import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.TransferDirection
 import org.teskatl.app.ui.Imported
@@ -90,5 +93,36 @@ class LocalDataLifecycleTest {
         r.forgetMachine(Demo.STATION, requestRevocation = false)
         assertEquals(listOf("serveur.txt"), outgoing().filter { it.isFile }.map { it.name })
         assertTrue(r.transfers(backups).first().any { it.id == kept.id })
+    }
+
+    // --- Journaux, simulations, interruption ---------------------------------
+
+    @Test
+    fun forgetMachineRemovesJournalsSimulationsAndInterruptions() = runTest {
+        val r = repo()
+        val console = SessionRef(Demo.STATION, "s-console-9c41")
+        assertTrue(r.pendingApprovals.first().any { it.machineId == Demo.STATION })
+        r.sendInstruction(site, "cmd-1", "Va.", DeliveryMode.STANDARD, null, emptyList())
+        advanceTimeBy(2_000)
+        runCurrent()
+        r.interrupt(console, "t2")
+        assertEquals("t2", r.interrupting(console).first())
+
+        r.forgetMachine(Demo.STATION, requestRevocation = false)
+        assertTrue(r.pendingApprovals.first().none { it.machineId == Demo.STATION })
+        assertEquals(null, r.interrupting(console).first())
+        settle()
+        // Plus rien n'écrit dans les journaux de la machine oubliée.
+        for (ref in listOf(site, console)) assertEquals(emptyList<SessionEvent>(), snapshot(r, ref))
+        // L'autre machine garde les siens.
+        assertTrue(snapshot(r, backups).isNotEmpty())
+    }
+
+    private fun TestScope.snapshot(r: FakeTeskatlRepository, ref: SessionRef): List<SessionEvent> {
+        val seen = mutableListOf<SessionEvent>()
+        val job = backgroundScope.launch { r.events(ref, 0).collect { seen += it } }
+        runCurrent()
+        job.cancel()
+        return seen
     }
 }

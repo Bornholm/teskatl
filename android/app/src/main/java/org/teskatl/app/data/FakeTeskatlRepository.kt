@@ -164,6 +164,12 @@ class FakeTeskatlRepository(
 
     override suspend fun forgetMachine(machineId: String, requestRevocation: Boolean): RevocationResult {
         val result = if (requestRevocation) requestRevocation(machineId) else RevocationResult.NotRequested
+        // Journaux, simulations, interruptions et compteurs d'abord : les
+        // flux recalculés à la mise à jour des sessions ne les voient plus.
+        simulations.keys.filter { it.machineId == machineId }.forEach { simulations.remove(it)?.cancel() }
+        journals.keys.filter { it.machineId == machineId }.forEach { journals.remove(it)?.value = emptyList() }
+        idCounters.keys.removeAll { it.machineId == machineId }
+        interruptingState.update { m -> m.filterKeys { it.machineId != machineId } }
         machineState.update { l -> l.filterNot { it.id == machineId } }
         sessionState.update { m -> m.filterKeys { it.machineId != machineId } }
         commandState.update { l -> l.filterNot { it.machineId == machineId } }
@@ -279,6 +285,9 @@ class FakeTeskatlRepository(
     // propre à la session, conservé d'une écriture à l'autre.
     @Synchronized
     private fun write(ref: SessionRef, block: JournalWriter.() -> Unit) {
+        // Session oubliée (machine retirée) : une tâche encore en vol
+        // (remise, expiration, interruption) n'écrit plus rien.
+        if (sessionState.value[ref] == null) return
         val j = journal(ref)
         val w = JournalWriter(ref.machineId, ref.sessionId, j.value.lastOrNull()?.seq ?: 0, "live-${ref.sessionId}", idCounters[ref] ?: 0)
         w.block()
