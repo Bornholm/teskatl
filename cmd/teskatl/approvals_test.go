@@ -166,7 +166,7 @@ func TestAttachLateDecision(t *testing.T) {
 	i := strings.Index(text, "approbation requise")
 	j := strings.Index(text[i:], "demande ")
 	id := strings.Fields(text[i+j+len("demande "):])[0]
-	s.send(t, "/accept "+id)
+	s.send(t, "/accept "+id[:len(id)-2])
 	s.waitFor(t, "décision non appliquée : la demande est déjà expirée à l'échéance", 1)
 }
 
@@ -190,6 +190,11 @@ func TestApprovalTarget(t *testing.T) {
 	s.update(proto.Event{Kind: proto.EventApprovalResolved, Approval: &proto.Approval{ID: "ap-1a"}})
 	s.update(proto.Event{Kind: proto.EventApprovalResolved, Approval: &proto.Approval{ID: "ap-1b"}})
 	if id, _ := s.target(""); id != "ap-2" {
+		t.Fatal(id)
+	}
+	// Une demande tranchée se désigne encore par un préfixe : le démon
+	// répondra avec son issue.
+	if id, _ := s.target("ap-1b"[:5]); id != "ap-1b" {
 		t.Fatal(id)
 	}
 }

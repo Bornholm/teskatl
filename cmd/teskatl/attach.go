@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -504,6 +505,9 @@ func parseInput(in string) (action, error) {
 type approvalSet struct {
 	order []string
 	byID  map[string]proto.Approval
+	// seen garde les demandes déjà tranchées vues par cet attach : un
+	// préfixe les désigne aussi, et le démon répond avec leur issue.
+	seen []string
 }
 
 func newApprovalSet(aps []proto.Approval) *approvalSet {
@@ -544,6 +548,10 @@ func (s *approvalSet) update(ev proto.Event) {
 		s.add(*ev.Approval)
 	case proto.EventApprovalResolved:
 		s.remove(ev.Approval.ID)
+		s.seen = append(s.seen, ev.Approval.ID)
+		if len(s.seen) > 256 {
+			s.seen = s.seen[1:]
+		}
 	}
 }
 
@@ -568,6 +576,13 @@ func (s *approvalSet) target(ref string) (string, error) {
 	for _, id := range s.order {
 		if strings.HasPrefix(id, ref) {
 			found = append(found, id)
+		}
+	}
+	if len(found) == 0 {
+		for _, id := range s.seen {
+			if strings.HasPrefix(id, ref) && !slices.Contains(found, id) {
+				found = append(found, id)
+			}
 		}
 	}
 	switch len(found) {
