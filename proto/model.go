@@ -339,5 +339,6 @@ const (
 	CodeAgentRejected      = "agent_rejected"
 	CodeNotConfirmed       = "not_confirmed"
 	CodeLagging            = "lagging"
+	CodeCommandTimeout     = "command_timeout"
 	CodeInternal           = "internal"
 )

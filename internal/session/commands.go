@@ -2,6 +2,7 @@ package session
 
 import (
 	"strings"
+	"time"
 
 	"github.com/bornholm/teskatl/proto"
 )
@@ -9,6 +10,22 @@ import (
 // Notify reçoit les accusés d'une commande : d'abord "received" ou
 // "rejected", puis "accepted" ou "rejected" quand l'adaptateur répond.
 type Notify func(proto.CommandAck)
+
+// command est une commande retenue pour l'idempotence.
+type command struct {
+	ack    proto.CommandAck
+	notify []Notify
+	timer  *time.Timer
+	// queue garde les accusés à livrer, dans l'ordre où ils ont été
+	// décidés ; draining indique qu'une goroutine les livre déjà.
+	queue    []delivery
+	draining bool
+}
+
+type delivery struct {
+	notify Notify
+	ack    proto.CommandAck
+}
 
 // Submit soumet une instruction à la session qu'elle vise. Les accusés
 // passent tous par notify, dans l'ordre. Une commande déjà reçue n'est pas
@@ -36,12 +53,17 @@ func (r *Registry) Submit(p proto.Prompt, origin proto.Origin, notify Notify) {
 		return
 	}
 	if c, dup := e.commands[p.CommandID]; dup {
-		cur := c.ack
-		if cur.Status == proto.AckReceived {
+		if c.ack.Status == proto.AckReceived {
 			c.notify = append(c.notify, notify)
 		}
+		c.queue = append(c.queue, delivery{notify, c.ack})
 		r.mu.Unlock()
-		notify(cur)
+		r.drain(c)
+		return
+	}
+	if final, dup := e.tombs[p.CommandID]; dup {
+		r.mu.Unlock()
+		notify(final)
 		return
 	}
 	if code, msg := checkPrompt(e, p); code != "" {
@@ -54,12 +76,19 @@ func (r *Registry) Submit(p proto.Prompt, origin proto.Origin, notify Notify) {
 		return
 	}
 	ack.Status = proto.AckReceived
-	c := &command{ack: ack, notify: []func(proto.CommandAck){notify}}
+	c := &command{ack: ack, notify: []Notify{notify}, queue: []delivery{{notify, ack}}}
+	sessionID, commandID := p.SessionID, p.CommandID
+	c.timer = time.AfterFunc(r.opts.CommandTimeout, func() {
+		r.resolve(sessionID, commandID, proto.CommandAck{
+			Status: proto.AckRejected, Code: proto.CodeCommandTimeout,
+			Message: "l'agent n'a pas accusé la commande à temps : résultat inconnu",
+		})
+	})
 	r.remember(e, c)
 	a := e.adapter
 	r.mu.Unlock()
 
-	notify(ack)
+	r.drain(c)
 	out := p
 	out.SessionID = ""
 	out.Origin = &origin
@@ -69,6 +98,27 @@ func (r *Registry) Submit(p proto.Prompt, origin proto.Origin, notify Notify) {
 			Message: "transmission à l'adaptateur impossible : " + err.Error(),
 		})
 	}
+}
+
+// drain livre les accusés en file d'une commande, hors du verrou du
+// registre. Une seule goroutine livre à la fois : l'ordre est celui de la
+// file.
+func (r *Registry) drain(c *command) {
+	r.mu.Lock()
+	if c.draining {
+		r.mu.Unlock()
+		return
+	}
+	c.draining = true
+	for len(c.queue) > 0 {
+		d := c.queue[0]
+		c.queue = c.queue[1:]
+		r.mu.Unlock()
+		d.notify(d.ack)
+		r.mu.Lock()
+	}
+	c.draining = false
+	r.mu.Unlock()
 }
 
 // checkPrompt rend un code de rejet si la commande ne peut pas viser la
@@ -121,12 +171,31 @@ func checkPrompt(e *entry, p proto.Prompt) (code, msg string) {
 	return "", ""
 }
 
+// remember retient une commande. Au-delà de MaxCommands, les commandes
+// finalisées les plus anciennes ne gardent que leur accusé final (pierres
+// tombales, bornées par MaxTombstones) ; une commande en attente n'est
+// jamais évincée.
 func (r *Registry) remember(e *entry, c *command) {
 	e.commands[c.ack.CommandID] = c
 	e.order = append(e.order, c.ack.CommandID)
-	for len(e.order) > r.opts.MaxCommands {
-		delete(e.commands, e.order[0])
-		e.order = e.order[1:]
+	if len(e.commands) <= r.opts.MaxCommands {
+		return
+	}
+	kept := make([]string, 0, len(e.order))
+	for _, id := range e.order {
+		old := e.commands[id]
+		if len(e.commands) > r.opts.MaxCommands && old.ack.Status != proto.AckReceived {
+			delete(e.commands, id)
+			e.tombs[id] = old.ack
+			e.tombOrder = append(e.tombOrder, id)
+			continue
+		}
+		kept = append(kept, id)
+	}
+	e.order = kept
+	for len(e.tombOrder) > r.opts.MaxTombstones {
+		delete(e.tombs, e.tombOrder[0])
+		e.tombOrder = e.tombOrder[1:]
 	}
 }
 
@@ -158,16 +227,49 @@ func (r *Registry) resolve(sessionID, commandID string, ack proto.CommandAck) {
 		return
 	}
 	c, ok := e.commands[commandID]
-	if !ok || c.ack.Status != proto.AckReceived {
+	if !ok || !r.finalize(c, ack) {
 		r.mu.Unlock()
 		return
 	}
-	c.ack.Status, c.ack.Code, c.ack.Message = ack.Status, ack.Code, ack.Message
-	final := c.ack
-	notify := c.notify
-	c.notify = nil
 	r.mu.Unlock()
-	for _, n := range notify {
-		n(final)
+	r.drain(c)
+}
+
+// finalize fixe l'état final d'une commande encore reçue et met l'accusé en
+// file pour chaque attente, sous le verrou. Il rend faux si la commande était
+// déjà finalisée.
+func (r *Registry) finalize(c *command, ack proto.CommandAck) bool {
+	if c.ack.Status != proto.AckReceived {
+		return false
+	}
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.ack.Status, c.ack.Code, c.ack.Message = ack.Status, ack.Code, ack.Message
+	for _, n := range c.notify {
+		c.queue = append(c.queue, delivery{n, c.ack})
+	}
+	c.notify = nil
+	return true
+}
+
+// failPending clôt par un rejet les commandes encore en attente d'une
+// session, sous le verrou. L'appelant livre les accusés par drain une fois
+// le verrou rendu.
+func (r *Registry) failPending(e *entry, code, msg string) []*command {
+	var out []*command
+	for _, id := range e.order {
+		c := e.commands[id]
+		if c != nil && r.finalize(c, proto.CommandAck{Status: proto.AckRejected, Code: code, Message: msg}) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (r *Registry) drainAll(cs []*command) {
+	for _, c := range cs {
+		r.drain(c)
 	}
 }

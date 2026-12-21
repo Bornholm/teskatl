@@ -55,9 +55,15 @@ type Options struct {
 	// MaxCommands borne le nombre de commandes retenues par session pour
 	// l'idempotence.
 	MaxCommands int
-	Now         func() time.Time
-	NewID       func() string
-	Logger      *slog.Logger
+	// CommandTimeout borne l'attente de l'accusé de l'adaptateur pour une
+	// commande. Par défaut 30 s.
+	CommandTimeout time.Duration
+	// MaxTombstones borne le nombre d'identifiants finalisés gardés après
+	// éviction. Par défaut 16 fois MaxCommands.
+	MaxTombstones int
+	Now           func() time.Time
+	NewID         func() string
+	Logger        *slog.Logger
 }
 
 // Registry est le registre des sessions. Il est sûr en accès concurrent.
@@ -79,14 +85,12 @@ type entry struct {
 	adapter  Adapter
 	commands map[string]*command
 	order    []string
-	subs     map[*Subscription]struct{}
-	timer    *time.Timer
-	timerGen int
-}
-
-type command struct {
-	ack    proto.CommandAck
-	notify []func(proto.CommandAck)
+	// tombs garde l'accusé final des commandes évincées, pour l'idempotence.
+	tombs     map[string]proto.CommandAck
+	tombOrder []string
+	subs      map[*Subscription]struct{}
+	timer     *time.Timer
+	timerGen  int
 }
 
 // New crée un registre et y recharge les sessions du stockage. Une session
@@ -104,6 +108,12 @@ func New(opts Options) (*Registry, error) {
 	}
 	if opts.MaxCommands <= 0 {
 		opts.MaxCommands = 512
+	}
+	if opts.MaxTombstones <= 0 {
+		opts.MaxTombstones = 16 * opts.MaxCommands
+	}
+	if opts.CommandTimeout <= 0 {
+		opts.CommandTimeout = 30 * time.Second
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -134,7 +144,7 @@ func New(opts Options) (*Registry, error) {
 }
 
 func newEntry(info proto.SessionInfo) *entry {
-	return &entry{info: info, commands: map[string]*command{}, subs: map[*Subscription]struct{}{}}
+	return &entry{info: info, commands: map[string]*command{}, tombs: map[string]proto.CommandAck{}, subs: map[*Subscription]struct{}{}}
 }
 
 func newID() string {
@@ -177,6 +187,8 @@ func (r *Registry) Open(h proto.Hello, a Adapter) (info proto.SessionInfo, resum
 	}
 	key := agentKey{h.Agent.Name, h.AgentSessionID}
 
+	var failed []*command
+	defer func() { r.drainAll(failed) }()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -188,8 +200,10 @@ func (r *Registry) Open(h proto.Hello, a Adapter) (info proto.SessionInfo, resum
 		e := r.sessions[id]
 		if old := e.adapter; old != nil && old != a {
 			// Un adaptateur remplace l'autre : l'ancienne connexion est
-			// sans doute à demi morte.
+			// sans doute à demi morte, et le nouveau ne connaît pas les
+			// commandes transmises à l'ancien.
 			go old.Close()
+			failed = r.failPending(e, proto.CodeSessionUnavailable, "l'adaptateur a été remplacé avant d'accuser la commande : résultat inconnu")
 		}
 		e.adapter = a
 		e.timerGen++
@@ -340,6 +354,8 @@ func (r *Registry) current(sessionID string, a Adapter) (*entry, error) {
 // Detach signale la perte de l'adaptateur. La session devient indisponible,
 // et se termine si aucun adaptateur ne s'y rattache à temps.
 func (r *Registry) Detach(sessionID string, a Adapter) {
+	var failed []*command
+	defer func() { r.drainAll(failed) }()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, err := r.current(sessionID, a)
@@ -347,6 +363,7 @@ func (r *Registry) Detach(sessionID string, a Adapter) {
 		return
 	}
 	e.adapter = nil
+	failed = r.failPending(e, proto.CodeSessionUnavailable, "l'adaptateur s'est déconnecté avant d'accuser la commande : résultat inconnu")
 	if e.info.State == proto.StateEnded {
 		return
 	}
@@ -358,6 +375,8 @@ func (r *Registry) Detach(sessionID string, a Adapter) {
 // L'adaptateur qui se reconnecterait ensuite avec le même identifiant
 // ouvrirait une nouvelle session.
 func (r *Registry) End(sessionID string, a Adapter, reason string) {
+	var failed []*command
+	defer func() { r.drainAll(failed) }()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, err := r.current(sessionID, a)
@@ -365,12 +384,15 @@ func (r *Registry) End(sessionID string, a Adapter, reason string) {
 		return
 	}
 	e.adapter = nil
-	r.end(e, reason)
+	failed = r.end(e, reason)
 }
 
-func (r *Registry) end(e *entry, reason string) {
+// end termine la session, sous le verrou. Il rend les commandes closes dont
+// l'appelant livre les accusés une fois le verrou rendu.
+func (r *Registry) end(e *entry, reason string) []*command {
+	failed := r.failPending(e, proto.CodeSessionEnded, "la session s'est terminée avant l'accusé de la commande : résultat inconnu")
 	if e.info.State == proto.StateEnded {
-		return
+		return failed
 	}
 	if reason == "" {
 		reason = proto.EndClosed
@@ -387,6 +409,7 @@ func (r *Registry) end(e *entry, reason string) {
 	e.info.EndReason = reason
 	r.append(e, proto.Event{Kind: proto.EventSessionEnded, Reason: reason, Origin: &proto.Origin{Kind: proto.OriginDaemon}})
 	r.setState(e, proto.StateEnded)
+	return failed
 }
 
 func (r *Registry) armTimer(e *entry) {
@@ -396,6 +419,8 @@ func (r *Registry) armTimer(e *entry) {
 	e.timerGen++
 	gen, id := e.timerGen, e.info.ID
 	e.timer = time.AfterFunc(r.opts.UnavailableTimeout, func() {
+		var failed []*command
+		defer func() { r.drainAll(failed) }()
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		e, ok := r.sessions[id]
@@ -404,7 +429,7 @@ func (r *Registry) armTimer(e *entry) {
 		}
 		e.timer = nil
 		r.opts.Logger.Info("session expirée faute d'adaptateur", "session", id)
-		r.end(e, proto.EndAdapterLost)
+		failed = r.end(e, proto.EndAdapterLost)
 	})
 }
 
