@@ -1,6 +1,6 @@
 // Copié de github.com/bornholm/tianguis/adapters/discovery/mdns/mdns.go
 // (v0.6.2, 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs ;
-// Refresh ajouté.
+// Refresh ajouté ; annonces comptées par propriétaire.
 
 // Package mdns découvre des pairs sur le réseau local, avec le mDNS de
 // go-libp2p. Le nom de service annoncé est dérivé de l'espace de noms.
@@ -26,15 +26,31 @@ type Discovery struct {
 	h host.Host
 
 	mu       sync.Mutex
-	services map[discovery.Namespace]lpmdns.Service
+	services map[discovery.Namespace]*advert
 	found    map[discovery.Namespace]map[peer.ID]peer.AddrInfo
+
+	// newService crée le service mDNS ; remplacé dans les tests.
+	newService func(h host.Host, name string, n lpmdns.Notifee) lpmdns.Service
+}
+
+// advert est l'annonce d'un espace de noms. owners compte les Advertise
+// dont le contexte n'est pas encore annulé : le service n'est fermé qu'au
+// départ du dernier. Une réannonce rapide (contexte précédent annulé, mais
+// son nettoyage pas encore passé) garde ainsi le service, au lieu de le
+// trouver présent, de s'en contenter, puis de le voir fermé.
+type advert struct {
+	svc    lpmdns.Service
+	owners int
 }
 
 var _ discovery.Discovery = (*Discovery)(nil)
 
 // New crée une découverte mDNS sur h.
 func New(h host.Host) *Discovery {
-	return &Discovery{h: h, services: map[discovery.Namespace]lpmdns.Service{}, found: map[discovery.Namespace]map[peer.ID]peer.AddrInfo{}}
+	return &Discovery{
+		h: h, services: map[discovery.Namespace]*advert{}, found: map[discovery.Namespace]map[peer.ID]peer.AddrInfo{},
+		newService: func(h host.Host, name string, n lpmdns.Notifee) lpmdns.Service { return lpmdns.NewMdnsService(h, name, n) },
+	}
 }
 
 // serviceName respecte la limite de 63 caractères d'une étiquette DNS.
@@ -70,24 +86,29 @@ func (d *Discovery) Advertise(ctx context.Context, ns discovery.Namespace) error
 		return err
 	}
 	d.mu.Lock()
-	if _, ok := d.services[ns]; ok {
-		d.mu.Unlock()
-		return nil
+	a, ok := d.services[ns]
+	if !ok {
+		svc := d.newService(d.h, name, notifee{d, ns})
+		if err := svc.Start(); err != nil {
+			d.mu.Unlock()
+			return err
+		}
+		a = &advert{svc: svc}
+		d.services[ns] = a
 	}
-	svc := lpmdns.NewMdnsService(d.h, name, notifee{d, ns})
-	d.services[ns] = svc
+	a.owners++
 	d.mu.Unlock()
-	if err := svc.Start(); err != nil {
-		return err
-	}
 	go func() {
 		<-ctx.Done()
 		d.mu.Lock()
-		cur := d.services[ns]
-		delete(d.services, ns)
+		a.owners--
+		last := a.owners == 0 && d.services[ns] == a
+		if last {
+			delete(d.services, ns)
+		}
 		d.mu.Unlock()
-		if cur != nil {
-			cur.Close()
+		if last {
+			a.svc.Close()
 		}
 	}()
 	return nil
@@ -103,15 +124,14 @@ func (d *Discovery) Refresh(ns discovery.Namespace) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	old, ok := d.services[ns]
+	a, ok := d.services[ns]
 	if !ok {
 		return nil
 	}
-	old.Close()
+	a.svc.Close()
 	delete(d.found, ns)
-	svc := lpmdns.NewMdnsService(d.h, name, notifee{d, ns})
-	d.services[ns] = svc
-	return svc.Start()
+	a.svc = d.newService(d.h, name, notifee{d, ns})
+	return a.svc.Start()
 }
 
 // FindPeers renvoie les pairs trouvés sous ns depuis l'annonce.
