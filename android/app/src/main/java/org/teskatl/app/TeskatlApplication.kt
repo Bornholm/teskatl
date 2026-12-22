@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onEach
 import org.teskatl.app.data.AppStore
 import org.teskatl.app.data.GoTeskatlRepository
+import org.teskatl.app.data.core.WireJson
 import org.teskatl.app.data.core.WireOptions
 import org.teskatl.app.data.core.openCore
 import org.teskatl.app.data.FakeTeskatlRepository
@@ -54,12 +55,20 @@ open class TeskatlApplication : Application() {
             scope, store, BuildConfig.VERSION_NAME, defaultDeviceName(),
             networkState(this), foreground, filesDir = filesDir,
         ) { name, listener ->
-            openCore(
-                File(filesDir, "core").absolutePath, name,
-                WireOptions(appVersion = BuildConfig.VERSION_NAME, logLevel = if (BuildConfig.DEBUG) "info" else "warn"),
-                listener,
-            )
+            openCore(File(filesDir, "core").absolutePath, name, coreOptions(), listener)
         }.also { it.start() }
+    }
+
+    // Options du cœur. Un fichier files/core-options.json (objet options de
+    // mobile/SCHEMA.md) complète les valeurs par défaut : serveurs de
+    // rendez-vous, relais, niveau de journal. Il n'y a pas encore de réglage
+    // dans l'interface pour ces adresses.
+    private fun coreOptions(): WireOptions {
+        val base = WireOptions(appVersion = BuildConfig.VERSION_NAME, logLevel = if (BuildConfig.DEBUG) "info" else "warn")
+        val file = File(filesDir, "core-options.json")
+        if (!file.isFile) return base
+        val o = runCatching { WireJson.decodeFromString(WireOptions.serializer(), file.readText()) }.getOrNull() ?: return base
+        return o.copy(appVersion = base.appVersion, logLevel = o.logLevel ?: base.logLevel)
     }
 
     // La découverte des machines sur le réseau local (mDNS) reçoit des
@@ -80,8 +89,10 @@ open class TeskatlApplication : Application() {
 }
 
 // Nom proposé par défaut aux machines : le modèle du téléphone.
-fun defaultDeviceName(): String = listOf(Build.MANUFACTURER, Build.MODEL)
-    .let { (maker, model) -> if (model.startsWith(maker, ignoreCase = true)) model else "$maker $model" }
+fun defaultDeviceName(): String = listOf(Build.MANUFACTURER.orEmpty(), Build.MODEL.orEmpty())
+    .let { (maker, model) ->
+        if (maker.isBlank() || maker.equals("unknown", ignoreCase = true) || model.startsWith(maker, ignoreCase = true)) model else "$maker $model"
+    }
     .replaceFirstChar { it.uppercase() }
     .trim()
     .ifBlank { "Android" }

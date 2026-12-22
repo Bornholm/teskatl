@@ -65,6 +65,10 @@ décodés par `WireTest` ; à recopier quand le schéma change.
 - `files/app-data.json` : réglages, brouillons, notifications coupées par
   machine (DataStore).
 - `files/outgoing/` : copies privées des contenus partagés.
+- `files/core-options.json` (facultatif) : options du cœur (objet `options`
+  de `mobile/SCHEMA.md`), par exemple des serveurs de rendez-vous ou des
+  relais, en attendant un réglage dans l'interface. Sans lui, les machines
+  sont trouvées sur le réseau local (mDNS).
 
 Le nom de l'appareil proposé aux machines est le modèle du téléphone, sauf
 s'il est changé dans les réglages ; un changement vaut au prochain démarrage.
