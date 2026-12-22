@@ -53,7 +53,10 @@ func (n *Node) openSites() (err error) {
 	if n.opts.watch == (watchTiming{}) {
 		n.opts.watch = defaultWatch
 	}
-	n.sites = relayurl.NewDirectory(n.opts.RelayCache, n.opts.Resolver)
+	if n.opts.now == nil {
+		n.opts.now = time.Now
+	}
+	n.sites = relayurl.NewDirectoryAt(n.opts.RelayCache, n.opts.Resolver, n.opts.now)
 	if err := n.sites.Keep(n.siteURLs()...); err != nil {
 		n.opts.Logger.Warn("réponses des sites de relais non gardées", "err", err)
 	}
@@ -84,10 +87,9 @@ func (n *Node) currentRelays() (relays, rendezvous []string) {
 func (n *Node) wantedRelays() relayLists {
 	var l relayLists
 	l.relays, l.rendezvous = n.currentRelays()
-	now := time.Now()
 	add := func(list *[]string, retired []relayurl.Retired) {
 		for _, r := range retired {
-			if now.Before(r.Until) && !slices.Contains(*list, r.Addr) {
+			if !slices.Contains(*list, r.Addr) {
 				*list = append(*list, r.Addr)
 			}
 		}
@@ -256,9 +258,8 @@ func SiteStatus(e relayurl.Entry) proto.RelaySite {
 	if !e.CheckedAt.IsZero() {
 		s.CheckedAt = &e.CheckedAt
 	}
-	now := time.Now()
 	for _, r := range slices.Concat(e.RetiredRelays, e.RetiredRendezvous) {
-		if now.Before(r.Until) && !slices.Contains(s.Retired, r.Addr) {
+		if !slices.Contains(s.Retired, r.Addr) {
 			s.Retired = append(s.Retired, r.Addr)
 		}
 	}

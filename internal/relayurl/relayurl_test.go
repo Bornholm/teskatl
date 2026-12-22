@@ -306,6 +306,63 @@ func TestRetire(t *testing.T) {
 	}
 }
 
+// Une adresse retirée sert encore 7 jours, redémarrage compris, puis plus du
+// tout ; au-delà de MaxAddrs, les plus anciennes partent.
+func TestRetentionExpires(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	s := newSite(t, reply(doc(addrA)))
+	path := filepath.Join(t.TempDir(), "relays.json")
+	d := NewDirectoryAt(path, s.resolver(), clock)
+	if err := d.Keep(s.URL); err != nil {
+		t.Fatal(err)
+	}
+	d.Refresh(t.Context(), s.URL)
+	s.handler.Store(reply(doc(addrB)))
+	if _, err := d.Refresh(t.Context(), s.URL); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(Retention - time.Second)
+	again := NewDirectoryAt(path, s.resolver(), clock)
+	for _, x := range []*Directory{d, again} {
+		if e := x.Get(s.URL); len(e.RetiredRelays) != 1 || e.RetiredRelays[0].Addr != addrA || len(e.RetiredRendezvous) != 1 {
+			t.Fatalf("retirée trop tôt : %+v", e)
+		}
+	}
+	now = now.Add(time.Second)
+	for _, x := range []*Directory{d, again, NewDirectoryAt(path, s.resolver(), clock)} {
+		if e := x.Get(s.URL); len(e.RetiredRelays)+len(e.RetiredRendezvous) != 0 || !slices.Equal(e.Relays, []string{addrB}) {
+			t.Fatalf("encore utilisée : %+v", e)
+		}
+	}
+
+	addr := func(i int) string { return fmt.Sprintf("/dns4/r%d.example.org/tcp/4002/p2p/%s", i, idA) }
+	for i := range MaxAddrs + 3 {
+		now = now.Add(time.Minute)
+		s.handler.Store(reply(doc(addr(i))))
+		if _, err := d.Refresh(t.Context(), s.URL); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := NewDirectoryAt(path, s.resolver(), clock).Get(s.URL)
+	if n := len(e.RetiredRelays); n != MaxAddrs || e.RetiredRelays[n-1].Addr != addr(MaxAddrs+1) || e.RetiredRelays[0].Addr != addr(2) {
+		t.Fatalf("%d gardées : %+v", n, e.RetiredRelays)
+	}
+}
+
+// Un site gardé jamais résolu s'écrit avec des listes vides, pas null.
+func TestUnresolvedEntryOnDisk(t *testing.T) {
+	s := newSite(t, http.NotFound)
+	path := filepath.Join(t.TempDir(), "relays.json")
+	d := NewDirectory(path, s.resolver())
+	d.Keep(s.URL)
+	d.Refresh(t.Context(), s.URL)
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "null") || !strings.Contains(string(b), `"relays": []`) {
+		t.Fatalf("%s", b)
+	}
+}
+
 func TestReadFileDamaged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relays.json")
 	for _, b := range []string{"", "{", `[{"url":"http://a.example","relays":["x"]},{"url":"https://a.example","relays":["x"]}]`} {

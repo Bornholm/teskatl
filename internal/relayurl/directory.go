@@ -47,14 +47,20 @@ type Directory struct {
 	path     string
 	resolver *Resolver
 
+	// now est l'horloge (time.Now ; une autre pour les tests).
+	now func() time.Time
+
 	mu      sync.Mutex
 	entries map[string]Entry
 	kept    []string
 }
 
 // ReadFile rend les réponses gardées dans path, sans erreur : un fichier
-// absent ou abîmé ne coûte qu'une nouvelle résolution.
-func ReadFile(path string) map[string]Entry {
+// absent ou abîmé ne coûte qu'une nouvelle résolution. Les adresses retirées
+// depuis plus de Retention n'y sont plus.
+func ReadFile(path string) map[string]Entry { return readFile(path, time.Now()) }
+
+func readFile(path string, now time.Time) map[string]Entry {
 	out := map[string]Entry{}
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -71,9 +77,30 @@ func ReadFile(path string) map[string]Entry {
 		drop := func(r Retired) bool { return !validAddrs([]string{r.Addr}) }
 		e.RetiredRelays = slices.DeleteFunc(e.RetiredRelays, drop)
 		e.RetiredRendezvous = slices.DeleteFunc(e.RetiredRendezvous, drop)
-		out[e.URL] = e
+		out[e.URL] = e.at(now)
 	}
 	return out
+}
+
+// at rend l'entrée telle qu'elle vaut à now : sans les adresses retirées
+// dont le délai est passé, et avec des listes jamais nulles.
+func (e Entry) at(now time.Time) Entry {
+	alive := func(l []Retired) (out []Retired) {
+		for _, r := range l {
+			if now.Before(r.Until) {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	e.RetiredRelays, e.RetiredRendezvous = alive(e.RetiredRelays), alive(e.RetiredRendezvous)
+	if e.Relays == nil {
+		e.Relays = []string{}
+	}
+	if e.Rendezvous == nil {
+		e.Rendezvous = []string{}
+	}
+	return e
 }
 
 func validAddrs(addrs []string) bool {
@@ -83,12 +110,17 @@ func validAddrs(addrs []string) bool {
 // NewDirectory lit les réponses gardées dans path (vide : rien sur disque).
 // resolver nil prend celui par défaut.
 func NewDirectory(path string, resolver *Resolver) *Directory {
+	return NewDirectoryAt(path, resolver, time.Now)
+}
+
+// NewDirectoryAt est NewDirectory avec une horloge donnée (tests).
+func NewDirectoryAt(path string, resolver *Resolver, now func() time.Time) *Directory {
 	if resolver == nil {
 		resolver = &Resolver{}
 	}
-	d := &Directory{path: path, resolver: resolver, entries: map[string]Entry{}}
+	d := &Directory{path: path, resolver: resolver, now: now, entries: map[string]Entry{}}
 	if path != "" {
-		d.entries = ReadFile(path)
+		d.entries = readFile(path, now())
 	}
 	return d
 }
@@ -112,13 +144,14 @@ func (d *Directory) Keep(addrs ...string) error {
 	return d.saveLocked()
 }
 
-// Get rend ce qu'on sait d'un site, sans réseau.
+// Get rend ce qu'on sait d'un site, sans réseau. Les adresses retirées
+// rendues sont celles à utiliser encore.
 func (d *Directory) Get(site string) Entry {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	e := d.entries[site]
 	e.URL = site
-	return e
+	return e.at(d.now())
 }
 
 // Refresh résout un site. Un échec garde la dernière bonne réponse : l'entrée
@@ -127,12 +160,14 @@ func (d *Directory) Refresh(ctx context.Context, site string) (Entry, error) {
 	doc, err := d.resolver.Fetch(ctx, site)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	now := time.Now().UTC()
-	e := d.entries[site]
+	now := d.now().UTC()
+	e := d.entries[site].at(now)
 	e.URL, e.CheckedAt, e.Code, e.Error = site, now, "", ""
 	if err != nil {
 		if ctx.Err() == context.Canceled {
-			return d.entries[site], err // arrêt demandé : rien d'appris
+			e = d.entries[site].at(now)
+			e.URL = site
+			return e, err // arrêt demandé : rien d'appris
 		}
 		e.Code, e.Error = CodeOf(err), err.Error()
 	} else {

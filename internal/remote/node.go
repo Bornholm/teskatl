@@ -77,6 +77,8 @@ type Options struct {
 
 	// watch règle le suivi des sites (tests).
 	watch watchTiming
+	// now est l'horloge des adresses retirées (tests).
+	now func() time.Time
 }
 
 // Node est l'accès distant du démon.

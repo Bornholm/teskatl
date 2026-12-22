@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/p2p/libp2p"
 	"github.com/bornholm/teskatl/internal/relayurl"
 	"github.com/bornholm/teskatl/internal/remote/client"
 	"github.com/bornholm/teskatl/proto"
@@ -157,6 +158,32 @@ func TestRelaySiteFirstStartOffline(t *testing.T) {
 	})
 	site.publish(relay)
 	waitStatus(t, f.node, "relais non pris", using(relay[0]))
+}
+
+// Passé le délai, la machine quitte l'ancien relais sans redémarrer.
+func TestRelaySiteRetentionEnds(t *testing.T) {
+	oldRelay, newRelay := startRelay(t), startRelay(t)
+	site := newRelaySite(t, oldRelay)
+	var offset atomic.Int64
+	timing := fastWatch
+	timing.refresh = 200 * time.Millisecond
+	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, Relays: []string{site.URL}, Rendezvous: []string{site.URL}, ShareLocalAddrs: true, watch: timing,
+		now: func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }})
+	waitStatus(t, f.node, "relais du site non utilisé", using(oldRelay[0]))
+	site.publish(newRelay)
+	waitStatus(t, f.node, "nouveau relais non suivi", using(newRelay[0]))
+	infos, _ := libp2p.PeerInfos(oldRelay)
+	oldID := string(infos[0].ID)
+	if !f.node.connectedTo(oldID) {
+		t.Fatal("ancien relais quitté avant le délai")
+	}
+	offset.Store(int64(relayurl.Retention))
+	waitStatus(t, f.node, "ancien relais jamais quitté", func(st *proto.RemoteStatus) bool {
+		return len(st.RelaySites[0].Retired) == 0 && !f.node.connectedTo(oldID)
+	})
+	if st := f.node.RemoteStatus(); !using(newRelay[0])(st) {
+		t.Fatalf("%+v", st)
+	}
 }
 
 func TestBadRelayAddress(t *testing.T) {
