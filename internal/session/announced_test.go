@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bornholm/teskatl/proto"
 )
@@ -244,5 +245,30 @@ func TestAnswerAfterSessionEnded(t *testing.T) {
 	r.AnswerQuestions(proto.QuestionReply{CommandID: "c1", SessionID: s.ID, QuestionnaireID: "q1", Decline: true}, proto.Origin{Kind: proto.OriginClient}, l.notify)
 	if code := l.last().Code; code != proto.CodeSessionEnded {
 		t.Errorf("code %s", code)
+	}
+}
+
+// Une question ou un dialogue de l'historique garde sa date d'origine, et ne
+// se rouvre pas : l'historique ne change pas l'état.
+func TestHistoryKeepsQuestionDate(t *testing.T) {
+	r := newRegistry(t, Options{})
+	s, a := attach(t, r, "s1", nil)
+	at := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	q := question("q1")
+	_, err := r.History(s.ID, a, []proto.Event{
+		{Kind: proto.EventQuestionAsked, Key: "q1", Questionnaire: &q, At: &at},
+		{Kind: proto.EventLocalPromptOpened, Key: "p1", LocalPrompt: &proto.LocalPrompt{Kind: proto.PromptConfirm}, At: &at},
+	}, 1)
+	must(t, err)
+	recs, _ := r.opts.Store.Read(s.ID, 0, 1000)
+	ask, prompt := recs[len(recs)-2].Event.Questionnaire, recs[len(recs)-1].Event.LocalPrompt
+	if ask.AskedAt == nil || !ask.AskedAt.Equal(at) {
+		t.Errorf("date de la question : %v", ask.AskedAt)
+	}
+	if prompt.OpenedAt == nil || !prompt.OpenedAt.Equal(at) {
+		t.Errorf("date du dialogue : %v", prompt.OpenedAt)
+	}
+	if got, _ := r.Get(s.ID); got.Questions != nil || got.LocalPrompt != nil {
+		t.Errorf("état changé par l'historique : %+v", got)
 	}
 }

@@ -623,6 +623,13 @@ func (r *Registry) History(sessionID string, a Adapter, events []proto.Event, se
 			keyless++
 			continue
 		}
+		// L'événement date de sa première fois, pas de l'import.
+		if ev.At != nil && ev.Kind == proto.EventQuestionAsked {
+			ev.Questionnaire.AskedAt = ev.At
+		}
+		if ev.At != nil && ev.Kind == proto.EventLocalPromptOpened {
+			ev.LocalPrompt.OpenedAt = ev.At
+		}
 		valid = append(valid, ev)
 		keys = append(keys, EventKey{ev.Kind, ev.Key})
 	}
