@@ -406,7 +406,7 @@ type Files struct {
 
 // FileOffer offre aux clients un fichier de l'agent, de l'adaptateur vers
 // le démon (outil d'envoi fourni à l'agent). L'adaptateur a vérifié le
-// périmètre : Path est absolu, sans lien symbolique, et désigne un fichier
+// fichier : Path est absolu, sans lien symbolique, et désigne un fichier
 // ordinaire. Le démon le copie dans son stockage, vérifie taille et
 // empreinte, journalise file_offered et répond par file_offer_result.
 type FileOffer struct {

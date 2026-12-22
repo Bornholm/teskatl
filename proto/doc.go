@@ -155,8 +155,8 @@
 // chemin relatif au répertoire de travail.
 //
 // De l'agent vers les clients. L'adaptateur fournit à l'agent un moyen
-// d'envoyer un fichier, contrôle le périmètre (répertoire de travail après
-// résolution des liens, fichier ordinaire, taille bornée) et envoie un
+// d'envoyer un fichier, contrôle le fichier (chemin réel, fichier ordinaire,
+// taille bornée, et le périmètre s'il en fixe un) et envoie un
 // "file_offer" avec le chemin, la taille et l'empreinte. Le démon copie le
 // fichier dans son stockage, vérifie taille et empreinte, journalise
 // file_offered (clé : identifiant du fichier) et répond par
