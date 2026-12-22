@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"github.com/bornholm/teskatl/internal/p2p/netaddr"
 	"net"
 	"testing"
 
@@ -19,7 +20,7 @@ func TestPhoneUnreachable(t *testing.T) {
 		"/dns4/relais.example.org/tcp/4001": false,
 		"/dns4/localhost/tcp/4001":          false,
 	} {
-		if got := phoneUnreachable(addr, []*net.IPNet{docker}) != ""; got != bad {
+		if got := netaddr.Unreachable(addr, []*net.IPNet{docker}) != ""; got != bad {
 			t.Errorf("%s : injoignable %v, attendu %v", addr, got, bad)
 		}
 	}
