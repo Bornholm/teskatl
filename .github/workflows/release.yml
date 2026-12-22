@@ -240,6 +240,12 @@ jobs:
           NAME: ${{ needs.version.outputs.name }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
+          # Relançable : une release déjà créée (run précédent interrompu)
+          # reçoit les fichiers, qui remplacent ceux du même nom.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*
+            exit 0
+          fi
           flags=(--repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Teskatl $NAME")
           if [ "$PRERELEASE" = true ]; then
             flags+=(--prerelease)
