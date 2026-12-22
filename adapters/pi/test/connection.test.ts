@@ -423,6 +423,25 @@ describe("DaemonLink", () => {
 		assert.equal(defaultSocketPath({ TESKATL_SOCKET: "/x.sock" }), "/x.sock");
 		assert.equal(defaultSocketPath({ XDG_RUNTIME_DIR: "/run/user/7" }), "/run/user/7/teskatl/daemon.sock");
 		assert.deepEqual(defaultDaemonCommand("/s", { TESKATL_BIN: "/opt/teskatl" }), ["/opt/teskatl", "daemon", "--socket", "/s"]);
-		assert.deepEqual(defaultDaemonCommand("/s", { TESKATL_SPAWN: "systemd", TESKATL_BIN: "/opt/teskatl" }), ["systemctl", "--user", "start", "teskatl.service"]);
+		const run = "/run/user/7/teskatl/daemon.sock";
+		assert.deepEqual(defaultDaemonCommand(run, { XDG_RUNTIME_DIR: "/run/user/7", TESKATL_SPAWN: "systemd", TESKATL_BIN: "/opt/teskatl" }), [
+			"systemctl",
+			"--user",
+			"start",
+			"teskatl.service",
+		]);
+		assert.deepEqual(defaultDaemonCommand(run, { XDG_RUNTIME_DIR: "/run/user/7", TESKATL_SOCKET: run, TESKATL_SPAWN: "systemd" })[0], "systemctl");
+	});
+
+	it("ne démarre pas le service systemd pour un socket qu'il n'écoute pas", () => {
+		const warnings: string[] = [];
+		const cmd = defaultDaemonCommand(
+			"/tmp/essai.sock",
+			{ XDG_RUNTIME_DIR: "/run/user/7", TESKATL_SOCKET: "/tmp/essai.sock", TESKATL_SPAWN: "systemd", TESKATL_BIN: "/opt/teskatl" },
+			(m) => warnings.push(m),
+		);
+		assert.deepEqual(cmd, ["/opt/teskatl", "daemon", "--socket", "/tmp/essai.sock"]);
+		assert.equal(warnings.length, 1);
+		assert.match(warnings[0], /TESKATL_SPAWN=systemd/);
 	});
 });

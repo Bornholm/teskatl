@@ -83,7 +83,7 @@ Chaque Pi lancé devient une session visible du téléphone. L'extension se conn
 
 Avec le service systemd, deux réglages évitent un démon lancé hors de systemd :
 
-- `TESKATL_SPAWN=systemd` : l'extension lance `systemctl --user start teskatl` au lieu d'un démon détaché ;
+- `TESKATL_SPAWN=systemd` : l'extension lance `systemctl --user start teskatl` au lieu d'un démon détaché (le service écoute sur le socket par défaut : avec un autre `TESKATL_SOCKET`, l'extension l'écrit dans son journal et lance un démon détaché) ;
 - `TESKATL_NO_SPAWN=1` : l'extension ne lance rien et attend le démon.
 
 Autres variables utiles de l'extension :

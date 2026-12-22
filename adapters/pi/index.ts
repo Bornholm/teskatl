@@ -153,7 +153,7 @@ class Runtime {
 		const socketPath = defaultSocketPath();
 		this.link = new DaemonLink({
 			socketPath,
-			daemonCommand: process.env.TESKATL_NO_SPAWN === "1" ? null : defaultDaemonCommand(socketPath),
+			daemonCommand: process.env.TESKATL_NO_SPAWN === "1" ? null : defaultDaemonCommand(socketPath, process.env, log),
 			daemonLog: join(dirname(socketPath), "daemon.log"),
 			hello: () => this.hello(),
 			onPrompt: (p) => this.prompts.handle(p),
