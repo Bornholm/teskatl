@@ -15,6 +15,7 @@
 //   TESKATL_SPAWN    systemd : démarrer le service systemd utilisateur teskatl au lieu
 //                    d'un démon détaché (avec l'unité deploy/systemd/teskatl.service)
 //   TESKATL_DISABLE  désactiver l'extension (1)
+//   TESKATL_HEADLESS suivre aussi les Pi lancés sans terminal, en mode rpc, json ou print (1)
 //   TESKATL_PI_LOG   fichier de journal de l'extension
 //   TESKATL_APPROVALS          politique d'approbation : never, destructive (défaut), always
 //   TESKATL_APPROVAL_TIMEOUT   échéance d'une demande, en secondes (défaut : aucune)
@@ -58,6 +59,7 @@ import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } 
 import { DEFAULT_MAX_OFFER, escapesDir, FileError, placeInInbox } from "./src/files.ts";
 import { OfferManager, offeredText } from "./src/offers.ts";
 import { PromptHandler } from "./src/prompts.ts";
+import { followed } from "./src/modes.ts";
 import { loadPolicy, needsApproval, SEND_TOOL, type ApprovalPolicy, type CallFacts, type ToolHints } from "./src/policy.ts";
 import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type Resolution } from "./src/protocol.ts";
 import { EXTRA_KEY, Translator, historyEvents, toolArguments, type PiEntry, type PiMessage, type PiStreamEvent, type PiToolEvent } from "./src/translate.ts";
@@ -489,6 +491,10 @@ export default function teskatl(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_start", (event, ctx) => {
+		if (!followed(ctx.mode)) {
+			runtime = undefined;
+			return;
+		}
 		try {
 			runtime = new Runtime(pi, ctx, event.reason, event.previousSessionFile);
 			runtime.start();

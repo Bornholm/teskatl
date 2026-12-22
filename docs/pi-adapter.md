@@ -29,7 +29,7 @@ pi install ./teskatl-pi_<version>
 
 Pi provides the modules the extension imports, so there is no `npm install` step.
 
-Every `pi` you start becomes a session visible from the phone. The extension connects to the daemon on the default socket. If the daemon does not answer, the extension starts `teskatl daemon` in the background, at most once every 30 seconds.
+Every `pi` you open in a terminal becomes a session visible from the phone. A `pi` started by another program in `rpc`, `json` or `print` mode is ignored, unless `TESKATL_HEADLESS=1` is set. The extension connects to the daemon on the default socket. If the daemon does not answer, the extension starts `teskatl daemon` in the background, at most once every 30 seconds.
 
 With the systemd service, two settings keep the extension from starting a daemon outside systemd:
 
@@ -77,6 +77,7 @@ In the other direction, the extension registers a `send_to_phone` tool. It takes
 | `TESKATL_NO_SPAWN=1` | never start the daemon |
 | `TESKATL_SPAWN=systemd` | start the systemd user service instead of a detached daemon |
 | `TESKATL_DISABLE=1` | disable the extension |
+| `TESKATL_HEADLESS=1` | also follow a Pi that has no terminal (`rpc`, `json` and `print` modes) |
 | `TESKATL_PI_LOG` | extension log file |
 | `TESKATL_APPROVALS` | `never`, `destructive` (default) or `always` |
 | `TESKATL_APPROVAL_TIMEOUT` | approval deadline, in seconds (default: none) |
