@@ -313,7 +313,7 @@ Exemples : `testdata/command_queued.json`, `testdata/command_rejected.json`, `te
 | `cancelled` | oui | Annulé par `cancelTransfer`. `resumeTransfer` le relance. |
 | `deleted_locally` | oui | Fichier reçu, puis effacé du téléphone par `removeTransfer(t, true)`. Gardé dans la liste et dans l'historique local ; `downloadFile` le récupère de nouveau tant que la machine l'a (sinon `failed`, `unknown_file`). Un nouveau `removeTransfer` le retire. |
 
-Correspondance avec `TransferState` de l'application : `offered` → `PROPOSED`, `queued` et `in_progress` → `IN_PROGRESS`, `suspended` → `SUSPENDED`, `verified` → `VERIFIED`, `failed` et `cancelled` → `FAILED` (ou `EXPIRED` si `failure.code` vaut `unknown_file`), `deleted_locally` → à ajouter (fichier à récupérer de nouveau). Exemples : `testdata/transfer_*.json`.
+Correspondance avec `TransferState` de l'application : `offered` → `PROPOSED`, `queued` et `in_progress` → `IN_PROGRESS`, `suspended` → `SUSPENDED`, `verified` → `VERIFIED`, `failed` → `FAILED` (ou `EXPIRED` si `failure.code` vaut `unknown_file`), `cancelled` → `FAILED` pour un envoi et `PROPOSED` pour une récupération, `deleted_locally` → `PROPOSED` avec `removed` (fichier effacé du téléphone, à récupérer de nouveau, jamais automatiquement). Exemples : `testdata/transfer_*.json`.
 
 ### `pair_result`
 
