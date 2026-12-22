@@ -285,8 +285,9 @@ class Runtime {
 			this.emit(this.translator.toolApproved(event.toolCallId));
 			return undefined;
 		}
-		this.translator.toolRefused(event.toolCallId);
-		return { block: true, reason: blockReason(res), terminate: true };
+		const reason = blockReason(res);
+		this.emit(this.translator.toolRefused(event.toolCallId, reason));
+		return { block: true, reason, terminate: true };
 	}
 
 	/** Interrompt le tour visé s'il est en cours (F09-07, F09-11). */

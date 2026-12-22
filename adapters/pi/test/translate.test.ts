@@ -177,12 +177,22 @@ describe("Translator, appels soumis à approbation", () => {
 		assert.deepEqual(tr.toolApproved("c1"), []);
 	});
 
-	it("termine un appel refusé à l'état refused", async () => {
+	it("termine un appel refusé à l'état refused dès le blocage, une seule fois", async () => {
 		const tr = new Translator();
 		tr.toolStart({ toolCallId: "c2", toolName: "write" }, true);
-		tr.toolRefused("c2");
-		const end = tr.toolEnd({ toolCallId: "c2", isError: true, result: { content: [{ type: "text", text: "Appel refusé" }] } });
+		const end = tr.toolRefused("c2", "Appel refusé");
+		assert.equal(end.length, 1);
+		assert.equal(end[0].kind, "tool_call_ended");
 		assert.equal(end[0].tool_call?.status, "refused");
 		assert.equal(end[0].tool_call?.output, "Appel refusé");
+		// La fin que Pi émet ensuite pour l'appel bloqué ne produit rien.
+		assert.deepEqual(tr.toolEnd({ toolCallId: "c2", isError: true, result: { content: [{ type: "text", text: "Appel refusé" }] } }), []);
+		assert.deepEqual(tr.toolRefused("c2", "encore"), []);
+	});
+
+	it("termine à l'état refused un appel abandonné avant la décision", async () => {
+		const tr = new Translator();
+		tr.toolStart({ toolCallId: "c3", toolName: "write" }, true);
+		assert.equal(tr.toolEnd({ toolCallId: "c3", isError: true, result: "aborted" })[0].tool_call?.status, "refused");
 	});
 });
