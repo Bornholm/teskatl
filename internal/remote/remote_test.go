@@ -787,3 +787,22 @@ func TestPairingAdvertStopsWithStalledReader(t *testing.T) {
 	for range p.updates {
 	}
 }
+
+// Un hôte démarré sans service d'appairage (échec de son enregistrement)
+// ne fait paniquer ni l'état ni l'ouverture d'un appairage.
+func TestNoPairingServiceGuarded(t *testing.T) {
+	devices, _ := pairing.NewDevices(nil)
+	n := New(Options{Devices: devices, Name: "poste"})
+	tr, err := libp2p.New(libp2p.Options{ListenAddrs: loopback, PublicReachable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	n.tr = tr
+	if st := n.RemoteStatus(); st.Pairing {
+		t.Fatal("appairage annoncé sans service")
+	}
+	if _, err := n.StartPairing(time.Minute, 3); err == nil {
+		t.Fatal("appairage ouvert sans service")
+	}
+}

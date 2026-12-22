@@ -124,7 +124,7 @@ func (n *Node) RemoteStatus() *proto.RemoteStatus {
 		}
 		st.Relays = append(st.Relays, rs)
 	}
-	st.Pairing = n.pair.Current() != nil
+	st.Pairing = n.pair != nil && n.pair.Current() != nil
 	n.mu.Lock()
 	var connected []string
 	for id := range n.streams {
@@ -155,6 +155,10 @@ type procedure struct {
 func (n *Node) StartPairing(ttl time.Duration, attempts int) (local.Pairing, error) {
 	if n.tr == nil {
 		return nil, n.errUnavailable()
+	}
+	if n.pair == nil {
+		// Hôte démarré, service d'appairage non enregistré.
+		return nil, errorf(proto.CodeRemoteUnavailable, "service d'appairage indisponible")
 	}
 	desc := pairing.Descriptor{
 		PeerID: string(n.tr.LocalPeer()), Name: n.opts.Name,
