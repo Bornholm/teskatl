@@ -106,6 +106,7 @@ fun modelSections(list: ModelList, recent: List<ModelInfo>, current: String?): L
 
 private const val SEARCH_WAIT_MS = 300L
 private const val SLOW_MS = 5_000L
+private const val BUSY_RETRY_MS = 1_000L
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ModelsViewModel(private val repo: TeskatlRepository, private val ref: SessionRef) : ViewModel() {
@@ -165,7 +166,14 @@ class ModelsViewModel(private val repo: TeskatlRepository, private val ref: Sess
                 delay(SLOW_MS)
                 list.update { it.copy(slow = true) }
             }
-            val r = repo.models(ref, query, offset)
+            var r = repo.models(ref, query, offset)
+            // Machine encombrée : passager, redemandé quelques fois.
+            var again = BUSY_RETRY_MS
+            while (((r.exceptionOrNull() as? CoreException)?.code == FailureCode.BUSY.wire) && again <= BUSY_RETRY_MS * 4) {
+                delay(again)
+                again *= 2
+                r = repo.models(ref, query, offset)
+            }
             slow.cancel()
             r.onSuccess { page ->
                 list.update { l ->

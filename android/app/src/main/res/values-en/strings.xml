@@ -123,7 +123,7 @@
     <string name="action_reconnect">Reconnect</string>
     <string name="share_target_label">Send to an agent</string>
     <string name="cd_diff_summary">%1$s: %2$d lines added, %3$d lines removed</string>
-    <string name="diff_untitled">Change</string>
+    <string name="diff_untitled">Diff</string>
     <string name="action_accept">Accept</string>
     <string name="action_refuse">Refuse</string>
     <string name="action_collapse">Collapse</string>
@@ -626,7 +626,7 @@
     <string name="models_loading">Asking the machine</string>
     <string name="models_slow">The machine is slow to respond.</string>
     <string name="models_failed">The list of models did not arrive</string>
-    <string name="models_timeout">The machine did not respond in time. Its Teskatl daemon may be too old to change the model.</string>
+    <string name="models_timeout">The machine did not respond in time. Its version of Teskatl may be too old to change the model.</string>
     <string name="models_turn">A turn is running. The answer being written keeps the current model, and the next request uses the new one.</string>
     <string name="models_changing">Changing</string>
     <string name="models_changed">Model changed for this session. The reasoning level may have gone back to its default.</string>
@@ -643,4 +643,5 @@
         <item quantity="one">%1$d model</item>
         <item quantity="other">%1$d models</item>
     </plurals>
+    <string name="failure_busy">The machine already has too many requests. Try again in a moment.</string>
 </resources>

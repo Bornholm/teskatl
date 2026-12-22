@@ -132,6 +132,23 @@ fun eventTimeAt(at: Instant): String {
     }
 }
 
+// Nombre de tokens abrégé, à la même forme dans toutes les langues : « 128k »,
+// « 1M », « 1.5M », « 1B ». En milliers entiers, puis avec une décimale si
+// elle n'est pas nulle.
+fun shortTokens(n: Long): String {
+    fun scaled(unit: Long, suffix: String): String {
+        val tenths = Math.round(n * 10.0 / unit)
+        return (if (tenths % 10 == 0L) "${tenths / 10}" else "${tenths / 10}.${tenths % 10}") + suffix
+    }
+    return when {
+        n < 1_000 -> "$n"
+        // L'arrondi ne laisse ni « 1000k » ni « 1000M ».
+        n < 999_500 -> "${Math.round(n / 1000.0)}k"
+        n < 999_950_000 -> scaled(1_000_000, "M")
+        else -> scaled(1_000_000_000, "B")
+    }
+}
+
 // Durée : « 4,2 s », « 12 s », « 2 min 48 s », « 1 h 05 min ».
 @Composable
 fun duration(d: Duration): String {

@@ -93,4 +93,14 @@ class FailureTest {
         val big = r.attach(site, AttachmentSource("/tmp/absent/gros.bin", "gros.bin", 30_000_000, null))
         assertEquals(Failure.Known(FailureCode.FILE_TOO_LARGE), big.failure)
     }
+
+    // Les termes techniques que tout le monde dit en anglais ne sont pas
+    // traduits, et l'interface dit « machine », pas « démon ».
+    @Test
+    fun technicalTermsStayInEnglish() {
+        val french = java.io.File("src/main/res/values/strings.xml").readText().lowercase()
+        for (word in listOf("jeton", "raisonnement", "d\\'outil", "code de sortie", "multiadresse", "démon")) {
+            org.junit.Assert.assertFalse(word, word in french)
+        }
+    }
 }

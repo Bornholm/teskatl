@@ -69,6 +69,7 @@ import org.teskatl.app.ui.TopBar
 import org.teskatl.app.ui.conversation.VisibleSession
 import org.teskatl.app.ui.failureText
 import org.teskatl.app.ui.plural
+import org.teskatl.app.ui.shortTokens
 import org.teskatl.app.ui.theme.Teskatl
 
 class ModelsActions(
@@ -266,13 +267,17 @@ private fun ModelLine(m: ModelInfo, selected: Boolean, busy: Boolean, provider: 
         if (busy) Icon(TkIcons.Spinner, stringResource(R.string.models_changing), Modifier.size(20.dp), tint = c.primary) else RadioMark(selected)
         Column(Modifier.weight(1f)) {
             Text(m.name, style = Teskatl.type.button, color = c.onSurface)
-            val detail = listOfNotNull(
-                m.provider.takeIf { provider && it.isNotEmpty() },
-                m.context?.let { stringResource(R.string.model_context, NumberFormat.getIntegerInstance().format(it)) },
-                if (m.images) stringResource(R.string.model_images) else null,
-                if (m.reasoning) stringResource(R.string.model_reasoning) else null,
+            val images = stringResource(R.string.model_images)
+            val reasoning = stringResource(R.string.model_reasoning)
+            fun detail(context: String?) = listOfNotNull(
+                m.provider.takeIf { provider && it.isNotEmpty() }, context, images.takeIf { m.images }, reasoning.takeIf { m.reasoning },
             ).joinToString(" · ")
-            if (detail.isNotEmpty()) Text(detail, style = Teskatl.type.label, color = c.onSurfaceVariant)
+            val shown = detail(m.context?.let { stringResource(R.string.model_context, shortTokens(it)) })
+            // La valeur exacte se lit par l'accessibilité.
+            val spoken = detail(m.context?.let { stringResource(R.string.model_context, NumberFormat.getIntegerInstance().format(it)) })
+            if (shown.isNotEmpty()) {
+                Text(shown, style = Teskatl.type.label, color = c.onSurfaceVariant, modifier = Modifier.semantics { contentDescription = spoken })
+            }
         }
     }
 }

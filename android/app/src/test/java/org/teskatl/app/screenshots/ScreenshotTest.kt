@@ -180,7 +180,7 @@ class ScreenshotTest {
     @Test
     fun conversationToolsExpanded() {
         capture(rule, "conversation_tools_expanded") { ConversationScreen(toolsThenAnswer(), 10_000_000, ConversationActions()) }
-        val group = rule.onNodeWithText("5 appels d'outils", substring = true)
+        val group = rule.onNodeWithText("5 tool calls", substring = true)
         val before = group.fetchSemanticsNode().boundsInRoot.top
         group.performClick()
         rule.waitForIdle()
@@ -509,6 +509,19 @@ class ScreenshotTest {
     fun modelsSearch() {
         val found = models.filter { "5" in it.name }
         modelsShot("models_search", modelsState(org.teskatl.app.ui.models.ModelList("5", found, found.size, loading = false), text = "5"))
+    }
+
+    // Comme sur un vrai téléphone : fournisseur, contexte et capacités sur une
+    // ligne, la valeur exacte pour l'accessibilité.
+    @Test
+    fun modelsRealNames() {
+        val real = listOf("opencode-deepseek-v4.1-flash" to 1_048_576L, "codestral" to 128_000L, "deepseek-v4-pro" to 1_000_000_000L, "gemma-4-31b-it" to 262_144L)
+            .map { (n, c) -> org.teskatl.app.model.ModelInfo("cadoles-xolo/$n", n, "cadoles-xolo", images = true, reasoning = true, context = c) }
+        modelsShot("models_real_names", modelsState(org.teskatl.app.ui.models.ModelList("cadoles", real, real.size, loading = false), text = "cadoles"))
+        val text = rule.onNode(androidx.compose.ui.test.hasContentDescription("cadoles-xolo · 1\u202f048\u202f576 tokens · images · reasoning"), useUnmergedTree = true)
+        text.assertExists()
+        assertEquals("une seule ligne", 1, Math.round(text.fetchSemanticsNode().size.height / rule.density.density / 16f))
+        rule.onNodeWithText("cadoles-xolo · 1M tokens · images · reasoning", useUnmergedTree = true).assertExists()
     }
 
     @Test

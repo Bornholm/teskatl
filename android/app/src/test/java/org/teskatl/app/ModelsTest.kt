@@ -51,6 +51,7 @@ import org.teskatl.app.ui.models.ModelList
 import org.teskatl.app.ui.models.ModelSection.Kind
 import org.teskatl.app.ui.models.ModelsViewModel
 import org.teskatl.app.ui.models.modelSections
+import org.teskatl.app.ui.shortTokens
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ModelsTest {
@@ -242,6 +243,35 @@ class ModelsTest {
         settle()
         assertFalse(vm.state.value.canModel)
         assertTrue(vm.state.value.canReason)
+    }
+
+    // Machine encombrée : la liste est redemandée seule, puis l'échec se dit.
+    @Test
+    fun busyMachineIsAskedAgainAFewTimes() = runTest(main) {
+        val r = repo()
+        r.failure = "busy"
+        val vm = ModelsViewModel(r, ref)
+        settle(1_500)
+        assertTrue(vm.state.value.list.loading)
+        assertEquals(2, r.asked.size)
+        r.failure = null
+        settle(2_000)
+        assertEquals(100, vm.state.value.list.models.size)
+        r.failure = "busy"
+        vm.more()
+        settle(10_000)
+        assertEquals(FailureCode.BUSY, (vm.state.value.list.failure as Failure.Known).kind)
+        assertEquals(100, vm.state.value.list.models.size)
+        assertEquals(3 + 4, r.asked.size)
+    }
+
+    @Test
+    fun contextSizeIsShort() {
+        val want = mapOf(
+            512L to "512", 8_192L to "8k", 128_000L to "128k", 131_072L to "131k", 200_000L to "200k", 262_144L to "262k", 999_499L to "999k", 999_500L to "1M",
+            1_000_000L to "1M", 1_048_576L to "1M", 1_500_000L to "1.5M", 2_097_152L to "2.1M", 999_949_999L to "999.9M", 999_950_000L to "1B", 1_000_000_000L to "1B",
+        )
+        assertEquals(want, want.mapValues { shortTokens(it.key) })
     }
 
     // --- Présentation -----------------------------------------------------

@@ -475,6 +475,8 @@ enum class FailureCode(val wire: String) {
     CURSOR_EXPIRED("cursor_expired"),
     // La machine a déjà un appairage en cours avec un autre appareil.
     PAIRING_BUSY("pairing_busy"),
+    // Trop de demandes en attente sur la machine : passager.
+    BUSY("busy"),
 
     // Codes propres au cœur du téléphone (façade mobile).
     // Connexion perdue après l'envoi, avant la réponse : issue inconnue.
