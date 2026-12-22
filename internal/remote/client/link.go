@@ -251,12 +251,16 @@ func (l *Link) hold(conn *Conn) {
 	}
 }
 
-// current rend la connexion établie, ou ErrUnreachable.
+// ErrNotConnected : le lien n'a pas de connexion établie ; la commande
+// n'a pas été envoyée. Enveloppe ErrUnreachable.
+var ErrNotConnected = fmt.Errorf("%w : lien non établi", ErrUnreachable)
+
+// current rend la connexion établie, ou ErrNotConnected.
 func (l *Link) current() (*Conn, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.conn == nil {
-		return nil, fmt.Errorf("%w : %s", ErrUnreachable, l.detail)
+		return nil, fmt.Errorf("%w (%s)", ErrNotConnected, l.detail)
 	}
 	return l.conn, nil
 }
