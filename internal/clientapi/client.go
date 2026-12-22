@@ -270,7 +270,18 @@ func (c *Client) request(ctx context.Context, build func(id string) proto.Messag
 	case <-ctx.Done():
 		c.mu.Lock()
 		delete(c.pending, id)
+		// La réponse a pu être traitée juste avant l'expiration : un
+		// abonnement déjà enregistré que personne ne lira est retiré, et
+		// le démon cesse de l'alimenter.
+		orphan := sub != nil && sub.Session.ID != "" && c.subs[sub.Session.ID] == sub
+		if orphan {
+			delete(c.subs, sub.Session.ID)
+		}
 		c.mu.Unlock()
+		if orphan {
+			sub.finish(nil)
+			_ = c.mc.Write(&proto.Unsubscribe{SessionID: sub.Session.ID})
+		}
 		return nil, ctx.Err()
 	}
 }
