@@ -193,8 +193,9 @@ fun MachineCard(m: Machine, onOpen: () -> Unit, onRetry: () -> Unit, onRepair: (
                 ConnectionState.CONNECTED_DIRECT, ConnectionState.CONNECTED_RELAYED -> FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val n = m.activeSessions ?: 0
-                    StatusChip(pluralStringResource(R.plurals.machine_active_sessions, n, n))
+                    // Avant la première relève, le nombre n'est pas connu :
+                    // pas de « 0 session » trompeur.
+                    m.activeSessions?.let { n -> StatusChip(pluralStringResource(R.plurals.machine_active_sessions, n, n)) }
                     if (m.pendingApprovals > 0) {
                         StatusChip(
                             pluralStringResource(R.plurals.machine_pending_approvals, m.pendingApprovals, m.pendingApprovals),
