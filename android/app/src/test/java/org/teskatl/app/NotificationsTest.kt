@@ -65,4 +65,21 @@ class NotificationsTest {
         assertEquals(listOf("turn_ended:m1:s2"), nm.activeNotifications.filter { it.id == AndroidNotifications.ID }.map { it.tag })
         assertEquals(1, nm.activeNotifications.count { it.id != AndroidNotifications.ID })
     }
+
+    // Résumé resté vide d'un processus précédent : retiré au démarrage.
+    @Test
+    fun emptySummaryGoesAtStartup() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val nm = context.getSystemService(NotificationManager::class.java)
+        org.teskatl.app.notifications.Channels.create(context)
+        val leftover = android.app.Notification.Builder(context, org.teskatl.app.notifications.Channels.of(NotificationKind.TURN_ENDED))
+            .setSmallIcon(R.drawable.ic_notification)
+            .setGroup("session:m1:s1")
+            .setGroupSummary(true)
+            .build()
+        nm.notify("session:m1:s1", 2, leftover)
+        assertEquals(1, nm.activeNotifications.size)
+        AndroidNotifications(context)
+        assertEquals(0, nm.activeNotifications.size)
+    }
 }

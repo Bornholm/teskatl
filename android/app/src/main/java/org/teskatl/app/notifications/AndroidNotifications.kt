@@ -71,6 +71,8 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
 
     init {
         Channels.create(context)
+        // Résumés restés vides d'un processus précédent.
+        dropEmptySummaries()
     }
 
     private fun allowed() = Build.VERSION.SDK_INT < 33 ||
