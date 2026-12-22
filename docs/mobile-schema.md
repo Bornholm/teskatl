@@ -80,6 +80,7 @@ The Java package is `org.teskatl.core.mobile`. Package functions are static meth
 | `(*Core) Unfollow(machineID, sessionID string) error` | `unfollow(String, String)` | |
 | `(*Core) History(machineID, sessionID string, afterSeq, limit int64) (string, error)` | `history(String, String, long, long)` | `history_page` |
 | `(*Core) HistoryBefore(machineID, sessionID string, beforeSeq, limit int64) (string, error)` | `historyBefore(String, String, long, long)` | `history_page` |
+| `(*Core) HistoryContext(machineID, sessionID string, beforeSeq int64) (string, error)` | `historyContext(String, String, long)` | `history_page` |
 | `(*Core) LastSeq(machineID, sessionID string) (int64, error)` | `lastSeq(String, String)` | last sequence number kept |
 | `(*Core) SendInstruction(machineID, sessionID, commandID, text, delivery, targetTurn string) (string, error)` | `sendInstruction(String ×6)` | `command` |
 | `(*Core) Commands(machineID, sessionID string) (string, error)` | `commands(String, String)` | array of `command` |
@@ -148,7 +149,7 @@ The bytes go through the machine's file stream (`/teskatl/file/1`), separate fro
 
 ### Following a session without loss or duplicates
 
-1. Read the local history page by page with `history(m, s, afterSeq, limit)` until `more = false`. This works offline.
+1. Read the last page with `historyBefore(m, s, 0, limit)`. Fold the events of `historyContext(m, s, firstSeq)` before it, where `firstSeq` is the first number of the page. This works offline. Read older pages the same way, on demand.
 2. Call `follow(m, s)`. The core subscribes on the machine after the last number kept (`lastSeq`), stores each event received, then delivers it through `onEvent`. After a disconnect it resumes on its own from the last number.
 3. On the Kotlin side, only keep `onEvent` numbers strictly greater than the last one emitted. Reading one more history page after `follow` covers what may have been stored between the two steps.
 
@@ -218,7 +219,7 @@ A session as described by the daemon contract (`proto.SessionInfo`, see `proto/d
 | `machine_id`, `session_id` | string | |
 | `seq` | integer | Number assigned by the machine. |
 | `time` | date | When the machine logged it. |
-| `event` | object | Common model event (`proto.Event`): `kind` and the fields that kind uses. |
+| `event` | object | Common model event (`proto.Event`): `kind` and the fields that kind uses. `event.at` is the original date of an imported history entry. An entry with a `key`, no `turn_id` and no `at` has no known date, because `time` is the date of the import. |
 | `gap` | object? | Gap noticed by the phone: `from_seq`, `to_seq`. |
 
 Event kinds (`event.kind`) are those of the contract: `state_changed`, `session_ended`, `session_linked`, `session_updated`, `turn_started`, `turn_ended`, `message_started`, `message_delta`, `message_ended`, `tool_call_started`, `tool_call_updated`, `tool_call_ended`, `approval_requested`, `approval_resolved`, `local_prompt_opened` (`local_prompt`), `local_prompt_closed`, `question_asked` and `question_closed` (`questionnaire`), `tasks_updated` (`tasks`, the whole list) and `history_gap`. An unknown kind is stored and ignored for display.
@@ -243,6 +244,8 @@ A message with `origin.kind` = `extension` was put in the conversation by an ext
 ### `history_page`
 
 `events` (array of `event`, increasing numbers) and `more` (more events follow in the reading direction, after the page for `history` and before it for `historyBefore`). Example: [`history_page.json`](../mobile/testdata/history_page.json).
+
+`historyContext` returns what was still open just before `beforeSeq`: the start of the current turn, pending approval requests, open questions, unfinished tool calls and messages. The text fragments of an unfinished message come merged into one. A page folded after its context gives the same state as the whole history. `more` is always false. If the call fails, do not show the page: an empty context means that nothing was open. [`history_cuts.json`](../mobile/testdata/history_cuts.json) holds the context of every possible cut of one log.
 
 ### `command`
 

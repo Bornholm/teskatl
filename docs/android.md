@@ -70,7 +70,24 @@ keytool -list -v -keystore teskatl-release.p12 -alias teskatl \
 ./gradlew recordRoborazziDebug        # regenerates the screenshots in src/test/screenshots
 ```
 
-JVM tests do not load the native library. The test application (`src/test/resources/robolectric.properties`) uses the fake repository, and `GoTeskatlRepository` is tested against a simulated core. The schema's JSON examples (`mobile/testdata/`) are copied into `src/test/resources/facade/` and decoded by `WireTest`. Copy them again when the schema changes.
+JVM tests do not load the native library. The test application (`src/test/resources/robolectric.properties`) uses the fake repository, and `GoTeskatlRepository` is tested against a simulated core. The schema's JSON examples (`mobile/testdata/`) are copied into `src/test/resources/facade/` and decoded by `WireTest`. Copy them again when the schema changes. `go test ./mobile -update` writes both copies of `history_cuts.json`.
+
+## Conversations
+
+A conversation opens on its latest events. `TimelineSource` reads the end of the local history, enough to fill about 30 lines, then follows new events from the last number read. Scrolling up loads older pages. If a read fails, the conversation says so and offers to retry.
+
+Consecutive successful tool calls fold into one line. A running, refused or failed call keeps its own line, with the reason of the failure.
+
+### Questions, tasks and terminal dialogs
+
+These screens depend on fields of the session (see [mobile-schema.md](mobile-schema.md)). A session without them looks the same as before.
+
+- **Questions.** A banner in the conversation opens the answer screen (`ui/questions/`). The app sends all the answers together, once. It never queues an answer, and offline the screen is read only. After an unknown result it asks the machine whether the questions are still open before it lets the user send again. The draft is stored in `app-data.json`, so it survives a rotation, a trip back to the conversation or the end of the process.
+- **Tasks.** A line under the header shows the count and the current task. Tap it for the whole list.
+- **Terminal dialogs.** A banner says that the agent waits for an answer in its terminal. The phone cannot answer it.
+- **Extension messages.** They carry the name of the extension.
+
+A session that waits for an answer comes first in the list.
 
 ## Background and notifications
 
@@ -83,14 +100,14 @@ The Go core belongs to the app process (`TeskatlApplication`). The UI and the se
 - On Android 13 and later, the app asks for the notification permission once, after the first pairing. If refused, the settings offer to grant it. Without it the service runs but its notification does not show.
 - A foreground service keeps network access during Doze. Some manufacturers still kill background apps, so the settings open Android's battery optimization page. The app does not request the exemption directly (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), which Google Play reserves for specific cases.
 
-Notifications (`notifications/`) cover approval requests, turn ends, turn failures and received files, on separate channels, grouped by session.
+Notifications (`notifications/`) cover approval requests, agent questions, terminal dialogs, turn ends, turn failures and received files, grouped by session. Questions and terminal dialogs share a channel and a setting. The other types each have their own.
 
 - They follow the per-type, per-machine and per-session settings.
 - The session on screen is not notified, and its notifications are cleared when it shows.
-- An approval request settled elsewhere removes its notification.
+- An approval request or a question settled elsewhere removes its notification.
 - The Accept and Deny actions only exist when lock screen content is set to "Full". They require unlocking (Android 12 and later) and go through the same path as the UI. The notification then shows the actual result.
-- Tapping a notification opens its conversation, or the approval request detail.
-- Approval requests come from the session list, polled every 5 seconds. Other notifications come from following live sessions, from the last known sequence number, so an event replayed from history is never notified.
+- Tapping a notification opens its conversation, the approval request detail or the answer screen. A question cannot be answered from the notification.
+- Approval requests, questions and terminal dialogs come from the session list, polled every 5 seconds. Other notifications come from following live sessions, from the last known sequence number, so an event replayed from history is never notified.
 
 ### Limitation: no push wake-up
 
@@ -113,7 +130,7 @@ When a machine is reachable, its settings offer "Request revocation". The machin
 ## App data
 
 - `files/core/`: core state (phone identity, machines, history, send queue, transfers).
-- `files/app-data.json`: settings, drafts, per-machine muted notifications (DataStore), and the IDs of the last 200 approval decisions taken on this phone, so they read "this phone" in the log. An older decision reads like one from another device with the same name.
+- `files/app-data.json`: settings, drafts of instructions and answers, per-machine muted notifications (DataStore), and the IDs of the last 200 approval decisions taken on this phone, so they read "this phone" in the log. An older decision reads like one from another device with the same name.
 - `files/outgoing/`: private copies of attachments and shared content. A copy is deleted once the machine has verified the upload, when the attachment is removed or dropped, on purge, and when the machine is forgotten. A failed upload keeps its copy so it can be retried.
 - `files/received/<machine>/`: files received from agents. A file deleted from the phone stays in the conversation and can be downloaded again while the machine keeps it.
 - `files/core-options.json` (optional, for testing): core options (the `options` object of [mobile-schema.md](mobile-schema.md#options-input-of-open)), on top of the settings.

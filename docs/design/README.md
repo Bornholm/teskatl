@@ -18,12 +18,13 @@ Material 3, phone in portrait. The dark theme is the reference theme and the app
 
 | Group | Screens | Spec |
 |---|---|---|
-| Machines and sessions | Machines (direct, relayed, reconnecting, unreachable with last sync time), sessions of a machine (agents mixed, ended sessions in their own section), empty machine list | F-03, F-06, F-20 |
+| Machines and sessions | Machines (direct, relayed, reconnecting, unreachable with last sync time), sessions of a machine (agents mixed, ended sessions folded into one line), empty machine list | F-03, F-06, F-20 |
 | Pairing | QR scan, code entry, progress, machine name, failure and retry, expired code | F-02 |
-| Conversation | Turn in progress (streamed text, collapsed tools, choice between steer and send next, interrupt), tool calls (failed expanded, refused, code block, jump to latest event), diff and file sent by the agent, tool call detail | F-07, F-09, F-10, F-15 |
+| Conversation | Turn in progress (streamed text, task list, choice between steer and send next, interrupt), tool calls (successful calls folded into one line, failed calls with their reason, refused, jump to latest event), diff and file sent by the agent, tool call detail | F-07, F-09, F-10, F-15 |
 | Input | Attachments with transfer state, session without steering, outgoing message states, destination picker when sharing | F-08, F-09, F-14 |
 | Approval | Pinned banner, request detail, Android notification (full, reduced, hidden, ongoing), resolved states with their origin | F-11, F-16 |
-| Files, send queue, settings | Files received in a session, send queue, settings, machine settings with forget confirmation | F-13, F-15, F-17 |
+| Questions | Banner, answer screen, answer given elsewhere, unknown result, read only, dialog waiting in the terminal | |
+| Files, send queue, settings | Files received in a session, send queue, settings with license and source link, machine settings with forget confirmation | F-13, F-15, F-17 |
 | Degraded states | Offline, reconnecting, session unavailable, session ended, incomplete history, access denied | 12.5 |
 
 Two rules apply to every screen:
@@ -91,14 +92,17 @@ Sizes are in sp, code included, so they follow the system font size.
 Where the specification left room:
 
 - Color never carries a state alone. Each state is a chip with an icon and a label. Diff lines carry a + or − sign on top of the background.
-- Code and diffs do not wrap. A thin bar under the block shows horizontal scrolling. Diffs keep two line number columns.
-- The agent name precedes each agent message and sits in a chip in the header. Tool names are shown as the agent gives them, in monospace, followed by their main argument.
+- Code and diffs in messages do not wrap. A thin bar under the block shows horizontal scrolling. Diffs keep two line number columns.
+- Detail screens wrap long lines. A button switches to whole lines with horizontal scrolling, and the app keeps the choice. The detail of a failed call starts with its reason.
+- The agent name opens each run of agent items, not each message, and sits in a chip in the header. A message from an extension has its own frame and the name of the extension. Tool names are shown as the agent gives them, in monospace, followed by their main argument.
 - During a turn, the "Steer / Send next" selector only appears once some text is typed. With an empty field, only the field and the interrupt button remain. The send button changes icon and label with the mode, including "Add to the send queue" when offline.
 - Outgoing messages: "received by the daemon" reads "Received by the machine" on screen. A failure offers Edit and Retry. An unknown result offers no resend.
-- The approval banner shows the tool, the directory, the command and the time left. A detail screen lists every argument. While an approval is pending, the user can still type a draft but there is no send button, only interrupt.
+- The approval banner shows the tool, the directory, the whole command and the time left. A long command scrolls. A detail screen lists every argument. While an approval is pending, the user can still type a draft but there is no send button, only interrupt.
 - A notification with reduced content names the machine and the session, without arguments, and has no blind accept or deny action. Its action opens the conversation.
 - A late decision shows a temporary message saying it was not applied, with the decision that was and where it came from.
-- Sessions have two sections, Active and Ended. The order inside Active follows the specification. A session waiting for an approval gets an outline on top of its chip.
+- Ended sessions are folded into one line with their count, except those with something left to send. Active sessions follow the order of the specification. A session that waits for an approval, an answer or its terminal comes first and gets an outline on top of its chip.
+- All the questions of the agent fit on one screen and go out together. The send button stays disabled while an answer is missing, and the text above it names the missing ones. "Decline to answer" sits at the end of the questions and asks for confirmation.
+- If someone else answers first, the screen stays open. It shows the answer that was kept and, apart, what the user had entered.
 - An ended session replaces the input area with a read-only notice instead of a disabled field.
 - An unavailable session has no attach button, since queuing attachments for later is not decided (DO-03).
 - The send queue is reachable from the settings, as in the specification, and from the offline banner of a conversation.
