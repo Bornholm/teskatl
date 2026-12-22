@@ -37,6 +37,10 @@ data class AppData(
     @SerialName("notification_permission_asked") val notificationPermissionAsked: Boolean = false,
     // Le dernier démarrage avec le téléphone a été refusé par Android.
     @SerialName("boot_start_refused") val bootStartRefused: Boolean = false,
+    // Identifiants des dernières décisions prises sur ce téléphone
+    // (approbations, interruptions) : une décision relue dans l'historique
+    // après un redémarrage reste « de ce téléphone ».
+    @SerialName("own_decisions") val ownDecisions: List<String> = emptyList(),
 )
 
 @Serializable

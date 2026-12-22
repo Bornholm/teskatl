@@ -491,6 +491,28 @@ class GoRepositoryTest {
         job.cancel()
     }
 
+    // Après un redémarrage de l'application, une décision de ce téléphone
+    // relue dans le journal reste « ce téléphone ».
+    @Test
+    fun ownDecisionSurvivesRestart() = runTest(dispatcher) {
+        val first = setup()
+        first.repo.replyApproval(M, "ap-1", ApprovalDecision.ACCEPT)
+        runCurrent()
+        val id = first.core.lastReplyId
+        assertEquals(listOf(id), first.store.state.value.ownDecisions)
+
+        val s = setup(data = first.store.state.value)
+        val got = mutableListOf<SessionEvent>()
+        val job = backgroundScope.launch { s.repo.events(ref, 0).collect { got += it } }
+        runCurrent()
+        s.core.listener.onEvent(M, "s1", record(1, "approval_resolved",
+            "\"approval\":{\"id\":\"ap-1\",\"source\":\"policy\",\"resolution\":{\"outcome\":\"accepted\",\"decided_by\":{\"kind\":\"client\",\"client\":\"Pixel\",\"command_id\":\"$id\"}}}"))
+        runCurrent()
+        val resolved = got.single() as SessionEvent.ApprovalResolved
+        assertEquals(org.teskatl.app.model.Decider.Device("Pixel", thisDevice = true), resolved.decider)
+        job.cancel()
+    }
+
     private fun tempDir() = kotlin.io.path.createTempDirectory("files").toFile()
 
     private fun copyIn(dir: File, name: String = "a.txt") =

@@ -106,6 +106,9 @@ private const val PAGE = 500L
 // une demande de l'utilisateur.
 private val FINAL_FOLLOW = setOf("unknown_session", "session_ended", "unauthorized")
 
+// Décisions de ce téléphone gardées d'un démarrage à l'autre.
+private const val MAX_OWN_DECISIONS = 200
+
 // Moyens de joindre les machines réglés dans l'application, en plus de
 // ceux qu'elles donnent : serveurs de rendez-vous et relais (multiadresses).
 data class Reach(val rendezvous: List<String> = emptyList(), val relays: List<String> = emptyList())
@@ -250,6 +253,7 @@ class GoTeskatlRepository(
 
     // À appeler sous [lifecycle].
     private suspend fun openCore() {
+        runCatching { store.data.first().ownDecisions }.onSuccess { ownDecisions += it }
         val settings = runCatching { store.settings.first() }.getOrNull()
         val name = settings?.deviceName.orEmpty().ifBlank { defaultDeviceName }
         val c = withContext(io) {
@@ -763,7 +767,10 @@ class GoTeskatlRepository(
         return r
     }
 
-    private fun newDecision() = UUID.randomUUID().toString().also { ownDecisions += it }
+    private fun newDecision() = UUID.randomUUID().toString().also { id ->
+        ownDecisions += id
+        scope.launch { store.update { d -> d.copy(ownDecisions = (d.ownDecisions + id).takeLast(MAX_OWN_DECISIONS)) } }
+    }
 
     // --- Brouillons ------------------------------------------------------------------------
 
