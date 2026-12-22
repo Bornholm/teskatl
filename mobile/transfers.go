@@ -296,12 +296,22 @@ func (c *Core) CancelTransfer(transferID string) error {
 	return nil
 }
 
-// finishCancelled marque un transfert annulé.
+// finishCancelled marque annulé un transfert encore actif. Un transfert
+// arrivé à son terme entre-temps (vérifié, échoué) garde son issue : son
+// fichier est bel et bien sur la machine ou sur le téléphone.
 func (c *Core) finishCancelled(id string) {
+	cancelled := false
 	t, _ := c.setTransfer(id, func(t *transferView) bool {
+		if !activeTransfer(t.State) {
+			return false
+		}
 		t.State, t.Failure = TransferCancelled, nil
+		cancelled = true
 		return true
 	})
+	if !cancelled {
+		return
+	}
 	if t != nil && t.Direction == DirectionToClient {
 		os.Remove(c.partPath(id))
 	}
