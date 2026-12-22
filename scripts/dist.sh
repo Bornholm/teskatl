@@ -47,6 +47,9 @@ pack() {
 	echo "$out/$1.tar.gz"
 }
 
+# Documentation d'usage jointe aux binaires, reprise par les paquets.
+DOCS="cli configuration install pi-adapter relay troubleshooting"
+
 # binary <commande> <unité systemd> <os/arch>
 binary() {
 	goos=${3%/*}
@@ -56,6 +59,10 @@ binary() {
 	GOOS=$goos GOARCH=$goarch go build -trimpath -ldflags "-s -w -X main.version=$tag" \
 		-o "$work/$name/$1" "./cmd/$1"
 	cp README.md LICENSE "$work/$name/"
+	mkdir "$work/$name/docs"
+	for d in $DOCS; do
+		cp "docs/$d.md" "$work/$name/docs/"
+	done
 	if [ "$goos" = linux ]; then
 		cp "deploy/systemd/$2" "$work/$name/"
 	fi

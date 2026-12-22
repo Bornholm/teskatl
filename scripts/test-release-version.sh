@@ -26,6 +26,7 @@ while read -r tag name want pre; do
 		continue
 	fi
 	expected=$(printf 'tag=%s\nname=%s\ncode=%s\nprerelease=%s' "$tag" "$name" "$want" "$pre")
+	expected+=$(printf '\ndeb=%s\npacman=%s' "${name/-/\~}" "${name/-/}")
 	[[ $out == "$expected" ]] || fail "$tag : obtenu $(tr '\n' ' ' <<<"$out")"
 done <<'EOF'
 v0.0.0-rc.1 0.0.0-rc.1 1 true

@@ -7,6 +7,8 @@
 #   name=1.2.3-rc.4    versionName Android et nom des archives
 #   code=1020304       versionCode Android
 #   prerelease=true    préversion ou non
+#   deb=1.2.3~rc.4     version Debian : « ~ » se classe avant la finale
+#   pacman=1.2.3rc.4   pkgver Arch : sans tiret, et avant la finale (vercmp)
 #
 # versionCode = MAJEUR × 1 000 000 + MINEUR × 10 000 + CORRECTIF × 100 + R,
 # avec R = N pour -rc.N (1 à 98) et R = 99 pour la version finale : chaque
@@ -43,3 +45,5 @@ if [[ -n $rc ]]; then
 else
 	echo "prerelease=false"
 fi
+echo "deb=$major.$minor.$patch${rc:+~rc.$rc}"
+echo "pacman=$major.$minor.$patch${rc:+rc.$rc}"
