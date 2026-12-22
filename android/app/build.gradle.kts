@@ -30,7 +30,18 @@ val releaseKeyAlias = signingValue("TESKATL_ANDROID_KEY_ALIAS", "teskatl.keyAlia
 // Un keystore PKCS12 (défaut de keytool) n'a qu'un mot de passe.
 val releaseKeyPassword = signingValue("TESKATL_ANDROID_KEY_PASSWORD", "teskatl.keyPassword") ?: releaseStorePassword
 
-if (releaseKeystore != null) {
+// Vérifié seulement quand le graphe de tâches produit un APK ou un bundle
+// release (assemble, build, bundle...) : une variable qui traîne ne gêne pas
+// une construction debug.
+val releasePackagingTasks = listOf("packageRelease", "packageReleaseBundle", "signReleaseBundle").map { "$path:$it" }
+gradle.taskGraph.whenReady {
+    if (releasePackagingTasks.none { hasTask(it) }) {
+        return@whenReady
+    }
+    if (releaseKeystore == null) {
+        logger.warn("Pas de keystore (TESKATL_ANDROID_KEYSTORE) : l'APK ou le bundle release sera non signé, voir android/README.md.")
+        return@whenReady
+    }
     if (!file(releaseKeystore).isFile) {
         throw GradleException("Keystore de signature introuvable : $releaseKeystore (TESKATL_ANDROID_KEYSTORE).")
     }
@@ -40,8 +51,6 @@ if (releaseKeystore != null) {
                 "TESKATL_ANDROID_KEYSTORE_PASSWORD ou TESKATL_ANDROID_KEY_ALIAS (voir android/README.md).",
         )
     }
-} else if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
-    logger.warn("Pas de keystore (TESKATL_ANDROID_KEYSTORE) : l'APK release sera non signé, voir android/README.md.")
 }
 
 android {
