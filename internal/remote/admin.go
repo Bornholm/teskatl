@@ -57,11 +57,16 @@ func (n *Node) RevokeDevice(ref string) (proto.DeviceInfo, error) {
 	}
 	streams := n.streams[d.ID]
 	delete(n.streams, d.ID)
+	owned := n.files[d.ID]
+	delete(n.files, d.ID)
 	n.mu.Unlock()
 	for ds := range streams {
 		ds.st.Reset()
 	}
-	n.opts.Logger.Info("appareil révoqué", "device", d.Name, "peer", d.ID, "streams", len(streams))
+	// Les flux coupés, ses transferts inachevés ne peuvent plus reprendre :
+	// ils sont effacés (place et quota rendus).
+	dropped := n.dropFiles(d.ID, owned)
+	n.opts.Logger.Info("appareil révoqué", "device", d.Name, "peer", d.ID, "streams", len(streams), "transfers", dropped)
 	return n.deviceInfo(d), nil
 }
 

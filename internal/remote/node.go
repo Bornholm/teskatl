@@ -1,11 +1,12 @@
 // Package remote est l'accès distant du démon : un hôte libp2p à identité
 // persistante (QUIC et TCP, relais Circuit v2, percement de NAT, mDNS et
 // rendez-vous), qui sert l'appairage (/teskatl/pair/1) et le contrat des
-// clients (/teskatl/session/1) aux seuls appareils appairés.
+// clients aux seuls appareils appairés : sessions, abonnements et commandes
+// sur /teskatl/session/1, fichiers sur /teskatl/file/1.
 //
-// Tout flux de session d'un pair qui n'est pas un appareil autorisé est
-// refusé avant toute lecture. Une révocation coupe aussitôt les flux ouverts
-// de l'appareil.
+// Tout flux de session ou de fichiers d'un pair qui n'est pas un appareil
+// autorisé est refusé avant toute lecture. Une révocation coupe aussitôt
+// les flux ouverts de l'appareil et efface ses transferts inachevés.
 package remote
 
 import (
@@ -21,6 +22,7 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 	manet "github.com/multiformats/go-multiaddr/net"
 
+	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/internal/p2p/libp2p"
 	"github.com/bornholm/teskatl/internal/p2p/mdns"
 	"github.com/bornholm/teskatl/internal/p2p/rendezvous"
@@ -50,9 +52,12 @@ type Options struct {
 	PublicReachable bool
 
 	Registry *session.Registry
-	Devices  *pairing.Devices
-	Version  string
-	Logger   *slog.Logger
+	// Files garde les fichiers échangés, servis par /teskatl/file/1. Sans
+	// lui, les requêtes de fichiers des appareils sont refusées.
+	Files   *files.Store
+	Devices *pairing.Devices
+	Version string
+	Logger  *slog.Logger
 	// WriteTimeout borne chaque écriture vers un appareil (10 s par
 	// défaut) : un appareil qui ne lit plus est coupé.
 	WriteTimeout time.Duration
@@ -74,6 +79,8 @@ type Node struct {
 
 	mu      sync.Mutex
 	streams map[string]map[*deviceStream]struct{}
+	// files : fichiers annoncés par chaque appareil (pair).
+	files map[string]map[string]struct{}
 }
 
 // New prépare l'accès distant sans démarrer l'hôte. Les appareils restent
@@ -95,7 +102,7 @@ func New(opts Options) *Node {
 		opts.Devices, _ = pairing.NewDevices(nil)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Node{opts: opts, ctx: ctx, cancel: cancel, streams: map[string]map[*deviceStream]struct{}{}}
+	return &Node{opts: opts, ctx: ctx, cancel: cancel, streams: map[string]map[*deviceStream]struct{}{}, files: map[string]map[string]struct{}{}}
 }
 
 // Start démarre l'hôte, les protocoles et la découverte. Un relais ou un
@@ -133,6 +140,9 @@ func (n *Node) start() error {
 		return err
 	}
 	if err := tr.RegisterHandler(proto.ProtocolSession, n.handleSession); err != nil {
+		return err
+	}
+	if err := tr.RegisterHandler(proto.ProtocolFile, n.handleFile); err != nil {
 		return err
 	}
 	if len(servers) > 0 {

@@ -16,6 +16,15 @@ func fileRequest(c Conn, m proto.Message, opts Options) bool {
 	fail := func(id string, err error) {
 		_ = c.Send(&proto.Error{ID: id, Code: CodeOf(err), Message: err.Error()})
 	}
+	noFiles := noFiles
+	if opts.FilesElsewhere != "" {
+		noFiles = &session.Error{Code: proto.CodeBadRequest, Message: "les fichiers passent par " + opts.FilesElsewhere}
+	}
+	announced := func(info proto.FileInfo) {
+		if opts.OnFile != nil {
+			opts.OnFile(info)
+		}
+	}
 	switch m := m.(type) {
 	case *proto.FileAnnounce:
 		if st == nil {
@@ -37,6 +46,7 @@ func fileRequest(c Conn, m proto.Message, opts Options) bool {
 				fail(m.ID, err)
 				return true
 			}
+			announced(info)
 			_ = c.Send(&proto.FileStatus{ID: m.ID, File: info})
 			return true
 		}
@@ -49,6 +59,7 @@ func fileRequest(c Conn, m proto.Message, opts Options) bool {
 			fail(m.ID, err)
 			return true
 		}
+		announced(info)
 		opts.Logger.Debug("fichier annoncé", "session", id, "file", info.ID, "size", info.Size, "direction", info.Direction)
 		_ = c.Send(&proto.FileStatus{ID: m.ID, File: info})
 

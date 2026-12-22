@@ -155,6 +155,7 @@ func runDaemon(args []string) int {
 			Rendezvous:  cfg.Rendezvous,
 			MDNS:        !*noMDNS && (cfg.MDNS == nil || *cfg.MDNS),
 			Registry:    reg,
+			Files:       fstore,
 			Devices:     devices,
 			Version:     version,
 			Logger:      logger.With("component", "remote"),

@@ -34,8 +34,21 @@ type Conn interface {
 type Options struct {
 	Registry *session.Registry
 	// Files garde les fichiers échangés. Sans lui, les requêtes de fichiers
-	// sont refusées (capability_missing).
+	// sont refusées (capability_missing, ou bad_request avec
+	// FilesElsewhere).
 	Files *files.Store
+	// FilesOnly ne sert que les requêtes de fichiers (annonce, écriture,
+	// lecture, liste) : c'est le service de /teskatl/file/1. Tout autre
+	// message est refusé.
+	FilesOnly bool
+	// FilesElsewhere, sans Files, nomme le protocole qui porte les
+	// fichiers : une requête de fichier reçue ici est refusée en le
+	// citant (bad_request).
+	FilesElsewhere string
+	// OnFile, s'il est fourni, est appelé pour chaque fichier annoncé ou
+	// repris par ce client (suivi des transferts d'un appareil, pour sa
+	// révocation).
+	OnFile func(proto.FileInfo)
 	// Origin est l'origine des commandes du client : son nom (client
 	// local, ou nom de l'appareil distant).
 	Origin proto.Origin
@@ -126,6 +139,17 @@ func Serve(c Conn, h *proto.ClientHello, opts Options) {
 				continue
 			}
 			return
+		}
+		if opts.FilesOnly {
+			switch m := m.(type) {
+			case *proto.Unknown:
+				log.Debug("type de message inconnu ignoré", "type", m.Type)
+			default:
+				if !fileRequest(c, m, opts) {
+					_ = c.Send(&proto.Error{Code: proto.CodeBadRequest, Message: "seules les requêtes de fichiers passent ici : " + m.MessageType()})
+				}
+			}
+			continue
 		}
 		switch m := m.(type) {
 		case *proto.GetStatus:
