@@ -17,7 +17,7 @@ import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { createConnection as nodeCreateConnection, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { PROTOCOL_VERSIONS, type Bye, type Cancel, type Event, type FileOfferResult, type Hello, type Incoming, type Outgoing, type Prompt, type QuestionReply } from "./protocol.ts";
+import { PROTOCOL_VERSIONS, type Bye, type Cancel, type Event, type FileOfferResult, type Hello, type Incoming, type Outgoing, type ListModels, type Prompt, type QuestionReply, type SetModel, type SetReasoning } from "./protocol.ts";
 
 export type LinkStatus = "connecting" | "connected" | "disconnected" | "refused" | "closed";
 
@@ -32,6 +32,9 @@ export interface LinkOptions {
 	onPrompt: (p: Prompt) => void;
 	onCancel?: (c: Cancel) => void;
 	onQuestionReply?: (r: QuestionReply) => void;
+	onListModels?: (m: ListModels) => void;
+	onSetModel?: (m: SetModel) => void;
+	onSetReasoning?: (m: SetReasoning) => void;
 	onFileOfferResult?: (r: FileOfferResult) => void;
 	onStatus?: (status: LinkStatus, detail?: string) => void;
 	log?: (msg: string) => void;
@@ -120,8 +123,8 @@ export const MAX_HISTORY_CHUNK = 1 << 20;
 export const MAX_PENDING = 1000;
 
 export class DaemonLink {
-	private readonly opts: Required<Omit<LinkOptions, "daemonLog" | "onStatus" | "log" | "onCancel" | "onQuestionReply" | "onFileOfferResult">> &
-		Pick<LinkOptions, "daemonLog" | "onStatus" | "log" | "onCancel" | "onQuestionReply" | "onFileOfferResult">;
+	private readonly opts: Required<Omit<LinkOptions, "daemonLog" | "onStatus" | "log" | "onCancel" | "onQuestionReply" | "onListModels" | "onSetModel" | "onSetReasoning" | "onFileOfferResult">> &
+		Pick<LinkOptions, "daemonLog" | "onStatus" | "log" | "onCancel" | "onQuestionReply" | "onListModels" | "onSetModel" | "onSetReasoning" | "onFileOfferResult">;
 	private state: State = "idle";
 	private socket: Socket | undefined;
 	/** Messages numérotés envoyés ou à envoyer, non confirmés. */
@@ -505,6 +508,15 @@ export class DaemonLink {
 				return;
 			case "question_reply":
 				if (this.state === "ready") this.opts.onQuestionReply?.(msg as QuestionReply);
+				return;
+			case "list_models":
+				if (this.state === "ready") this.opts.onListModels?.(msg as ListModels);
+				return;
+			case "set_model":
+				if (this.state === "ready") this.opts.onSetModel?.(msg as SetModel);
+				return;
+			case "set_reasoning":
+				if (this.state === "ready") this.opts.onSetReasoning?.(msg as SetReasoning);
 				return;
 			case "file_offer_result":
 				if (this.state === "ready") this.opts.onFileOfferResult?.(msg as FileOfferResult);

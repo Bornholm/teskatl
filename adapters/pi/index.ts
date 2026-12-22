@@ -46,6 +46,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { DeltaCoalescer } from "./src/coalesce.ts";
@@ -53,13 +54,14 @@ import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } 
 import { DEFAULT_MAX_OFFER, FileError, placeInInbox } from "./src/files.ts";
 import { localPrompt, PromptSpan } from "./src/localprompt.ts";
 import { obsoleteWarning } from "./src/obsolete.ts";
+import { listModels, modelId, readsImages, reasoningOf, type PiModel } from "./src/models.ts";
 import { noteEvents, NoteTracker, type ExtensionNote } from "./src/notes.ts";
 import { OfferManager, offeredText } from "./src/offers.ts";
 import { PromptHandler } from "./src/prompts.ts";
 import { followed } from "./src/modes.ts";
 import { ASK_TOOL, Channels, QuestionManager } from "./src/questions.ts";
 import { parseTasks, tasksOf, TODO_TOOL } from "./src/tasks.ts";
-import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type TaskList } from "./src/protocol.ts";
+import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type ListModels, type ModelInfo, type Origin, type Reasoning, type SetModel, type SetReasoning, type TaskList } from "./src/protocol.ts";
 import { EXTRA_KEY, Translator, historyEvents, toContent, type PiEntry, type PiMessage, type PiStreamEvent, type PiToolEvent } from "./src/translate.ts";
 
 const AGENT_NAME = "pi";
@@ -115,6 +117,17 @@ const BYE_REASONS: Record<string, ByeReason> = {
 	reload: "reload",
 };
 
+interface Settings {
+	model?: string;
+	reasoning?: Reasoning;
+	capabilities: string[];
+}
+
+/** Niveau de Pi du nom demandé, si le modèle l'accepte. */
+function getSupportedLevel(model: ExtensionContext["model"], level: string) {
+	return model ? getSupportedThinkingLevels(model).find((l) => l === level) : undefined;
+}
+
 /** Une instance par session Pi : connexion, traduction, instructions. */
 class Runtime {
 	readonly translator: Translator;
@@ -124,6 +137,11 @@ class Runtime {
 	private readonly unsubscribe: (() => void)[] = [];
 	private tasks: TaskList | undefined;
 	private noteN = 0;
+	/** Modèle, raisonnement et capacités déjà publiés. */
+	private published: Settings;
+	/** Origine du changement en cours, demandé par un appareil. */
+	private changing: Origin | undefined;
+	private changes: Promise<void> = Promise.resolve();
 	private readonly notes = new NoteTracker();
 	/** Dialogue ouvert dans le terminal. */
 	private readonly prompted = new PromptSpan();
@@ -151,6 +169,9 @@ class Runtime {
 			onPrompt: (p) => this.prompts.handle(p),
 			onCancel: (c) => this.cancel(c),
 			onQuestionReply: (r) => this.questions.onReply(r),
+			onListModels: (m) => this.listModels(m),
+			onSetModel: (m) => this.setModel(m),
+			onSetReasoning: (m) => this.setReasoning(m),
 			onFileOfferResult: (r) => this.offers.onResult(r),
 			onStatus: (s, detail) => {
 				// Une coupure ne fait pas échouer les offres en attente : le
@@ -206,6 +227,7 @@ class Runtime {
 		// démon ignore les entrées qu'il connaît déjà, par leur clé (F12-06).
 		this.sendHistory();
 		this.tasks = this.branchTasks();
+		this.published = this.settings();
 	}
 
 	/** Écoute un canal du bus des extensions jusqu'à la fin de la session. */
@@ -355,42 +377,147 @@ class Runtime {
 
 	/** Le modèle courant lit-il les images ? */
 	private imagesAllowed(): boolean {
+		return readsImages(this.piModel());
+	}
+
+	private piModel(): PiModel | undefined {
 		try {
-			return this.ctx.model?.input?.includes("image") ?? false;
+			return this.ctx.model;
 		} catch {
-			return false;
+			return undefined;
 		}
 	}
 
-	private model(): string | undefined {
-		const m = this.ctx.model;
-		return m ? `${m.provider}/${m.id}` : undefined;
+	/** Modèle, raisonnement et capacités à cet instant. */
+	private settings(): Settings {
+		const m = this.piModel();
+		const real = this.ctx.model;
+		return {
+			model: m ? modelId(m) : undefined,
+			reasoning: real ? reasoningOf(m, this.pi.getThinkingLevel(), getSupportedThinkingLevels(real)) : undefined,
+			capabilities: this.capabilities(),
+		};
 	}
 
-	private hello(): Hello {
+	/**
+	 * Publie ce qui a changé du modèle, du raisonnement et des capacités. Un
+	 * changement en cours à la demande d'un appareil prend son origine.
+	 */
+	publishSettings(): void {
+		const was = this.published;
+		const now = this.settings();
+		this.published = now;
+		const ev: Event = { kind: "session_updated" };
+		if (now.model && now.model !== was.model) ev.model = now.model;
+		if (JSON.stringify(now.reasoning) !== JSON.stringify(was.reasoning)) ev.reasoning = now.reasoning ?? { level: "", levels: [] };
+		if (now.capabilities.join() !== was.capabilities.join()) ev.capabilities = now.capabilities;
+		if (Object.keys(ev).length === 1) return;
+		ev.origin = this.changing ?? { kind: "local_ui" };
+		this.emit([ev]);
+	}
+
+	private listModels(m: ListModels): void {
+		let models: ModelInfo[] = [];
+		try {
+			models = listModels(this.ctx.modelRegistry.getAvailable(), this.ctx.scopedModels.map((s) => s.model), this.ctx.model);
+		} catch (err) {
+			log(`modèles illisibles : ${String(err)}`);
+		}
+		this.link.send({ type: "models", id: m.id, models, total: models.length });
+	}
+
+	private setModel(m: SetModel): void {
+		this.change(m.command_id, m.origin, async () => {
+			const same = (x: PiModel) => modelId(x) === m.model;
+			const registry = this.ctx.modelRegistry;
+			const model = registry.getAvailable().find(same);
+			if (!model) {
+				if (registry.getAll().some(same)) return [Codes.modelUnavailable, "ce modèle n'a pas d'authentification configurée dans Pi"];
+				return [Codes.unknownModel, "Pi ne connaît pas ce modèle"];
+			}
+			const current = this.piModel();
+			if (current && same(current)) return undefined;
+			// Pour la session seule : Pi n'écrit pas son modèle par défaut.
+			if (!(await this.pi.setModel(model))) return [Codes.modelUnavailable, "ce modèle n'a pas d'authentification configurée dans Pi"];
+			this.notify(`Teskatl : modèle ${m.model}, depuis l'appareil ${m.origin?.client ?? "?"}`);
+			return undefined;
+		});
+	}
+
+	private setReasoning(m: SetReasoning): void {
+		this.change(m.command_id, m.origin, async () => {
+			const level = getSupportedLevel(this.ctx.model, m.level);
+			if (!level || !this.settings().reasoning) return [Codes.unknownLevel, "le modèle courant n'accepte pas ce niveau de raisonnement"];
+			this.pi.setThinkingLevel(level);
+			this.notify(`Teskatl : raisonnement ${level}, depuis l'appareil ${m.origin?.client ?? "?"}`);
+			return undefined;
+		});
+	}
+
+	/**
+	 * Applique un changement demandé par un appareil, l'un après l'autre :
+	 * il est publié avec son origine, puis accusé. L'erreur de Pi reste au
+	 * journal local : elle peut citer un fournisseur.
+	 */
+	private change(commandId: string, origin: Origin | undefined, apply: () => Promise<[code: string, message: string] | undefined>): void {
+		if (typeof commandId !== "string" || commandId === "") return;
+		this.changes = this.changes.then(async () => {
+			let refused: [string, string] | undefined;
+			this.changing = { kind: "client", client: origin?.client, command_id: commandId };
+			try {
+				refused = await apply();
+				this.publishSettings();
+			} catch (err) {
+				log(`réglage du modèle : ${String(err)}`);
+				refused = [Codes.agentRejected, "Pi a refusé le changement"];
+			} finally {
+				this.changing = undefined;
+			}
+			if (refused) this.link.send({ type: "command_ack", command_id: commandId, status: "rejected", code: refused[0], message: refused[1] });
+			else this.link.send({ type: "command_ack", command_id: commandId, status: "accepted" });
+		});
+	}
+
+	private notify(text: string): void {
+		try {
+			if (this.ctx.hasUI) this.ctx.ui.notify(text, "info");
+		} catch {
+			// Un contexte périmé après remplacement de session : sans importance.
+		}
+	}
+
+	private capabilities(): string[] {
 		const caps: string[] = [
 			Capabilities.streaming,
 			Capabilities.steer,
 			Capabilities.followUp,
-			Capabilities.images,
 			Capabilities.toolDetails,
 			Capabilities.sessionLinks,
 			Capabilities.history,
 			Capabilities.cancel,
 			Capabilities.fileUpload,
 			Capabilities.fileOffer,
+			Capabilities.models,
+			Capabilities.reasoning,
 		];
+		if (this.imagesAllowed()) caps.push(Capabilities.images);
 		if (this.ctx.mode === "tui" && this.hasTool(ASK_TOOL)) caps.push(Capabilities.questions);
 		if (this.ctx.mode === "tui") caps.push(Capabilities.localUI);
+		return caps;
+	}
+
+	private hello(): Hello {
+		const { model, reasoning, capabilities } = this.settings();
 		const sm = this.ctx.sessionManager;
 		const hello: Hello = {
 			type: "hello",
 			versions: PROTOCOL_VERSIONS,
 			agent: { name: AGENT_NAME, version: VERSION },
-			capabilities: caps,
+			capabilities,
 			cwd: this.ctx.cwd,
 			agent_session_id: sm.getSessionId(),
-			model: this.model(),
+			model,
+			reasoning,
 			title: this.pi.getSessionName() || undefined,
 			link: this.startLink,
 			local_prompt: this.prompted.current,
@@ -552,10 +679,16 @@ export default function teskatl(pi: ExtensionAPI): void {
 			rt.questions.closeAll();
 			rt.refreshTasks();
 			rt.missedNotes();
+			rt.publishSettings();
 			rt.emit(rt.translator.agentSettled(e.aborted));
 		}),
 	);
-	pi.on("session_tree", (_e, ctx) => run("session_tree", ctx, (rt) => rt.refreshTasks()));
+	pi.on("session_tree", (_e, ctx) =>
+		run("session_tree", ctx, (rt) => {
+			rt.refreshTasks();
+			rt.publishSettings();
+		}),
+	);
 	pi.on("message_start", (e, ctx) =>
 		run("message_start", ctx, (rt) => rt.emit(rt.translator.messageStart(e.message as PiMessage))),
 	);
@@ -583,9 +716,8 @@ export default function teskatl(pi: ExtensionAPI): void {
 	pi.on("ui_prompt_start", (e, ctx) => run("ui_prompt_start", ctx, (rt) => rt.promptStart(e.kind, e.title)));
 	pi.on("ui_prompt_end", (_e, ctx) => run("ui_prompt_end", ctx, (rt) => rt.promptEnd()));
 	pi.on("input", (e, ctx) => run("input", ctx, (rt) => rt.prompts.onInput(e.text, e.source)));
-	pi.on("model_select", (e, ctx) =>
-		run("model_select", ctx, (rt) => rt.emit([{ kind: "session_updated", model: `${e.model.provider}/${e.model.id}` }])),
-	);
+	pi.on("model_select", (_e, ctx) => run("model_select", ctx, (rt) => rt.publishSettings()));
+	pi.on("thinking_level_select", (_e, ctx) => run("thinking_level_select", ctx, (rt) => rt.publishSettings()));
 	pi.on("session_info_changed", (e, ctx) =>
 		run("session_info_changed", ctx, (rt) => {
 			if (e.name) rt.emit([{ kind: "session_updated", title: e.name }]);

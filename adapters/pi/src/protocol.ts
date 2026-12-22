@@ -66,6 +66,24 @@ export interface ToolCall {
 
 export type Extra = Record<string, unknown>;
 
+/** Modèle utilisable dans la session. */
+export interface ModelInfo {
+	id: string;
+	name?: string;
+	provider?: string;
+	images?: boolean;
+	reasoning?: boolean;
+	context?: number;
+	current?: boolean;
+	favorite?: boolean;
+}
+
+/** Réglage du raisonnement ; levels vide dans un événement : le modèle n'en a pas. */
+export interface Reasoning {
+	level: string;
+	levels: string[];
+}
+
 /** Dialogue de l'interface locale que Teskatl ne sait pas trancher. */
 export interface LocalPrompt {
 	kind: "confirm" | "select" | "input" | "other";
@@ -126,6 +144,9 @@ export interface Event {
 	text?: string;
 	content?: Content[];
 	status?: "complete" | "cancelled" | "error";
+	/** Réglage du raisonnement et capacités, pour session_updated. */
+	reasoning?: Reasoning;
+	capabilities?: string[];
 	stop_reason?: "end_turn" | "cancelled" | "error" | "max_tokens" | "refusal";
 	error?: string;
 	tool_call?: ToolCall;
@@ -155,6 +176,8 @@ export const Capabilities = {
 	followUp: "follow_up",
 	cancel: "cancel",
 	images: "images",
+	models: "models",
+	reasoning: "reasoning",
 	questions: "questions",
 	fileUpload: "file_upload",
 	fileOffer: "file_offer",
@@ -185,6 +208,7 @@ export interface Hello {
 	local_prompt?: LocalPrompt;
 	questions?: Questionnaire[];
 	tasks?: TaskList;
+	reasoning?: Reasoning;
 	extra?: Extra;
 }
 
@@ -231,7 +255,7 @@ export interface FileOffer {
 	sha256?: string;
 }
 
-export type Outgoing = Hello | EventMsg | History | CommandAck | Bye | FileOffer;
+export type Outgoing = Hello | EventMsg | History | CommandAck | Bye | FileOffer | Models;
 
 // Messages du démon vers l'adaptateur.
 
@@ -268,6 +292,35 @@ export interface Cancel {
 	origin?: Origin;
 }
 
+/** Demande de la liste des modèles ; la réponse reprend id. */
+export interface ListModels {
+	type: "list_models";
+	id: string;
+}
+
+export interface Models {
+	type: "models";
+	id: string;
+	models: ModelInfo[];
+	total: number;
+}
+
+/** Changement de modèle, pour la session seule. */
+export interface SetModel {
+	type: "set_model";
+	command_id: string;
+	model: string;
+	origin?: Origin;
+}
+
+/** Changement de niveau de raisonnement, pour la session seule. */
+export interface SetReasoning {
+	type: "set_reasoning";
+	command_id: string;
+	level: string;
+	origin?: Origin;
+}
+
 /** Réponse d'un client à un questionnaire. */
 export interface QuestionReply {
 	type: "question_reply";
@@ -295,7 +348,7 @@ export interface DaemonError {
 	message: string;
 }
 
-export type Incoming = Welcome | Refused | Prompt | Cancel | QuestionReply | FileOfferResult | DaemonError | { type: string };
+export type Incoming = Welcome | Refused | Prompt | Cancel | QuestionReply | ListModels | SetModel | SetReasoning | FileOfferResult | DaemonError | { type: string };
 
 // Codes de rejet utilisés par l'adaptateur.
 export const Codes = {
@@ -305,6 +358,9 @@ export const Codes = {
 	unsupportedVersion: "unsupported_version",
 	turnEnded: "turn_ended",
 	questionClosed: "question_closed",
+	unknownModel: "unknown_model",
+	modelUnavailable: "model_unavailable",
+	unknownLevel: "unknown_level",
 	unknownQuestion: "unknown_question",
 	fileTooLarge: "file_too_large",
 	pathRefused: "path_refused",
