@@ -4,8 +4,11 @@ name: ci
 # conformité contre un vrai Pi ne tournent pas : ils demandent
 # TESKATL_PI_CONFORMANCE=1 et un pi dans le PATH (adapters/pi/conformance_test.go).
 
+# push : main seulement, et jamais sur un tag (release.yml s'en charge) ; les
+# autres branches passent par leur pull request.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions: {}
