@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/bornholm/teskatl/internal/store"
@@ -70,12 +73,35 @@ func loadConfig(path string, explicit bool) (daemonConfig, error) {
 	if err != nil {
 		return cfg, err
 	}
+	if f := unknownFields(b); len(f) > 0 {
+		return cfg, fmt.Errorf("%s : champ inconnu : %s", path, strings.Join(f, ", "))
+	}
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("%s : %w", path, err)
 	}
 	return cfg, nil
+}
+
+// unknownFields rend les champs de b absents de daemonConfig, comparés sans
+// la casse comme le fait encoding/json. Un JSON illisible n'en a pas : le
+// décodage dira l'erreur.
+func unknownFields(b []byte) []string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(b, &fields) != nil {
+		return nil
+	}
+	t := reflect.TypeFor[daemonConfig]()
+	for i := range t.NumField() {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		for k := range fields {
+			if strings.EqualFold(k, name) {
+				delete(fields, k)
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(fields))
 }
 
 // clientStateDir rend le répertoire d'état par défaut du client distant :

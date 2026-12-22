@@ -60,11 +60,11 @@ func (c *relayCLI) run(t *testing.T, want int, args ...string) string {
 
 func (c *relayCLI) lists(t *testing.T) (relays, rendezvous []string) {
 	t.Helper()
-	r, v, _, err := readAddrLists(c.config)
+	cfg, err := loadConfig(c.config, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r.addrs, v.addrs
+	return cfg.Relays, cfg.Rendezvous
 }
 
 func contains(t *testing.T, out string, want ...string) {
@@ -143,12 +143,12 @@ func TestRelayRemove(t *testing.T) {
 	}
 }
 
-// L'écriture garde les autres réglages, les champs inconnus, les droits du
+// L'écriture garde les autres réglages, les droits du
 // fichier et le lien symbolique qui y mène.
 func TestRelayKeepsTheRestOfTheFile(t *testing.T) {
 	c := newRelayCLI(t)
 	target := filepath.Join(c.dir, "dotfiles.json")
-	if err := os.WriteFile(target, []byte(`{"name":"poste","mdns":false,"Relays":["`+addrA+`"],"futur":{"x":12345678901234567890}}`), 0o640); err != nil {
+	if err := os.WriteFile(target, []byte(`{"name":"poste","mdns":false,"Relays":["`+addrA+`"],"listen":["/ip4/127.0.0.1/tcp/0"]}`), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(target, 0o640); err != nil {
@@ -157,7 +157,7 @@ func TestRelayKeepsTheRestOfTheFile(t *testing.T) {
 	if err := os.Symlink(target, c.config); err != nil {
 		t.Fatal(err)
 	}
-	contains(t, c.run(t, exitOK, "relay", "add", addrB), "le démon refusera ce fichier")
+	c.run(t, exitOK, "relay", "add", addrB)
 	if st, _ := os.Lstat(c.config); st.Mode()&os.ModeSymlink == 0 {
 		t.Fatal("lien symbolique remplacé")
 	}
@@ -165,12 +165,32 @@ func TestRelayKeepsTheRestOfTheFile(t *testing.T) {
 		t.Fatalf("droits : %v", st.Mode())
 	}
 	b, _ := os.ReadFile(target)
-	contains(t, string(b), `"poste"`, `"mdns": false`, "12345678901234567890")
+	contains(t, string(b), `"poste"`, `"mdns": false`, "/ip4/127.0.0.1/tcp/0")
 	if relays, _ := c.lists(t); !slices.Equal(relays, []string{addrA, addrB}) || strings.Contains(string(b), "Relays") {
 		t.Fatalf("%s", b)
 	}
 	if left, _ := filepath.Glob(filepath.Join(c.dir, "*.tmp")); len(left) != 0 {
 		t.Fatalf("fichiers temporaires : %v", left)
+	}
+}
+
+// Un fichier que le démon refuserait : le champ est nommé, rien n'est écrit.
+func TestRelayRefusesABrokenFile(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"relays":["` + addrA + `"],"futur":1,"Mdsn":false}`: "champ inconnu : Mdsn, futur",
+		`{"mdns":"non"}`: "mdns",
+		`{"relays":`:     "config.json",
+	} {
+		c := newRelayCLI(t)
+		if err := os.WriteFile(c.config, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		contains(t, c.run(t, exitFailure, "relay", "add", addrB), want, "rien n'a été écrit")
+		contains(t, c.run(t, exitFailure, "relay", "remove", addrA), want, "rien n'a été écrit")
+		contains(t, c.run(t, exitFailure, "relay", "list"), want)
+		if b, _ := os.ReadFile(c.config); string(b) != body {
+			t.Fatalf("fichier modifié : %s", b)
+		}
 	}
 }
 

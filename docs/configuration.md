@@ -23,7 +23,7 @@ Configuration écrite : /home/user/.local/state/teskatl/config.json
 
 The daemon reads the file at startup only. After a change, run `systemctl --user restart teskatl` (or restart `teskatl daemon`), then `teskatl doctor`.
 
-To change one relay without retyping the list, use [`teskatl relay add` and `teskatl relay remove`](cli.md#managing-relays). They keep every other field of the file, including fields this version does not know.
+To change one relay without retyping the list, use [`teskatl relay add` and `teskatl relay remove`](cli.md#managing-relays). They keep the other fields. If the file has a field the daemon would refuse, they name it and write nothing.
 
 ## Reaching the machine
 

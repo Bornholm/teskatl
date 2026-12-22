@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -71,66 +69,14 @@ func relayFlags(name, args string) (fs *flag.FlagSet, socket *string, path func(
 
 // addrList est une des deux listes de la configuration.
 type addrList struct {
-	// what nomme un élément de la liste, key est son champ JSON.
-	what, key string
-	addrs     []string
+	// what nomme un élément de la liste.
+	what  string
+	addrs []string
 }
 
-// readAddrLists lit les relais et les rendez-vous. Un champ inconnu ne
-// l'arrête pas : il sera conservé à l'écriture. Le démon, lui, le refuse :
-// warn le dit.
-func readAddrLists(path string) (relays, rendezvous addrList, warn string, err error) {
-	relays, rendezvous = addrList{what: "relais", key: "relays"}, addrList{what: "rendez-vous", key: "rendezvous"}
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return relays, rendezvous, "", nil
-	}
-	if err != nil {
-		return relays, rendezvous, "", err
-	}
-	var cfg daemonConfig
-	if err := json.Unmarshal(b, &cfg); err != nil {
-		return relays, rendezvous, "", fmt.Errorf("%s : %w", path, err)
-	}
-	if _, err := loadConfig(path, true); err != nil {
-		warn = fmt.Sprintf("le démon refusera ce fichier : %v", err)
-	}
-	relays.addrs, rendezvous.addrs = cfg.Relays, cfg.Rendezvous
-	return relays, rendezvous, warn, nil
-}
-
-// writeAddrLists remplace les listes dans le fichier de configuration et
-// garde tous les autres champs tels quels.
-func writeAddrLists(path string, lists ...addrList) error {
-	fields := map[string]json.RawMessage{}
-	b, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err == nil {
-		if err := json.Unmarshal(b, &fields); err != nil {
-			return fmt.Errorf("%s : %w", path, err)
-		}
-		if fields == nil { // fichier « null »
-			fields = map[string]json.RawMessage{}
-		}
-	}
-	for _, l := range lists {
-		// encoding/json lit les champs sans tenir compte de la casse.
-		for k := range fields {
-			if strings.EqualFold(k, l.key) {
-				delete(fields, k)
-			}
-		}
-		if len(l.addrs) > 0 {
-			v, err := json.Marshal(l.addrs)
-			if err != nil {
-				return err
-			}
-			fields[l.key] = v
-		}
-	}
-	return writeJSONFile(path, fields)
+// addrLists rend les deux listes de cfg.
+func addrLists(cfg daemonConfig) (relays, rendezvous addrList) {
+	return addrList{what: "relais", addrs: cfg.Relays}, addrList{what: "rendez-vous", addrs: cfg.Rendezvous}
 }
 
 // --- add et remove ----------------------------------------------------------
@@ -164,13 +110,13 @@ func relayChange(name, argsUsage string, args []string, change changeFunc) int {
 		return exitUsage
 	}
 	path := configPath()
-	relays, rendezvous, warn, err := readAddrLists(path)
+	// Un fichier que le démon refuse n'est pas complété : la commande
+	// annoncerait un succès, et le démon ne redémarrerait pas.
+	cfg, err := loadConfig(path, false)
 	if err != nil {
-		return fail(err)
+		return fail(fmt.Errorf("%w ; corriger ce fichier d'abord, rien n'a été écrit", err))
 	}
-	if warn != "" {
-		attention("%s", warn)
-	}
+	relays, rendezvous := addrLists(cfg)
 	before := []addrList{relays, rendezvous}
 	var lists []*addrList
 	if !*rendezvousOnly {
@@ -191,7 +137,8 @@ func relayChange(name, argsUsage string, args []string, change changeFunc) int {
 	changed := !slices.Equal(before[0].addrs, relays.addrs) || !slices.Equal(before[1].addrs, rendezvous.addrs)
 	if changed {
 		warnRemoval(before, after)
-		if err := writeAddrLists(path, after...); err != nil {
+		cfg.Relays, cfg.Rendezvous = relays.addrs, rendezvous.addrs
+		if err := writeJSONFile(path, cfg); err != nil {
 			return fail(err)
 		}
 	}
@@ -470,11 +417,8 @@ type relayEntry struct {
 	Registration *proto.RendezvousStatus `json:"registration,omitempty"`
 }
 
-func newRelayListing(path, warn string, relays, rendezvous []string, v daemonView) relayListing {
+func newRelayListing(path string, relays, rendezvous []string, v daemonView) relayListing {
 	l := relayListing{Config: path, DaemonRunning: v.running, Pending: v.pending(relays, rendezvous), Overrides: v.overrides, Relays: []relayEntry{}, Rendezvous: []relayEntry{}}
-	if warn != "" {
-		l.Warnings = append(l.Warnings, warn)
-	}
 	l.Warnings = append(l.Warnings, v.warnings()...)
 	for _, a := range relays {
 		l.Relays = append(l.Relays, relayEntry{Addr: a, PeerID: addrPeer(a), Configured: true})
@@ -540,11 +484,12 @@ func relayList(args []string) int {
 		return exitUsage
 	}
 	path := configPath()
-	relays, rendezvous, warn, err := readAddrLists(path)
+	cfg, err := loadConfig(path, false)
 	if err != nil {
 		return fail(err)
 	}
-	l := newRelayListing(path, warn, relays.addrs, rendezvous.addrs, inspectDaemon(*socket, path))
+	relays, rendezvous := addrLists(cfg)
+	l := newRelayListing(path, relays.addrs, rendezvous.addrs, inspectDaemon(*socket, path))
 	if *asJSON {
 		return printJSON(l)
 	}
