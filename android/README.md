@@ -50,24 +50,31 @@ décodés par `WireTest` ; à recopier quand le schéma change.
 
 ## Ce que le cœur ne prend pas encore en charge
 
-- Fichiers (envoi, réception) : `not_supported`. Les entrées correspondantes
-  (pièce jointe, liste des fichiers, téléchargement automatique, partage vers
-  une session) sont masquées.
 - Révocation demandée par le téléphone : `not_supported`. Elle se fait sur la
   machine (`teskatl devices revoke`).
 - Notifications : phase 9.
 
+## Joindre une machine hors du réseau local
+
+L'appairage par QR code suffit : le QR code transporte les adresses, relais
+et serveurs de rendez-vous de la machine, que le cœur garde et réutilise pour
+la retrouver ensuite. L'appairage par code seul cherche la machine par mDNS
+et par les serveurs de rendez-vous réglés dans l'application (Réglages,
+Réseau, « Rendez-vous et relais ») ; un changement rouvre le cœur.
+
 ## Données de l'application
 
 - `files/core/` : état du cœur (identité du téléphone, machines, historique,
-  file d'envoi).
+  file d'envoi, transferts).
 - `files/app-data.json` : réglages, brouillons, notifications coupées par
   machine (DataStore).
-- `files/outgoing/` : copies privées des contenus partagés.
-- `files/core-options.json` (facultatif) : options du cœur (objet `options`
-  de `mobile/SCHEMA.md`), par exemple des serveurs de rendez-vous ou des
-  relais, en attendant un réglage dans l'interface. Sans lui, les machines
-  sont trouvées sur le réseau local (mDNS).
+- `files/outgoing/` : copies privées des pièces jointes et des contenus
+  partagés. Une copie est supprimée quand la machine a vérifié l'envoi, quand
+  la pièce jointe est retirée ou abandonnée, à la purge et à l'oubli de la
+  machine ; un envoi en échec la garde pour être relancé.
+- `files/received/<machine>/` : fichiers reçus des agents.
+- `files/core-options.json` (facultatif, pour les essais) : options du cœur
+  (objet `options` de `mobile/SCHEMA.md`), qui complètent les réglages.
 
 Le nom de l'appareil proposé aux machines est le modèle du téléphone, sauf
 s'il est changé dans les réglages ; un changement vaut au prochain démarrage.
