@@ -3,6 +3,7 @@ package org.teskatl.app.data
 import android.util.Log
 import java.io.File
 import java.time.Instant
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
@@ -461,7 +462,12 @@ class GoTeskatlRepository(
 
     // Identifiants des réponses d'approbation et des interruptions de ce
     // téléphone : la machine les rend dans le décideur d'une demande.
-    private val ownDecisions: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    // Les plus récentes seulement, comme sur disque.
+    private val ownDecisions: MutableSet<String> = Collections.synchronizedSet(
+        Collections.newSetFromMap(object : LinkedHashMap<String, Boolean>() {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?) = size > MAX_OWN_DECISIONS
+        }),
+    )
 
     private fun mine(commandId: String) =
         commandId in ownDecisions || commandWire.value.containsKey(commandId) || localFailed.value.any { it.id == commandId }
@@ -511,6 +517,8 @@ class GoTeskatlRepository(
         transferWire.update { m -> m.filterValues { it.machineId != machineId } }
         localTransfers.update { l -> l.filterNot { it.machineId == machineId } }
         followStopped.update { m -> m.filterKeys { it.machineId != machineId } }
+        followRetries.keys.filter { it.machineId == machineId }.forEach { followRetries.remove(it)?.cancel() }
+        followFailures.keys.removeAll { it.machineId == machineId }
         machineWire.update { l -> l?.filterNot { it.id == machineId } }
         store.forgetMachine(machineId)
         withContext(io) { receivedDir(machineId)?.deleteRecursively() }

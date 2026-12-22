@@ -521,6 +521,26 @@ class GoRepositoryTest {
         job.cancel()
     }
 
+    // Seules les 200 dernières décisions restent reconnues, en mémoire
+    // comme sur disque.
+    @Test
+    fun ownDecisionsAreBounded() = runTest(dispatcher) {
+        val s = setup()
+        s.repo.replyApproval(M, "ap-1", ApprovalDecision.ACCEPT)
+        val oldest = s.core.lastReplyId
+        repeat(200) { s.repo.replyApproval(M, "ap-1", ApprovalDecision.ACCEPT) }
+        runCurrent()
+        assertFalse(oldest in s.store.state.value.ownDecisions)
+        val got = mutableListOf<SessionEvent>()
+        val job = backgroundScope.launch { s.repo.events(ref, 0).collect { got += it } }
+        runCurrent()
+        s.core.listener.onEvent(M, "s1", record(1, "approval_resolved",
+            "\"approval\":{\"id\":\"ap-1\",\"source\":\"policy\",\"resolution\":{\"outcome\":\"accepted\",\"decided_by\":{\"kind\":\"client\",\"client\":\"Pixel\",\"command_id\":\"$oldest\"}}}"))
+        runCurrent()
+        assertEquals(org.teskatl.app.model.Decider.Device("Pixel", thisDevice = false), (got.single() as SessionEvent.ApprovalResolved).decider)
+        job.cancel()
+    }
+
     private fun tempDir() = kotlin.io.path.createTempDirectory("files").toFile()
 
     private fun copyIn(dir: File, name: String = "a.txt") =
@@ -855,6 +875,24 @@ class GoRepositoryTest {
         s.repo.retryFollow(ref)
         assertEquals(3, s.core.calls.count { it == "follow:s1" })
         assertEquals(FollowStatus.Live, s.repo.followStatus(ref).first())
+        job.cancel()
+    }
+
+    // Une machine oubliée n'a plus de reprise de suivi en attente : appairée
+    // de nouveau, elle ne voit pas revenir un suivi de l'ancienne relation.
+    @Test
+    fun forgetCancelsFollowRetries() = runTest(dispatcher) {
+        val s = setup()
+        val job = backgroundScope.launch { s.repo.events(ref, 0).collect {} }
+        runCurrent()
+        s.core.listener.onFollowEnded(M, "s1", """{"code":"session_unavailable","message":"coupure"}""")
+        runCurrent()
+        s.repo.forgetMachine(M, requestRevocation = false)
+        runCurrent()
+        s.core.listener.onMachines(s.core.machinesJson)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(1, s.core.calls.count { it == "follow:s1" })
         job.cancel()
     }
 
