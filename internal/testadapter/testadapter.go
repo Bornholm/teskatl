@@ -191,7 +191,8 @@ type sessionState struct {
 	sent    []numbered
 	max     int
 	current *proto.Writer
-	// keyPrefix rend uniques les clés des entrées de cette instance.
+	// keyPrefix rend uniques les identifiants et les clés de cette instance :
+	// une autre peut reprendre la même session.
 	keyPrefix string
 	// history est l'historique d'un adaptateur sans flux numéroté.
 	history []proto.Event
@@ -501,9 +502,9 @@ func (a *Adapter) turn(p *proto.Prompt) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	st.mu.Lock()
-	turnID := a.next("t", &st.turnN)
-	userID := a.next("m", &st.msgN)
-	agentID := a.next("m", &st.msgN)
+	turnID := a.next(st.keyPrefix+"t", &st.turnN)
+	userID := a.next(st.keyPrefix+"m", &st.msgN)
+	agentID := a.next(st.keyPrefix+"m", &st.msgN)
 	st.turnID, st.cancel = turnID, cancel
 	got := st.placed[p.CommandID]
 	delete(st.placed, p.CommandID)
@@ -534,7 +535,7 @@ func (a *Adapter) turn(p *proto.Prompt) {
 		ev.TurnID = turnID
 		return a.Emit(ev) == nil || numbered
 	}
-	userKey, agentKey := st.keyPrefix+userID, st.keyPrefix+agentID
+	userKey, agentKey := userID, agentID
 	var entries []proto.Event
 	defer func() { a.record(entries) }()
 	origin := &proto.Origin{Kind: proto.OriginClient, CommandID: p.CommandID}
@@ -589,7 +590,7 @@ func (a *Adapter) turn(p *proto.Prompt) {
 	}
 	if strings.Contains(text, "tool") {
 		args, _ := json.Marshal(map[string]string{"text": text})
-		key := st.keyPrefix + "call-" + turnID
+		key := "call-" + turnID
 		call := proto.ToolCall{ID: "call-" + turnID, Name: "echo", Status: proto.ToolInProgress, Arguments: args}
 		started := proto.Event{Kind: proto.EventToolCallStarted, ToolCall: &call, Key: key}
 		emit(started)

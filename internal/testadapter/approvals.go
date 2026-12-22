@@ -24,7 +24,7 @@ func (a *Adapter) approvalStep(ctx context.Context, turnID, text string, step ti
 	st := a.state
 	args, _ := json.Marshal(map[string]string{"text": text})
 	callID := "call-ap-" + turnID
-	key := st.keyPrefix + callID
+	key := callID
 	name := "write"
 	emit(proto.Event{Kind: proto.EventToolCallStarted, Key: key, ToolCall: &proto.ToolCall{ID: callID, Name: name, Status: proto.ToolPending, Arguments: args}})
 

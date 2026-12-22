@@ -419,6 +419,16 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 				}
 			}
 		}
+		if next.ID == info.ID {
+			// La même session, par une autre instance de l'adaptateur : ses
+			// nouveaux identifiants ne reprennent pas les anciens.
+			acks, err := client.Prompt(proto.Prompt{CommandID: newCommandID("relaunch"), SessionID: next.ID, Content: proto.TextContent(opts.Prompt)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkAcks(t, acks, opts.Timeout, proto.AckAccepted)
+			hc.untilTurnEnded(t, opts.Timeout)
+		}
 		checkJournal(t, hc.all)
 		checkKeys(t, hc.all)
 		// Chaque événement d'historique porte une clé : le démon refuse
@@ -458,6 +468,35 @@ func hasPrompt(recs []proto.Record, prompt string) bool {
 		}
 	}
 	return false
+}
+
+// checkIDs vérifie qu'un identifiant de tour, de message, d'appel d'outil ou de
+// questionnaire ne sert qu'une fois dans la session : un client les prendrait
+// pour la même entrée.
+func checkIDs(t *testing.T, recs []proto.Record) {
+	t.Helper()
+	seen := map[string]uint64{}
+	for _, r := range recs {
+		ev, id := r.Event, ""
+		switch {
+		case ev.Kind == proto.EventTurnStarted:
+			id = ev.TurnID
+		case ev.Kind == proto.EventMessageStarted:
+			id = ev.MessageID
+		case ev.Kind == proto.EventToolCallStarted && ev.ToolCall != nil:
+			id = ev.ToolCall.ID
+		case ev.Kind == proto.EventQuestionAsked && ev.Questionnaire != nil:
+			id = ev.Questionnaire.ID
+		}
+		if id == "" {
+			continue
+		}
+		key := ev.Kind + " " + id
+		if first, dup := seen[key]; dup {
+			t.Errorf("identifiant réutilisé dans la session : %s, aux événements %d et %d", key, first, r.Seq)
+		}
+		seen[key] = r.Seq
+	}
 }
 
 // checkKeys vérifie qu'aucun couple (type, clé) n'apparaît deux fois : ni un
@@ -665,6 +704,7 @@ func contentText(cs []proto.Content) string {
 // checkJournal contrôle la cohérence de tout le journal reçu.
 func checkJournal(t *testing.T, recs []proto.Record) {
 	t.Helper()
+	checkIDs(t, recs)
 	open := map[string]bool{}
 	ended := map[string]bool{}
 	tools := map[string]bool{}

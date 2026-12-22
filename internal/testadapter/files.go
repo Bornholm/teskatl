@@ -171,7 +171,7 @@ func (a *Adapter) fileStep(turnID, text string, got []placed, emit func(proto.Ev
 	if path := offerArg(text); path != "" {
 		args, _ := json.Marshal(map[string]string{"path": path})
 		callID := "call-offer-" + turnID
-		key := a.state.keyPrefix + callID
+		key := callID
 		emit(proto.Event{Kind: proto.EventToolCallStarted, Key: key, ToolCall: &proto.ToolCall{ID: callID, Name: "send_to_phone", Status: proto.ToolInProgress, Arguments: args}})
 		out, status := a.offer(path)
 		emit(proto.Event{Kind: proto.EventToolCallEnded, Key: key, ToolCall: &proto.ToolCall{ID: callID, Status: status, Output: out}})
