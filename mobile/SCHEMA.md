@@ -39,6 +39,8 @@ Constantes de `Mobile` nouvelles : `TransferOffered`, `TransferQueued`, `Transfe
 
 Révocation demandée par le téléphone : `RequestRevocation(machineID string) error` fonctionne (même signature). La machine révoque ce téléphone seulement, confirme, coupe ses flux ; le téléphone oublie alors la machine comme `forgetMachine` et émet `onMachines`. Erreurs : `unknown_machine`, `machine_unreachable` (hors ligne, rien ne change), `result_unknown` (réponse perdue : rappeler à la reconnexion). Les autres requêtes d'administration restent refusées aux appareils (`bad_request`).
 
+Espace occupé : pas de rappel ajouté, `storageUsage()` reste à interroger ; voir la section `storage`.
+
 Autres comportements : `cancelPairing` fait rendre la main à `pair` aussitôt (issue `cancelled`), même pendant l'échange chiffré avec la machine (auparavant jusqu'à 20 s) ; les étapes (`onPairingStep`) d'un appairage annulé encore en attente de livraison sont abandonnées, et celles d'un appairage précédent ne sont plus livrées une fois le suivant ouvert ; `unfollow` désabonne vraiment la session sur la machine ; une interruption en attente est close (`onInterrupting(m, s, "")`) quand sa session quitte la liste ; un marqueur de trou (`history_gap`) n'est plus perdu si le suivi s'arrête juste après.
 
 ## Conventions
@@ -337,6 +339,13 @@ Exemples : `testdata/pair_*.json`.
 ### `storage`
 
 `history_bytes` (taille des événements gardés), `events` (leur nombre), `database_bytes` (taille du fichier, pages libres comprises) et `files_bytes` (fichiers récupérés encore présents à leur `local_path`, et récupérations partielles). Exemple : `testdata/storage.json`.
+
+Pas de rappel de changement : l'application interroge `storageUsage()`. Raisons :
+
+- La place change à chaque événement reçu d'une session suivie, donc presque en continu pendant un tour : un rappel serait du bruit, ou devrait être limité en fréquence, ce qui revient à interroger.
+- Le calcul parcourt tout l'historique local (taille de chaque événement) et les fichiers reçus : son coût croît avec l'historique. Le faire à chaque changement coûterait plus que de le faire à la demande.
+- La place n'est montrée que sur l'écran des données locales. Il suffit d'appeler `storageUsage()` à son ouverture, après chaque action qui la change (`purgeHistory`, `purgeMachineHistory`, `forgetMachine`, `removeTransfer` : elles sont terminées à leur retour), et au plus toutes les quelques secondes tant qu'il est visible.
+- Ajouter une méthode à `Listener` casserait les implémentations existantes côté Kotlin (une interface gomobile impose toutes ses méthodes) ; le schéma n'ajoute que des méthodes de `Core`.
 
 ## Correspondance avec `TeskatlRepository`
 
