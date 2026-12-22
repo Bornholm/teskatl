@@ -38,6 +38,14 @@ const (
 	// TypeQuestionReply : réponse d'un client à un questionnaire. Aussi
 	// client vers démon.
 	TypeQuestionReply = "question_reply"
+	// Modèles : liste, changement de modèle et de niveau de raisonnement.
+	// Aussi client vers démon.
+	TypeListModels   = "list_models"
+	TypeSetModel     = "set_model"
+	TypeSetReasoning = "set_reasoning"
+	// TypeModels : la liste, de l'adaptateur vers le démon, puis du démon
+	// vers le client.
+	TypeModels = "models"
 
 	// Client vers démon.
 	TypeClientHello  = "client_hello"
@@ -76,7 +84,9 @@ type Hello struct {
 	// l'agent, il permet au démon de retrouver la session à la reconnexion.
 	AgentSessionID string `json:"agent_session_id"`
 	Model          string `json:"model,omitempty"`
-	Title          string `json:"title,omitempty"`
+	// Reasoning est le réglage du raisonnement du modèle courant.
+	Reasoning *Reasoning `json:"reasoning,omitempty"`
+	Title     string     `json:"title,omitempty"`
 	// State vaut "running" si l'adaptateur se (re)connecte pendant un tour.
 	State string `json:"state,omitempty"`
 	// TurnID est le tour en cours quand State vaut "running", s'il est
@@ -489,6 +499,10 @@ var decoders = map[string]func() Message{
 	TypeApprovalReply:   func() Message { return &ApprovalReply{} },
 	TypeCancel:          func() Message { return &Cancel{} },
 	TypeQuestionReply:   func() Message { return &QuestionReply{} },
+	TypeListModels:      func() Message { return &ListModels{} },
+	TypeModels:          func() Message { return &Models{} },
+	TypeSetModel:        func() Message { return &SetModel{} },
+	TypeSetReasoning:    func() Message { return &SetReasoning{} },
 	TypeGetStatus:       func() Message { return &GetStatus{} },
 	TypeStatus:          func() Message { return &Status{} },
 	TypeListSessions:    func() Message { return &ListSessions{} },

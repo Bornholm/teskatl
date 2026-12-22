@@ -132,9 +132,19 @@ func TestSchema(t *testing.T) {
 		"approval_rejected":   approvalResult{Outcome: ApprovalRejected, Resolution: &proto.Resolution{Outcome: proto.OutcomeDenied, DecidedBy: proto.Decider{Kind: proto.DeciderLocalUI}}},
 		"interrupt_refused":   interruptResult{Outcome: InterruptRefused, Failure: &failure{Code: proto.CodeTurnEnded}},
 		"interrupt_requested": interruptResult{Outcome: InterruptRequested},
-		"question_applied":    questionResult{Outcome: QuestionApplied},
-		"question_rejected":   questionResult{Outcome: QuestionRejected, Failure: &failure{Code: proto.CodeQuestionClosed}},
-		"question_answer":     questionAnswer{Answers: []proto.QuestionAnswer{{Question: 0, Options: []int{1}}, {Question: 1, Options: []int{0, 2}, Text: "et la CI", Note: "sans urgence"}}, Note: "merci"},
+		"models_page": modelsPage{Total: 2, Models: []proto.ModelInfo{
+			{ID: "acme/large", Name: "Large", Provider: "acme", Images: true, Reasoning: true, Context: 200000, Current: true, Favorite: true},
+			{ID: "acme/small", Name: "Small", Provider: "acme", Context: 32000},
+		}},
+		"change_applied": changeResult{Outcome: ChangeApplied},
+		"change_refused": changeResult{Outcome: ChangeRefused, Failure: &failure{Code: proto.CodeModelUnavailable, Message: "pas d'authentification pour acme"}},
+		"event_model_changed": eventView{MachineID: machineID, SessionID: sessionID, Seq: 43, Time: t1, Event: proto.Event{
+			Kind: proto.EventSessionUpdated, Model: "acme/large", Reasoning: &proto.Reasoning{Level: "medium", Levels: []string{"off", "medium", "high"}},
+			Capabilities: []string{proto.CapModels, proto.CapReasoning, proto.CapImages}, Origin: &proto.Origin{Kind: proto.OriginClient, Client: "Pixel", CommandID: "m-81"},
+		}},
+		"question_applied":  questionResult{Outcome: QuestionApplied},
+		"question_rejected": questionResult{Outcome: QuestionRejected, Failure: &failure{Code: proto.CodeQuestionClosed}},
+		"question_answer":   questionAnswer{Answers: []proto.QuestionAnswer{{Question: 0, Options: []int{1}}, {Question: 1, Options: []int{0, 2}, Text: "et la CI", Note: "sans urgence"}}, Note: "merci"},
 		"session_questions": func() sessionView {
 			s := sampleSession()
 			s.State, s.Approvals = proto.StateRunning, nil
@@ -143,6 +153,8 @@ func TestSchema(t *testing.T) {
 				{Header: "Base", Text: "Quelle base ?", FreeText: true, Options: []proto.QuestionOption{{Label: "SQLite", Description: "un fichier"}, {Label: "bbolt"}}},
 				{Header: "Options", Text: "Quoi d'autre ?", Multiple: true, FreeText: true, Options: []proto.QuestionOption{{Label: "Tests"}, {Label: "Docs"}, {Label: "CI"}}},
 			}}}
+			s.Model, s.Reasoning = "acme/large", &proto.Reasoning{Level: "medium", Levels: []string{"off", "medium", "high"}}
+			s.Capabilities = append(s.Capabilities, proto.CapModels, proto.CapReasoning, proto.CapImages)
 			s.Tasks = &proto.TaskList{Items: []proto.Task{{ID: "1", Title: "Lire le code", Status: proto.TaskCompleted}, {ID: "2", Title: "Écrire les tests", Status: proto.TaskInProgress, Activity: "écrit les tests", DependsOn: []string{"1"}}}}
 			return s
 		}(),

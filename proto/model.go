@@ -51,7 +51,14 @@ const (
 	// CapQuestions : l'agent peut poser des questions, et un client y
 	// répondre (question_reply).
 	CapQuestions = "questions"
-	// CapImages : une instruction peut contenir des images.
+	// CapModels : un client peut lister les modèles et changer celui de la
+	// session (list_models, set_model).
+	CapModels = "models"
+	// CapReasoning : un client peut changer le niveau de raisonnement
+	// (set_reasoning), quand SessionInfo.Reasoning est présent.
+	CapReasoning = "reasoning"
+	// CapImages : une instruction peut contenir des images. Elle suit le
+	// modèle de la session.
 	CapImages = "images"
 	// CapFileUpload : la session reçoit des fichiers.
 	CapFileUpload = "file_upload"
@@ -383,7 +390,8 @@ type ToolCall struct {
 // qu'il ne connaît pas.
 const (
 	// Session. state_changed, session_ended et session_linked sont émis par
-	// le démon ; session_updated par l'adaptateur (modèle, titre).
+	// le démon ; session_updated par l'adaptateur (modèle, raisonnement,
+	// capacités, titre), avec les seuls champs qui changent.
 	EventStateChanged   = "state_changed"
 	EventSessionEnded   = "session_ended"
 	EventSessionLinked  = "session_linked"
@@ -479,9 +487,16 @@ type Event struct {
 	Reason string `json:"reason,omitempty"`
 	// Link d'une session liée.
 	Link *Link `json:"link,omitempty"`
-	// Model et Title, pour session_updated.
+	// Model, Reasoning, Capabilities et Title, pour session_updated. Origin
+	// dit qui a changé le modèle ou le raisonnement : "local_ui" ou
+	// "client".
 	Model string `json:"model,omitempty"`
-	Title string `json:"title,omitempty"`
+	// Reasoning remplace le réglage ; Levels vide dit que le modèle n'en a
+	// pas.
+	Reasoning *Reasoning `json:"reasoning,omitempty"`
+	// Capabilities remplace toutes les capacités de la session.
+	Capabilities []string `json:"capabilities,omitempty"`
+	Title        string   `json:"title,omitempty"`
 	// Missing compte les événements perdus, pour history_gap (0 si inconnu).
 	Missing int `json:"missing,omitempty"`
 
@@ -522,8 +537,11 @@ type SessionInfo struct {
 	Cwd            string   `json:"cwd"`
 	AgentSessionID string   `json:"agent_session_id,omitempty"`
 	Model          string   `json:"model,omitempty"`
-	Title          string   `json:"title,omitempty"`
-	State          string   `json:"state"`
+	// Reasoning est le réglage du raisonnement ; absent si le modèle n'en a
+	// pas, ou si l'adaptateur ne le dit pas.
+	Reasoning *Reasoning `json:"reasoning,omitempty"`
+	Title     string     `json:"title,omitempty"`
+	State     string     `json:"state"`
 	// TurnID est le tour en cours, quand le démon le connaît : la cible
 	// d'une interruption.
 	TurnID       string    `json:"turn_id,omitempty"`
@@ -609,6 +627,14 @@ const (
 	// CodeQuestionClosed : le questionnaire est déjà clos ; la réponse n'a
 	// pas été appliquée.
 	CodeQuestionClosed = "question_closed"
+	// CodeUnknownModel : l'agent n'a aucun modèle de ce nom.
+	CodeUnknownModel = "unknown_model"
+	// CodeModelUnavailable : l'agent connaît le modèle mais ne peut pas s'en
+	// servir, faute d'authentification le plus souvent.
+	CodeModelUnavailable = "model_unavailable"
+	// CodeUnknownLevel : le modèle courant n'accepte pas ce niveau de
+	// raisonnement.
+	CodeUnknownLevel = "unknown_level"
 	// CodeTurnEnded : le tour visé par une interruption est terminé ; rien
 	// n'a été interrompu (ERR-06).
 	CodeTurnEnded = "turn_ended"

@@ -400,6 +400,42 @@ func (l *Link) AnswerQuestions(ctx context.Context, p proto.QuestionReply) (prot
 	return finalAck(ctx, ch)
 }
 
+// Models rend une page des modèles d'une session.
+func (l *Link) Models(ctx context.Context, q proto.ListModels) (*proto.Models, error) {
+	conn, err := l.current()
+	if err != nil {
+		return nil, err
+	}
+	return conn.Models(ctx, q)
+}
+
+// SetModel change le modèle d'une session et rend l'accusé final.
+func (l *Link) SetModel(ctx context.Context, p proto.SetModel) (proto.CommandAck, error) {
+	conn, err := l.current()
+	if err != nil {
+		return proto.CommandAck{}, err
+	}
+	ch, err := conn.SetModel(p)
+	if err != nil {
+		return proto.CommandAck{}, err
+	}
+	return finalAck(ctx, ch)
+}
+
+// SetReasoning change le niveau de raisonnement d'une session et rend
+// l'accusé final.
+func (l *Link) SetReasoning(ctx context.Context, p proto.SetReasoning) (proto.CommandAck, error) {
+	conn, err := l.current()
+	if err != nil {
+		return proto.CommandAck{}, err
+	}
+	ch, err := conn.SetReasoning(p)
+	if err != nil {
+		return proto.CommandAck{}, err
+	}
+	return finalAck(ctx, ch)
+}
+
 // Follow est le suivi d'une session à travers les reconnexions.
 type Follow struct {
 	l       *Link

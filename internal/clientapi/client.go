@@ -218,6 +218,8 @@ func (c *Client) dispatch(m proto.Message) {
 		c.reply(m.ID, m)
 	case *proto.Files:
 		c.reply(m.ID, m)
+	case *proto.Models:
+		c.reply(m.ID, m)
 	case *proto.PairUpdate:
 		if c.onPair != nil {
 			c.onPair(*m)
@@ -391,6 +393,31 @@ func (c *Client) Cancel(p proto.Cancel) (<-chan proto.CommandAck, error) {
 // AnswerQuestions soumet la réponse à un questionnaire. Les accusés arrivent
 // comme pour Prompt.
 func (c *Client) AnswerQuestions(p proto.QuestionReply) (<-chan proto.CommandAck, error) {
+	return c.command(p.CommandID, &p)
+}
+
+// Models demande une page des modèles d'une session ; q.ID est fixé ici.
+func (c *Client) Models(ctx context.Context, q proto.ListModels) (*proto.Models, error) {
+	m, err := c.request(ctx, func(id string) proto.Message { q.ID = id; return &q }, nil)
+	if err != nil {
+		return nil, err
+	}
+	r, ok := m.(*proto.Models)
+	if !ok {
+		return nil, fmt.Errorf("réponse inattendue : %s", m.MessageType())
+	}
+	return r, nil
+}
+
+// SetModel change le modèle d'une session. Les accusés arrivent comme pour
+// Prompt.
+func (c *Client) SetModel(p proto.SetModel) (<-chan proto.CommandAck, error) {
+	return c.command(p.CommandID, &p)
+}
+
+// SetReasoning change le niveau de raisonnement d'une session. Les accusés
+// arrivent comme pour Prompt.
+func (c *Client) SetReasoning(p proto.SetReasoning) (<-chan proto.CommandAck, error) {
 	return c.command(p.CommandID, &p)
 }
 

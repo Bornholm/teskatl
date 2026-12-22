@@ -311,6 +311,25 @@ type questionAnswer struct {
 	Decline bool                   `json:"decline,omitempty"`
 }
 
+// Issues d'un changement de modèle ou de niveau de raisonnement.
+const (
+	ChangeApplied = "applied"
+	ChangeRefused = "refused"
+)
+
+// changeResult est l'issue d'un changement de modèle ou de raisonnement.
+type changeResult struct {
+	Outcome string   `json:"outcome"`
+	Failure *failure `json:"failure,omitempty"`
+}
+
+// modelsPage est une page de modèles.
+type modelsPage struct {
+	Models []proto.ModelInfo `json:"models"`
+	Total  int               `json:"total"`
+	Offset int               `json:"offset"`
+}
+
 // interruptResult est l'issue d'une demande d'interruption.
 type interruptResult struct {
 	Outcome string   `json:"outcome"`

@@ -89,6 +89,9 @@ The Java package is `org.teskatl.core.mobile`. Package functions are static meth
 | `(*Core) ReplyApproval(machineID, sessionID, approvalID, decision, commandID string) (string, error)` | `replyApproval(String ×5)` | `approval_result` |
 | `(*Core) Interrupt(machineID, sessionID, turnID, commandID string) (string, error)` | `interrupt(String ×4)` | `interrupt_result` |
 | `(*Core) AnswerQuestions(machineID, sessionID, questionnaireID, answerJSON, commandID string) (string, error)` | `answerQuestions(String ×5)` | `question_result` |
+| `(*Core) Models(machineID, sessionID, query string, offset, limit int64) (string, error)` | `models(String, String, String, long, long)` | `models_page` |
+| `(*Core) SetModel(machineID, sessionID, modelID, commandID string) (string, error)` | `setModel(String ×4)` | `change_result` |
+| `(*Core) SetReasoning(machineID, sessionID, level, commandID string) (string, error)` | `setReasoning(String ×4)` | `change_result` |
 | `(*Core) Interrupting(machineID, sessionID string) (string, error)` | `interrupting(String, String)` | turn being interrupted, or `""` |
 | `(*Core) StorageUsage() (string, error)` | `storageUsage()` | `storage` |
 | `(*Core) PurgeMachineHistory(machineID string) error` | `purgeMachineHistory(String)` | |
@@ -186,7 +189,13 @@ On every connection the machine sends its current addresses, relays and rendezvo
 
 ### `session`
 
-A session as described by the daemon contract (`proto.SessionInfo`, see `proto/doc.go`), flattened, with two more fields, `machine_id` and `gone` (the machine no longer lists the session; only the local history remains). The main fields are `id`, `agent` (`name`, `version`), `capabilities`, `cwd`, `model`, `title`, `state` (`idle`, `running`, `awaiting_approval`, `unavailable`, `ended`), `turn_id` (current turn, target of an interrupt), `link`, `end_reason`, `started_at`, `last_activity`, `first_seq`, `last_seq`, `approvals` (pending requests), `local_prompt`, `questions` (open questionnaires), `tasks` and `extra`. Examples: [`sessions.json`](../mobile/testdata/sessions.json), [`session_questions.json`](../mobile/testdata/session_questions.json).
+A session as described by the daemon contract (`proto.SessionInfo`, see `proto/doc.go`), flattened, with two more fields, `machine_id` and `gone` (the machine no longer lists the session; only the local history remains). The main fields are `id`, `agent` (`name`, `version`), `capabilities`, `cwd`, `model`, `reasoning`, `title`, `state` (`idle`, `running`, `awaiting_approval`, `unavailable`, `ended`), `turn_id` (current turn, target of an interrupt), `link`, `end_reason`, `started_at`, `last_activity`, `first_seq`, `last_seq`, `approvals` (pending requests), `local_prompt`, `questions` (open questionnaires), `tasks` and `extra`. Examples: [`sessions.json`](../mobile/testdata/sessions.json), [`session_questions.json`](../mobile/testdata/session_questions.json).
+
+`model` is the ID of the current model. If `capabilities` contains `models`, `models()` lists the ones the session can use and `setModel` changes it.
+
+`reasoning` is how much the current model thinks before it answers: `level`, and `levels`, the values it accepts from lowest to highest. The agent names the levels, so show them as they are. The field is missing if the model has no such setting. If it is present and `capabilities` contains `reasoning`, `setReasoning` changes the level. Changing the model can change both `level` and `levels`.
+
+`capabilities` can change during a session. `images` follows the current model, so read it from the session each time and not once at the start.
 
 `local_prompt` is present while a dialog waits for an answer in the agent's terminal: `kind` (`confirm`, `select`, `input`, or `other` for a screen that may not need an answer), `title` (optional) and `opened_at`. The phone cannot answer it. It stays set while the session is `unavailable`, because the dialog may still be open; do not ask for an answer then. The same goes for `questions`. `state` stays `running` during a turn, so check this field before showing the agent as working. An `awaiting_approval` state takes precedence, since the phone can act on it.
 
@@ -224,6 +233,8 @@ Event kinds (`event.kind`) are those of the contract: `state_changed`, `session_
 These values come from the agent's extensions. The machine removes control characters and cuts long texts: 1,000 characters for titles and labels, 8,000 for questions, descriptions and answers. It refuses a questionnaire with more than 32 questions or 64 options for one question, and keeps at most 500 tasks. An unknown dialog kind becomes `other` and an unknown task status becomes `pending`.
 
 A gap has two sources. The machine can log one itself, with `kind = history_gap` and no `gap`. The phone can notice one when the machine's log was purged past the last number it kept. Then `kind = history_gap`, `event.missing` is the number of lost events, `gap` holds the bounds, and `seq` is `gap.to_seq`, just before the first event kept. Examples: [`event_message.json`](../mobile/testdata/event_message.json), [`event_gap.json`](../mobile/testdata/event_gap.json).
+
+`session_updated` carries only what changed: `model`, `reasoning`, `capabilities` (the whole new list) or `title`. An empty `reasoning.levels` means that the new model has no reasoning setting. `origin` says who changed the model or the level: `client` with the device's name, or `local_ui` for the agent's terminal and its extensions. Example: [`event_model_changed.json`](../mobile/testdata/event_model_changed.json).
 
 A message with `origin.kind` = `extension` was put in the conversation by an extension of the agent, named in `origin.name`. Its `role` is `agent`, but the model did not write it. Show the name.
 
@@ -342,6 +353,28 @@ Examples: `mobile/testdata/pair_*.json`.
 ### `question_result`
 
 `outcome` is `applied` (the agent took the answer), `rejected` (already closed; `question_closed` in the log says who answered) or `failed` (`failure` is `machine_unreachable`, `result_unknown`, `bad_request`, `unknown_question`, `not_confirmed`, and so on). The core neither queues nor resends an answer. After `result_unknown` or `not_confirmed`, check whether the questionnaire is still in `questions`. Examples: `mobile/testdata/question_*.json`.
+
+### `models_page`
+
+`models` (one page), `total` (how many match the query, all pages included) and `offset`. The current model comes first, then the user's favorites, then the others. Each model has:
+
+| Field | Meaning |
+|---|---|
+| `id` | Opaque. Pass it to `setModel`. |
+| `name`, `provider` | To display and group. `name` can be missing; show `id` then. |
+| `images` | The model reads images. |
+| `reasoning` | The model has reasoning levels. |
+| `context` | Context size in tokens, missing if unknown. |
+| `current` | The session uses it. |
+| `favorite` | The user picked it in the agent's own settings. |
+
+`query` keeps the models whose ID, name or provider contains every word of it, ignoring case. The search runs on the machine. `limit` is 100 when zero, 500 at most. Only models the agent can use now are listed. The core asks the agent on every call and keeps nothing offline. `models()` throws on failure: `machine_unreachable`, `capability_missing`, `session_unavailable`, `session_ended`, `command_timeout`, `result_unknown`. Example: [`models_page.json`](../mobile/testdata/models_page.json).
+
+### `change_result`
+
+Returned by `setModel` and `setReasoning`. `outcome` is `applied` or `refused`. `failure` is `unknown_model`, `model_unavailable` (the agent knows the model but has no credentials for it), `unknown_level`, `machine_unreachable`, `result_unknown`, and so on. The core neither queues nor resends a change. After `result_unknown`, read `model` and `reasoning` from the session.
+
+A change applies to this session only and leaves the user's default model alone. During a turn, the answer being written finishes with the old model, and the next request to a model in the same turn uses the new one. Changing the model can also reset the reasoning level to the user's default for that model. Examples: `mobile/testdata/change_*.json`.
 
 ### `pending_approval`
 

@@ -1,0 +1,1 @@
+{"type":"event","seq":39,"event":{"kind":"session_updated","model":"acme/large","reasoning":{"level":"medium","levels":["off","medium","high"]},"capabilities":["models","reasoning","images"],"origin":{"kind":"client","command_id":"cmd-11","client":"Pixel"}}}

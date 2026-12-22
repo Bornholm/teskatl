@@ -146,6 +146,17 @@ var samples = []struct {
 		State: StateRunning, TurnID: "t1", StartedAt: t0, LastActivity: t0, FirstSeq: 1, LastSeq: 9,
 		Questions: []Questionnaire{sampleQuestionnaire}, Tasks: &TaskList{Items: []Task{{ID: "1", Title: "Lire le code", Status: TaskPending}}},
 	}}}},
+	{"list_models", &ListModels{ID: "r14", SessionID: "a1b2c3d4e5f6", Query: "sonnet", Offset: 100, Limit: 50}},
+	{"list_models_adapter", &ListModels{ID: "d1"}},
+	{"models", &Models{ID: "r14", Total: 2, Models: []ModelInfo{
+		{ID: "acme/large", Name: "Large", Provider: "acme", Images: true, Reasoning: true, Context: 200000, Current: true, Favorite: true},
+		{ID: "acme/small", Name: "Small", Provider: "acme", Context: 32000},
+	}}},
+	{"set_model", &SetModel{CommandID: "cmd-11", SessionID: "a1b2c3d4e5f6", Model: "acme/small"}},
+	{"set_reasoning", &SetReasoning{CommandID: "cmd-12", Level: "high", Origin: &Origin{Kind: OriginClient, Client: "Pixel"}}},
+	{"event_model_changed", &EventMsg{Seq: 39, Event: Event{Kind: EventSessionUpdated, Model: "acme/large", Reasoning: &Reasoning{Level: "medium", Levels: []string{"off", "medium", "high"}},
+		Capabilities: []string{CapModels, CapReasoning, CapImages}, Origin: &Origin{Kind: OriginClient, Client: "Pixel", CommandID: "cmd-11"}}}},
+	{"command_ack_model_unavailable", &CommandAck{CommandID: "cmd-11", Status: AckRejected, Code: CodeModelUnavailable, Message: "pas d'authentification pour acme"}},
 	{"file_announce", &FileAnnounce{ID: "r8", SessionID: "a1b2c3d4e5f6", File: FileInfo{
 		Name: "capture.png", Size: 48213, MimeType: "image/png", Direction: DirectionToAgent,
 		SHA256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
@@ -371,5 +382,14 @@ func TestQuestionnaireCheck(t *testing.T) {
 	}
 	if q.Check(ok, true) == nil {
 		t.Error("refus avec des réponses accepté")
+	}
+}
+
+func TestModelMatches(t *testing.T) {
+	m := ModelInfo{ID: "acme/large-4", Name: "Grand Modèle", Provider: "acme"}
+	for q, want := range map[string]bool{"": true, "LARGE": true, "acme modèle": true, "acme petit": false} {
+		if m.Matches(q) != want {
+			t.Errorf("%q : %v", q, !want)
+		}
 	}
 }

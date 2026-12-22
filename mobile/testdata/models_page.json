@@ -1,0 +1,22 @@
+{
+  "models": [
+    {
+      "id": "acme/large",
+      "name": "Large",
+      "provider": "acme",
+      "images": true,
+      "reasoning": true,
+      "context": 200000,
+      "current": true,
+      "favorite": true
+    },
+    {
+      "id": "acme/small",
+      "name": "Small",
+      "provider": "acme",
+      "context": 32000
+    }
+  ],
+  "total": 2,
+  "offset": 0
+}

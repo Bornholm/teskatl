@@ -78,6 +78,9 @@ for m in \
 	'java.lang.String replyApproval(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception' \
 	'java.lang.String interrupt(java.lang.String, java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception' \
 	'java.lang.String answerQuestions(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception' \
+	'java.lang.String models(java.lang.String, java.lang.String, java.lang.String, long, long) throws java.lang.Exception' \
+	'java.lang.String setModel(java.lang.String, java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception' \
+	'java.lang.String setReasoning(java.lang.String, java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception' \
 	'java.lang.String interrupting(java.lang.String, java.lang.String) throws java.lang.Exception' \
 	'java.lang.String storageUsage() throws java.lang.Exception' \
 	'void purgeMachineHistory(java.lang.String) throws java.lang.Exception' \

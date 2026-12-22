@@ -1,0 +1,1 @@
+{"type":"command_ack","command_id":"cmd-11","status":"rejected","code":"model_unavailable","message":"pas d'authentification pour acme"}

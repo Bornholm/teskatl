@@ -625,3 +625,81 @@ func (c *Core) AnswerQuestions(machineID, sessionID, questionnaireID, answerJSON
 	}
 	return mustJSON(questionResult{Outcome: QuestionFailed, Failure: &failure{Code: ack.Code, Message: ack.Message}}), nil
 }
+
+// Models rend une page des modèles utilisables dans une session
+// (models_page) : le modèle courant, puis ceux que la personne a retenus,
+// puis les autres. query garde ceux dont l'identifiant, le nom ou le
+// fournisseur contient chacun de ses mots ; limit vaut 100 si elle est nulle,
+// 500 au plus. La liste vient de l'agent à chaque appel : elle n'est pas
+// gardée hors ligne. Un échec lève une erreur (machine_unreachable,
+// capability_missing, session_unavailable, command_timeout...).
+func (c *Core) Models(machineID, sessionID, query string, offset, limit int64) (string, error) {
+	ml, err := c.linkOf(machineID)
+	if err != nil {
+		return "", err
+	}
+	if sessionID == "" || offset < 0 || limit < 0 {
+		return "", errorf(CodeBadRequest, "session manquante ou page invalide")
+	}
+	if limit > proto.MaxModelsLimit {
+		limit = proto.MaxModelsLimit
+	}
+	ctx, cancel := context.WithTimeout(ml.ctx, 30*time.Second)
+	defer cancel()
+	m, err := ml.link.Models(ctx, proto.ListModels{SessionID: sessionID, Query: query, Offset: int(offset), Limit: int(limit)})
+	if err != nil {
+		f := remoteFailure(err)
+		return "", errorf(f.Code, "%s", f.Message)
+	}
+	page := modelsPage{Models: m.Models, Total: m.Total, Offset: m.Offset}
+	if page.Models == nil {
+		page.Models = []proto.ModelInfo{}
+	}
+	return mustJSON(page), nil
+}
+
+// SetModel change le modèle d'une session (change_result) ; modelID est un
+// identifiant rendu par Models. Le changement ne vaut que pour la session.
+// Pendant un tour, la réponse en cours finit avec l'ancien modèle. Comme une
+// décision, la commande n'est jamais mise en file ni renvoyée : hors
+// connexion, l'issue est refused (machine_unreachable) ; une coupure avant
+// l'accusé donne refused (result_unknown), et la session dit alors le modèle
+// en vigueur.
+func (c *Core) SetModel(machineID, sessionID, modelID, commandID string) (string, error) {
+	return c.change(machineID, sessionID, modelID, commandID, func(ctx context.Context, ml *machineLink, id string) (proto.CommandAck, error) {
+		return ml.link.SetModel(ctx, proto.SetModel{CommandID: id, SessionID: sessionID, Model: modelID})
+	})
+}
+
+// SetReasoning change le niveau de raisonnement d'une session
+// (change_result), aux mêmes conditions que SetModel. level est l'une des
+// valeurs de session.reasoning.levels.
+func (c *Core) SetReasoning(machineID, sessionID, level, commandID string) (string, error) {
+	return c.change(machineID, sessionID, level, commandID, func(ctx context.Context, ml *machineLink, id string) (proto.CommandAck, error) {
+		return ml.link.SetReasoning(ctx, proto.SetReasoning{CommandID: id, SessionID: sessionID, Level: level})
+	})
+}
+
+func (c *Core) change(machineID, sessionID, value, commandID string, send func(context.Context, *machineLink, string) (proto.CommandAck, error)) (string, error) {
+	ml, err := c.linkOf(machineID)
+	if err != nil {
+		return "", err
+	}
+	if sessionID == "" || value == "" {
+		return "", errorf(CodeBadRequest, "session ou valeur manquante")
+	}
+	if commandID == "" {
+		commandID = NewCommandID()
+	}
+	ctx, cancel := context.WithTimeout(ml.ctx, 30*time.Second)
+	defer cancel()
+	ack, err := send(ctx, ml, commandID)
+	if err != nil {
+		return mustJSON(changeResult{Outcome: ChangeRefused, Failure: remoteFailure(err)}), nil
+	}
+	if ack.Status != proto.AckAccepted {
+		return mustJSON(changeResult{Outcome: ChangeRefused, Failure: &failure{Code: ack.Code, Message: ack.Message}}), nil
+	}
+	ml.poke()
+	return mustJSON(changeResult{Outcome: ChangeApplied}), nil
+}

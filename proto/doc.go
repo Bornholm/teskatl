@@ -120,6 +120,19 @@
 // fin de la session. Le dialogue local qui montre un questionnaire n'est pas
 // signalé en plus par local_prompt_opened.
 //
+// # Modèle
+//
+// Une session qui déclare la capacité "models" donne ses modèles à la demande
+// ("list_models", réponse "models", ou "error"), jamais dans "hello" ni dans
+// le journal : la liste peut être longue. Un client change le modèle par
+// "set_model", et le niveau de raisonnement par "set_reasoning" si la session
+// déclare "reasoning" et porte SessionInfo.Reasoning. Ces commandes ne valent
+// que pour la session et ne sont jamais rejouées après une coupure.
+//
+// Tout changement, venu d'un client ou de l'interface locale, est publié par
+// session_updated avec son origine. Une capacité qui dépend du modèle, comme
+// "images", y change aussi : l'événement porte alors toutes les capacités.
+//
 // # Tâches
 //
 // Un agent qui tient une liste de tâches la publie en entier par
@@ -190,7 +203,8 @@
 // reprend : "get_status", "list_sessions", "subscribe", "unsubscribe", et
 // pour les fichiers "file_announce", "file_write", "file_read", "list_files". Il
 // envoie aussi des commandes visant une session ("prompt", "approval_reply",
-// "cancel", "question_reply"), que le démon accuse par "command_ack" : reçue, puis acceptée
+// "cancel", "question_reply", "set_model",
+// "set_reasoning"), que le démon accuse par "command_ack" : reçue, puis acceptée
 // par l'agent ou rejetée.
 // Un abonnement reçoit des "record" : un événement de session avec son numéro
 // de séquence, croissant et sans réutilisation dans la session, y compris
