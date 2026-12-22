@@ -87,36 +87,50 @@ func runInit(args []string) int {
 		f := false
 		cfg.MDNS = &f
 	}
-	for _, list := range []struct {
-		what  string
-		addrs []string
-	}{{"relais", cfg.Relays}, {"rendez-vous", cfg.Rendezvous}} {
-		if _, err := libp2p.PeerInfos(list.addrs); err != nil {
-			fmt.Fprintf(os.Stderr, "teskatl : %s : %v (attendu : multiaddr terminée par /p2p/<id>)\n", list.what, err)
+	lists := []addrList{{what: "relais", addrs: cfg.Relays}, {what: "rendez-vous", addrs: cfg.Rendezvous}}
+	for _, l := range lists {
+		if err := checkAddrs(l.what, l.addrs); err != nil {
+			fmt.Fprintf(os.Stderr, "teskatl : %v\n", err)
 			return exitUsage
 		}
 	}
-	for _, list := range []struct {
-		what  string
-		addrs []string
-	}{{"relais", cfg.Relays}, {"rendez-vous", cfg.Rendezvous}} {
-		for _, a := range list.addrs {
-			if why := remote.PhoneUnreachable(a); why != "" {
-				fmt.Fprintf(os.Stderr, "attention : %s %s : %s, injoignable depuis un téléphone ; il ne sera pas donné aux appareils\n", list.what, a, why)
-			}
+	for _, l := range lists {
+		for _, a := range l.addrs {
+			warnUnreachable(l.what, a)
 		}
 	}
-	if err := writeConfig(path, cfg); err != nil {
+	if err := writeJSONFile(path, cfg); err != nil {
 		return fail(err)
 	}
 	fmt.Printf("Configuration écrite : %s\n", path)
 	printConfig(os.Stdout, cfg, host)
 	fmt.Println()
-	fmt.Println("Le démon la lit à son démarrage. Pour l'appliquer :")
-	fmt.Println("  systemctl --user restart teskatl   (service systemd)")
-	fmt.Println("  ou arrêter puis relancer teskatl daemon")
-	fmt.Println("Puis vérifier : teskatl doctor")
+	printApply(os.Stdout)
 	return exitOK
+}
+
+// printApply dit comment faire lire la configuration au démon.
+func printApply(w io.Writer) {
+	fmt.Fprintln(w, "Le démon la lit à son démarrage. Pour l'appliquer :")
+	fmt.Fprintln(w, "  systemctl --user restart teskatl   (service systemd)")
+	fmt.Fprintln(w, "  ou arrêter puis relancer teskatl daemon")
+	fmt.Fprintln(w, "Puis vérifier : teskatl doctor")
+}
+
+// checkAddrs refuse une adresse qui n'est pas une multiaddr terminée par
+// /p2p/<id>.
+func checkAddrs(what string, addrs []string) error {
+	if _, err := libp2p.PeerInfos(addrs); err != nil {
+		return fmt.Errorf("%s : %w (attendu : multiaddr terminée par /p2p/<id>)", what, err)
+	}
+	return nil
+}
+
+// warnUnreachable signale une adresse qu'un téléphone ne peut pas joindre.
+func warnUnreachable(what, addr string) {
+	if why := remote.PhoneUnreachable(addr); why != "" {
+		fmt.Fprintf(os.Stderr, "attention : %s %s : %s, injoignable depuis un téléphone ; il ne sera pas donné aux appareils\n", what, addr, why)
+	}
 }
 
 // printConfig résume une configuration.
@@ -143,21 +157,41 @@ func listOrNone(l []string) string {
 	return strings.Join(l, ", ")
 }
 
-// writeConfig écrit la configuration, lisible du seul utilisateur, par
-// renommage : un démon qui démarre ne lit jamais un fichier à moitié écrit.
-func writeConfig(path string, cfg daemonConfig) error {
+// writeJSONFile écrit la configuration par renommage : un démon qui démarre
+// ne lit jamais un fichier à moitié écrit. Un nouveau fichier n'est lisible
+// que de l'utilisateur ; un fichier existant garde ses droits.
+func writeJSONFile(path string, v any) error {
+	path = configFileTarget(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(cfg, "", "  ")
+	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+	mode := os.FileMode(0o600)
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	defer os.Remove(f.Name()) // sans effet après le renommage
+	_, err = f.Write(append(b, '\n'))
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // prompt pose une question ; une réponse vide garde def.
@@ -354,7 +388,7 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 	case public > 0:
 		c.ok("adresse publique annoncée : joignable hors du réseau local si le pare-feu l'autorise")
 	case len(r.Relays) == 0:
-		c.warn("configurer un relais et un rendez-vous : teskatl init --relay <multiaddr> --rendezvous <multiaddr>", "joignable seulement sur le réseau local : ni relais ni adresse publique")
+		c.warn("configurer un relais et un rendez-vous : teskatl relay add <multiaddr>", "joignable seulement sur le réseau local : ni relais ni adresse publique")
 	default:
 		c.warn("attendre la réservation, ou vérifier le relais ci-dessous", "aucun circuit de relais annoncé pour l'instant")
 	}
@@ -369,7 +403,7 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 		}
 	}
 	if len(r.Rendezvous) == 0 && len(r.Relays) > 0 {
-		c.warn("ajouter un rendez-vous (teskatl init --rendezvous), sinon un téléphone hors du réseau local ne retrouve pas une machine qui change d'adresse", "aucun rendez-vous")
+		c.warn("ajouter un rendez-vous (teskatl relay add --rendezvous-only), sinon un téléphone hors du réseau local ne retrouve pas une machine qui change d'adresse", "aucun rendez-vous")
 	}
 	for _, rs := range r.RendezvousStatus {
 		switch {

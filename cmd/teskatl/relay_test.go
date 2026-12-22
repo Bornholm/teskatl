@@ -1,0 +1,272 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/bornholm/teskatl/internal/p2p/relayserver"
+)
+
+const (
+	peerA = "12D3KooWBysjcDyzknsx8AxBhxnngJCk5hPvSCMxnx7BKNbyevrK"
+	peerB = "12D3KooWKWp3TjCyKGvTTvPCoFeuzK2zNe5n1d31c8CU4hMkCB9F"
+	addrA = "/dns4/a.example.org/udp/4002/quic-v1/p2p/" + peerA
+	tcpA  = "/dns4/a.example.org/tcp/4002/p2p/" + peerA
+	addrB = "/dns4/b.example.org/udp/4002/quic-v1/p2p/" + peerB
+)
+
+// relayCLI est une machine de test : état, configuration et socket
+// temporaires, commandes lancées dans un processus à part.
+type relayCLI struct {
+	dir, config, socket string
+}
+
+func newRelayCLI(t *testing.T) *relayCLI {
+	t.Helper()
+	// Un chemin de socket est court : pas t.TempDir.
+	dir, err := os.MkdirTemp("", "tk-relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return &relayCLI{dir: dir, config: filepath.Join(dir, "config.json"), socket: filepath.Join(dir, "d.sock")}
+}
+
+func (c *relayCLI) command(args ...string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), envRunCLI+"=1", "TESKATL_STATE="+filepath.Join(c.dir, "state.db"), "TESKATL_SOCKET="+c.socket,
+		"GORACE=atexit_sleep_ms=0") // sinon une seconde d'attente par commande avec -race
+	return cmd
+}
+
+// run rend la sortie, erreurs comprises, et vérifie le code.
+func (c *relayCLI) run(t *testing.T, want int, args ...string) string {
+	t.Helper()
+	cmd := c.command(args...)
+	out, _ := cmd.CombinedOutput()
+	if got := cmd.ProcessState.ExitCode(); got != want {
+		t.Fatalf("%v : code %d, attendu %d\n%s", args, got, want, out)
+	}
+	return string(out)
+}
+
+func (c *relayCLI) lists(t *testing.T) (relays, rendezvous []string) {
+	t.Helper()
+	r, v, _, err := readAddrLists(c.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.addrs, v.addrs
+}
+
+func contains(t *testing.T, out string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Fatalf("sortie sans %q :\n%s", w, out)
+		}
+	}
+}
+
+func TestRelayAdd(t *testing.T) {
+	c := newRelayCLI(t)
+	out := c.run(t, exitOK, "relay", "add", addrA)
+	contains(t, out, "Ajouté aux relais", "Ajouté aux rendez-vous", "systemctl --user restart teskatl")
+	if st, _ := os.Stat(c.config); st.Mode().Perm() != 0o600 {
+		t.Fatalf("droits : %v", st.Mode())
+	}
+	before, _ := os.ReadFile(c.config)
+	contains(t, c.run(t, exitOK, "relay", "add", addrA), "Déjà présent dans les relais", "Déjà présent dans les rendez-vous", "Configuration inchangée")
+	if after, _ := os.ReadFile(c.config); !bytes.Equal(before, after) {
+		t.Fatalf("fichier modifié : %s", after)
+	}
+	// Une adresse invalide parmi plusieurs : rien n'est écrit.
+	for _, bad := range []string{"none", "/ip4/192.0.2.1/tcp/4002", "/ip4/x"} {
+		contains(t, c.run(t, exitUsage, "relay", "add", addrB, bad), "rien n'a été écrit")
+	}
+	if after, _ := os.ReadFile(c.config); !bytes.Equal(before, after) {
+		t.Fatalf("fichier modifié : %s", after)
+	}
+	// Une seule liste, l'option étant après l'adresse ; doublon dans la commande.
+	c.run(t, exitOK, "relay", "add", addrB, addrB, "--rendezvous-only")
+	relays, rendezvous := c.lists(t)
+	if !slices.Equal(relays, []string{addrA}) || !slices.Equal(rendezvous, []string{addrA, addrB}) {
+		t.Fatalf("%v %v", relays, rendezvous)
+	}
+	c.run(t, exitUsage, "relay", "add", addrB, "--rendezvous-only", "--relay-only")
+	c.run(t, exitUsage, "relay", "add")
+	contains(t, c.run(t, exitOK, "relay", "add", "/ip4/127.0.0.1/tcp/4002/p2p/"+peerB), "injoignable depuis un téléphone")
+}
+
+func TestRelayRemove(t *testing.T) {
+	c := newRelayCLI(t)
+	c.run(t, exitOK, "relay", "add", addrA, tcpA, addrB)
+	before, _ := os.ReadFile(c.config)
+	for ref, want := range map[string]string{
+		"12D3KooW":       "ambigu",
+		"12D3KooWzzzz":   "introuvable",
+		peerA[:3]:        "trop court",
+		"/ip4/192.0.2.9": "introuvable",
+	} {
+		// addrB, valide, ne doit pas partir non plus.
+		contains(t, c.run(t, exitFailure, "relay", "remove", addrB, ref), want, "rien n'a été écrit")
+	}
+	if after, _ := os.ReadFile(c.config); !bytes.Equal(before, after) {
+		t.Fatalf("fichier modifié : %s", after)
+	}
+	// Une adresse d'un pair qui en garde une autre : rien n'est perdu.
+	if out := c.run(t, exitOK, "relay", "remove", tcpA); strings.Contains(out, "attention") {
+		t.Fatalf("avertissement inutile :\n%s", out)
+	}
+	c.run(t, exitOK, "relay", "add", tcpA)
+	// Id abrégé : toutes ses adresses, dans les deux listes.
+	out := c.run(t, exitOK, "relay", "remove", peerA[len(peerA)-6:])
+	contains(t, out, "prochaine connexion")
+	if strings.Contains(out, "dernier relais") {
+		t.Fatalf("il reste un relais :\n%s", out)
+	}
+	relays, rendezvous := c.lists(t)
+	if !slices.Equal(relays, []string{addrB}) || !slices.Equal(rendezvous, []string{addrB}) {
+		t.Fatalf("%v %v", relays, rendezvous)
+	}
+	contains(t, c.run(t, exitOK, "relay", "remove", "--relay-only", peerB), "dernier relais")
+	if relays, rendezvous = c.lists(t); len(relays) != 0 || len(rendezvous) != 1 {
+		t.Fatalf("%v %v", relays, rendezvous)
+	}
+}
+
+// L'écriture garde les autres réglages, les champs inconnus, les droits du
+// fichier et le lien symbolique qui y mène.
+func TestRelayKeepsTheRestOfTheFile(t *testing.T) {
+	c := newRelayCLI(t)
+	target := filepath.Join(c.dir, "dotfiles.json")
+	if err := os.WriteFile(target, []byte(`{"name":"poste","mdns":false,"Relays":["`+addrA+`"],"futur":{"x":12345678901234567890}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, c.config); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, c.run(t, exitOK, "relay", "add", addrB), "le démon refusera ce fichier")
+	if st, _ := os.Lstat(c.config); st.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("lien symbolique remplacé")
+	}
+	if st, _ := os.Stat(target); st.Mode().Perm() != 0o640 {
+		t.Fatalf("droits : %v", st.Mode())
+	}
+	b, _ := os.ReadFile(target)
+	contains(t, string(b), `"poste"`, `"mdns": false`, "12345678901234567890")
+	if relays, _ := c.lists(t); !slices.Equal(relays, []string{addrA, addrB}) || strings.Contains(string(b), "Relays") {
+		t.Fatalf("%s", b)
+	}
+	if left, _ := filepath.Glob(filepath.Join(c.dir, "*.tmp")); len(left) != 0 {
+		t.Fatalf("fichiers temporaires : %v", left)
+	}
+}
+
+func TestOverridesIn(t *testing.T) {
+	for _, tc := range []struct {
+		argv, want string
+	}{
+		{"teskatl daemon --no-mdns", ""},
+		{"teskatl daemon --relay x -relay y", "--relay"},
+		{"teskatl daemon -rendezvous=x --relay=y", "--rendezvous --relay"},
+		{"teskatl relay --relay x", ""},
+	} {
+		if got := strings.Join(overridesIn(strings.Fields(tc.argv)), " "); got != tc.want {
+			t.Errorf("%s : %q", tc.argv, got)
+		}
+	}
+}
+
+// Un vrai démon et un vrai relais : configuration écrite mais pas encore
+// appliquée, puis appliquée au redémarrage, options du démon qui
+// l'emportent, et retrait.
+func TestRelayWithDaemon(t *testing.T) {
+	hub, err := relayserver.Start(relayserver.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, Limits: relayserver.DefaultLimits()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	addr := hub.Addrs()[0]
+	c := newRelayCLI(t)
+
+	start := func(extra ...string) (stop func()) {
+		t.Helper()
+		cmd := c.command(append([]string{"daemon", "--no-mdns", "--listen", "/ip4/127.0.0.1/tcp/0"}, extra...)...)
+		var logs bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &logs, &logs
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		stopped := false
+		stop = func() {
+			if !stopped {
+				stopped = true
+				cmd.Process.Signal(syscall.SIGTERM)
+				cmd.Wait()
+			}
+		}
+		t.Cleanup(stop)
+		for deadline := time.Now().Add(15 * time.Second); !list(t, c).DaemonRunning; time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				stop()
+				t.Fatalf("démon non démarré :\n%s", logs.String())
+			}
+		}
+		return stop
+	}
+
+	contains(t, c.run(t, exitOK, "relay", "list"), "démon ne répond pas", "aucun")
+	stop := start()
+	c.run(t, exitOK, "relay", "add", addr)
+	contains(t, c.run(t, exitOK, "relay", "list"), "pas encore appliqué par le démon", "systemctl --user restart teskatl")
+	contains(t, c.run(t, exitOK, "relay", "add", addr), "Déjà présent", "ne l'applique pas encore")
+	if l := list(t, c); !l.Pending || l.Relays[0].Active || !l.Relays[0].Configured || l.Relays[0].PeerID != hub.ID() {
+		t.Fatalf("%+v", l)
+	}
+	stop()
+
+	stop = start()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		// Sur la boucle locale, libp2p n'annonce pas de circuit : Reserved
+		// reste faux, la connexion suffit.
+		l := list(t, c)
+		r, v := l.Relays[0], l.Rendezvous[0]
+		if !l.Pending && r.Relay != nil && r.Relay.Connected && v.Registration != nil && v.Registration.Registered {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("relais non utilisé : %+v", l)
+		}
+	}
+	contains(t, c.run(t, exitOK, "relay", "remove", hub.ID()[len(hub.ID())-8:]), "dernier relais", "systemctl --user restart teskatl")
+	contains(t, c.run(t, exitOK, "relay", "list"), "absent du fichier, encore utilisé par le démon", "pas encore appliquée")
+	stop()
+
+	stop = start("--relay", addr)
+	defer stop()
+	contains(t, c.run(t, exitOK, "relay", "list"), "lancé avec --relay, qui l'emporte sur le fichier")
+	if l := list(t, c); !slices.Equal(l.Overrides, []string{"--relay"}) {
+		t.Fatalf("%+v", l)
+	}
+}
+
+func list(t *testing.T, c *relayCLI) relayListing {
+	t.Helper()
+	var l relayListing
+	if out := c.run(t, exitOK, "relay", "list", "--json"); json.Unmarshal([]byte(out), &l) != nil {
+		t.Fatalf("JSON illisible :\n%s", out)
+	}
+	return l
+}

@@ -77,14 +77,7 @@ func printRemoteStatus(r *proto.RemoteStatus) {
 		if i > 0 {
 			label = "            "
 		}
-		state := "injoignable"
-		switch {
-		case rs.Reserved:
-			state = "circuit réservé"
-		case rs.Connected:
-			state = "connecté, sans circuit annoncé"
-		}
-		fmt.Printf("%s %s (%s)\n", label, rs.Addr, state)
+		fmt.Printf("%s %s (%s)\n", label, rs.Addr, relayState(rs))
 	}
 	if len(r.Rendezvous) == 0 {
 		fmt.Println("Rendez-vous: aucun configuré (--rendezvous)")
@@ -103,6 +96,17 @@ func printRemoteStatus(r *proto.RemoteStatus) {
 	for _, d := range r.Connected {
 		fmt.Printf("             %s (%s), %s\n", d.Name, d.ID, deviceState(d))
 	}
+}
+
+// relayState décrit la réservation chez un relais.
+func relayState(rs proto.RelayStatus) string {
+	switch {
+	case rs.Reserved:
+		return "circuit réservé"
+	case rs.Connected:
+		return "connecté, sans circuit annoncé"
+	}
+	return "injoignable"
 }
 
 // rendezvousState décrit l'inscription à un rendez-vous.

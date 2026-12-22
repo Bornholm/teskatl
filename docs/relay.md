@@ -21,17 +21,39 @@ The firewall must let the port through in UDP (QUIC) and in TCP.
 
 ## Pointing machines at it
 
-At startup the relay logs its full addresses, ending in `/p2p/<identity>`. Pick one and give it to both `teskatl init` options. You can replace `/ip4/<address>` with `/dns4/<name>`:
+At startup the relay logs its full addresses, ending in `/p2p/<identity>`. Pick one and give it to `teskatl relay add`, which uses it as relay and rendezvous server. You can replace `/ip4/<address>` with `/dns4/<name>`:
 
 ```sh
-teskatl init --yes \
-  --relay /dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW... \
-  --rendezvous /dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW...
+teskatl relay add /dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW...
 systemctl --user restart teskatl
 teskatl doctor
 ```
 
 `teskatl doctor` should report a reserved circuit on the relay and a successful rendezvous registration.
+
+## Replacing a relay
+
+A phone learns the machine's relays at pairing and each time it connects. A phone that only knows the old relay cannot find the machine from outside the local network once the machine has left that relay. Keep both for a while:
+
+1. Add the new relay and restart the daemon.
+
+   ```sh
+   teskatl relay add /dns4/new.example.org/udp/4002/quic-v1/p2p/12D3KooW...
+   systemctl --user restart teskatl
+   teskatl relay list
+   ```
+
+2. Open the app on each phone and let it connect to the machine. It can go through the old relay. `teskatl devices list` shows when each phone last connected.
+3. Remove the old relay, by address or peer ID, and restart the daemon again.
+
+   ```sh
+   teskatl relay remove <old address or peer ID>
+   systemctl --user restart teskatl
+   ```
+
+A phone that missed step 2 has to connect once on the same local network as the machine. It gets the new relay then, without pairing again.
+
+If you are only moving the relay to another server, there is nothing to change on the machines. Copy `identity.key` to the new server, keep the port, and point the same DNS name at it. This needs addresses in `/dns4/<name>` form.
 
 ## As a system service
 
@@ -39,7 +61,7 @@ teskatl doctor
 sudo make install-relay            # /usr/local/bin/teskatl-relay and /etc/systemd/system/teskatl-relay.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now teskatl-relay
-journalctl -u teskatl-relay        # addresses to give to teskatl init
+journalctl -u teskatl-relay        # addresses to give to teskatl relay add
 ```
 
 `RELAY_BINDIR` changes the binary location and the unit's `ExecStart` follows. `make uninstall-relay` removes both files. The unit runs the relay as a dynamic user with its identity in `/var/lib/teskatl-relay`, and most of the filesystem read-only.

@@ -40,6 +40,7 @@ func init() {
 	commands = []command{
 		{name: "daemon", summary: "démarre le démon au premier plan", run: runDaemon},
 		{name: "init", summary: "écrit la configuration du démon : nom, relais, rendez-vous", run: runInit},
+		{name: "relay", summary: "liste, ajoute ou retire des relais et des rendez-vous", run: runRelay},
 		{name: "doctor", summary: "vérifie le démon, l'accès distant, les relais et les appareils", run: runDoctor},
 		{name: "status", summary: "affiche l'état du démon", run: runStatus},
 		{name: "sessions", summary: "liste les sessions, avec leur agent et leur état", run: runSessions},

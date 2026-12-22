@@ -23,11 +23,13 @@ Configuration écrite : /home/user/.local/state/teskatl/config.json
 
 The daemon reads the file at startup only. After a change, run `systemctl --user restart teskatl` (or restart `teskatl daemon`), then `teskatl doctor`.
 
+To change one relay without retyping the list, use [`teskatl relay add` and `teskatl relay remove`](cli.md#managing-relays). They keep every other field of the file, including fields this version does not know.
+
 ## Reaching the machine
 
 On the same local network as the phone, nothing is needed. The machine announces itself over mDNS.
 
-From another network, the machine needs a Circuit v2 relay and a rendezvous server. Teskatl ships with neither configured. `teskatl-relay` provides both at one address; see [relay.md](relay.md) to host one. Give the same address to `--relay` and `--rendezvous`.
+From another network, the machine needs a Circuit v2 relay and a rendezvous server. Teskatl ships with neither configured. `teskatl-relay` provides both at one address; see [relay.md](relay.md) to host one. `teskatl relay add` gives its address to both lists.
 
 - The relay lets the phone reach the machine when no direct path exists. The daemon reserves a circuit on it and advertises the relayed address.
 - The rendezvous server lets a phone find the machine by its pairing code alone, and find it again after its address changes.
