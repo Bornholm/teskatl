@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -63,6 +63,20 @@ describe("placeInInbox", () => {
 		const elsewhere = tmp("tk-else-");
 		symlinkSync(elsewhere, join(cwd, ".teskatl"));
 		await assert.rejects(placeInInbox(cwd, stored("x", "x.txt")), (e: FileError) => e.code === "path_refused");
+		assert.deepEqual(readdirSync(elsewhere), []);
+	});
+});
+
+describe("placeInInbox et liens", () => {
+	it("refuse une boîte de réception remplacée par un lien pendant le dépôt", async () => {
+		const cwd = tmp("tk-cwd-");
+		const elsewhere = tmp("tk-else-");
+		const swap = () => {
+			const inbox = join(cwd, ".teskatl", "inbox");
+			renameSync(inbox, inbox + "-old");
+			symlinkSync(elsewhere, inbox);
+		};
+		await assert.rejects(placeInInbox(cwd, stored("x", "x.txt"), { beforeLink: swap }), (e: FileError) => e.code === "path_refused");
 		assert.deepEqual(readdirSync(elsewhere), []);
 	});
 });

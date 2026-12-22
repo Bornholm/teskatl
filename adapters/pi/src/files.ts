@@ -86,14 +86,25 @@ export async function sha256File(path: string, signal?: AbortSignal): Promise<{ 
 }
 
 /** Crée un répertoire s'il manque ; refuse un lien symbolique ou autre chose qu'un répertoire. */
-async function ensureRealDir(dir: string): Promise<void> {
+async function ensureRealDir(dir: string): Promise<{ dev: number; ino: number }> {
 	try {
 		await mkdir(dir, { mode: 0o700 });
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
 	}
+	return realDir(dir);
+}
+
+async function realDir(dir: string): Promise<{ dev: number; ino: number }> {
 	const st = await lstat(dir);
 	if (st.isSymbolicLink() || !st.isDirectory()) throw new FileError(Codes.pathRefused, `${dir} n'est pas un répertoire ordinaire`);
+	return { dev: st.dev, ino: st.ino };
+}
+
+// Le répertoire est-il toujours celui contrôlé, et pas un lien ?
+async function sameDir(dir: string, was: { dev: number; ino: number }): Promise<void> {
+	const now = await realDir(dir);
+	if (now.dev !== was.dev || now.ino !== was.ino) throw new FileError(Codes.pathRefused, `${dir} a changé pendant le dépôt`);
 }
 
 /** Fichier déposé dans la boîte de réception. */
@@ -111,26 +122,33 @@ export interface Placed {
  * caché, vérifiée (taille, empreinte), puis liée sous son nom : l'agent ne
  * voit jamais de fichier partiel. Le répertoire .teskatl reçoit un
  * .gitignore qui l'exclut du dépôt.
+ *
+ * Node n'offre pas d'appels relatifs à un descripteur (linkat) : .teskatl
+ * et la boîte de réception sont contrôlés de nouveau juste avant le dépôt
+ * (même répertoire, pas un lien), et le dépôt vérifié après (le fichier
+ * lié est la copie, sous le répertoire attendu). Le dépôt ne remplace
+ * jamais un fichier présent, même ailleurs.
  */
-export async function placeInInbox(cwd: string, f: FileInfo): Promise<Placed> {
+export async function placeInInbox(cwd: string, f: FileInfo, hooks: { beforeLink?: () => void } = {}): Promise<Placed> {
 	if (!isAbsolute(cwd)) throw new FileError(Codes.pathRefused, `répertoire de travail relatif : ${cwd}`);
 	if (!f.path) throw new FileError(Codes.unknownFile, "pièce jointe sans chemin local");
 	const root = await realpath(cwd);
 	const dot = join(root, DOT_DIR);
-	await ensureRealDir(dot);
+	const dotId = await ensureRealDir(dot);
 	try {
 		await writeFile(join(dot, ".gitignore"), "# Fichiers reçus par Teskatl : hors du dépôt.\n*\n", { flag: "wx", mode: 0o644 });
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
 	}
 	const inbox = join(dot, INBOX_DIR);
-	await ensureRealDir(inbox);
+	const inboxId = await ensureRealDir(inbox);
 
 	const tmp = join(dot, `.incoming-${randomBytes(6).toString("hex")}`);
 	try {
 		const h = createHash("sha256");
 		let size = 0;
 		const out = await open(tmp, "wx", 0o600);
+		const copy = await out.stat();
 		try {
 			for await (const chunk of createReadStream(f.path)) {
 				h.update(chunk as Buffer);
@@ -152,11 +170,21 @@ export async function placeInInbox(cwd: string, f: FileInfo): Promise<Placed> {
 			const final = join(inbox, candidate);
 			// Le nom assaini n'a pas de séparateur ; le contrôle reste.
 			if (dirname(final) !== inbox) throw new FileError(Codes.pathRefused, `nom hors de la boîte de réception : ${candidate}`);
+			hooks.beforeLink?.();
+			await sameDir(dot, dotId);
+			await sameDir(inbox, inboxId);
 			try {
 				await link(tmp, final);
 			} catch (err) {
 				if ((err as NodeJS.ErrnoException).code === "EEXIST") continue;
 				throw err;
+			}
+			const landed = await lstat(final).catch(() => undefined);
+			const ours = landed !== undefined && landed.ino === copy.ino && landed.dev === copy.dev;
+			if (!ours || (await realpath(dirname(final))) !== inbox) {
+				// Retirée seulement si c'est bien la copie, mal placée.
+				if (ours) await rm(final, { force: true }).catch(() => {});
+				throw new FileError(Codes.pathRefused, `${final} : boîte de réception changée pendant le dépôt`);
 			}
 			return { rel: relative(root, final), abs: final, file: f };
 		}
