@@ -425,4 +425,27 @@
         <item quantity="one">%1$d fichier n\'a pas pu être lu.</item>
         <item quantity="other">%1$d fichiers n\'ont pas pu être lus.</item>
     </plurals>
+    <string name="failure_unauthorized">La machine refuse ce téléphone. Un nouvel appairage est nécessaire.</string>
+    <string name="failure_approval_resolved">La demande est déjà tranchée.</string>
+    <string name="failure_cursor_expired">Une partie de l\'historique n\'est plus conservée par la machine.</string>
+    <string name="failure_pairing_busy">La machine a déjà un appairage en cours avec un autre appareil.</string>
+    <string name="failure_result_unknown">La connexion a été perdue avant la réponse de la machine. L\'action a pu être prise en compte.</string>
+    <string name="failure_unknown_machine">Cette machine n\'est plus appairée.</string>
+    <string name="failure_not_supported">Cette fonction n\'est pas encore prise en charge.</string>
+    <string name="failure_closed">L\'application doit être relancée.</string>
+    <string name="failure_unknown_command">Cette instruction n\'existe plus sur le téléphone.</string>
+    <string name="failure_command_in_flight">L\'instruction est en cours de transmission : attendez son issue.</string>
+    <string name="failure_storage">L\'historique local est illisible ou ne peut pas être écrit.</string>
+    <string name="failure_bad_code">Ce n\'est pas un code d\'appairage Teskatl valide.</string>
+    <string name="failure_machine_not_found">Aucune machine ne s\'annonce sous ce code. Vérifiez que teskatl pair est lancé et que le téléphone a accès au réseau.</string>
+    <string name="failure_pairing_refused">La machine a refusé l\'appairage.</string>
+    <string name="failure_pairing_failed">L\'échange d\'appairage a échoué. Réessayez.</string>
+    <string name="pairing_error_title">Appairage impossible</string>
+    <string name="share_unsupported">L\'envoi de fichiers n\'est pas encore pris en charge : ces fichiers ne peuvent pas être transmis à une session.</string>
+    <string name="forget_revoke_on_machine">Pour retirer aussi l\'accès de ce téléphone, révoquez-le depuis la machine : teskatl devices revoke.</string>
+    <string name="settings_device">Cet appareil</string>
+    <string name="device_name">Nom de l\'appareil</string>
+    <string name="device_name_help">Proposé aux machines lors de l\'appairage. Un changement prend effet au prochain démarrage de l\'application.</string>
+    <string name="device_name_default">%1$s (modèle du téléphone)</string>
+    <string name="action_save">Enregistrer</string>
 </resources>

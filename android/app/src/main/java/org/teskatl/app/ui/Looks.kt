@@ -35,6 +35,21 @@ fun failureRes(code: FailureCode): Int = when (code) {
         FailureCode.UNKNOWN_APPROVAL -> R.string.failure_unknown_approval
         FailureCode.TURN_ENDED -> R.string.failure_turn_ended
         FailureCode.FILE_TOO_LARGE -> R.string.failure_file_too_large
+        FailureCode.UNAUTHORIZED -> R.string.failure_unauthorized
+        FailureCode.APPROVAL_RESOLVED -> R.string.failure_approval_resolved
+        FailureCode.CURSOR_EXPIRED -> R.string.failure_cursor_expired
+        FailureCode.PAIRING_BUSY -> R.string.failure_pairing_busy
+        FailureCode.RESULT_UNKNOWN -> R.string.failure_result_unknown
+        FailureCode.UNKNOWN_MACHINE -> R.string.failure_unknown_machine
+        FailureCode.NOT_SUPPORTED -> R.string.failure_not_supported
+        FailureCode.CLOSED -> R.string.failure_closed
+        FailureCode.UNKNOWN_COMMAND -> R.string.failure_unknown_command
+        FailureCode.COMMAND_IN_FLIGHT -> R.string.failure_command_in_flight
+        FailureCode.STORAGE -> R.string.failure_storage
+        FailureCode.BAD_CODE -> R.string.failure_bad_code
+        FailureCode.MACHINE_NOT_FOUND -> R.string.failure_machine_not_found
+        FailureCode.PAIRING_REFUSED -> R.string.failure_pairing_refused
+        FailureCode.PAIRING_FAILED -> R.string.failure_pairing_failed
 }
 
 // Puce d'état d'une session : icône et libellé, jamais la couleur seule.

@@ -9,6 +9,7 @@ import org.teskatl.app.model.AttachmentSource
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.DeviceIdentity
 import org.teskatl.app.model.Failure
+import org.teskatl.app.model.Features
 import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.NetworkState
@@ -235,6 +236,13 @@ interface TeskatlRepository {
 
     /** Identité de ce téléphone et version de l'application (F17-07). */
     val identity: DeviceIdentity
+
+    /**
+     * Fonctions prises en charge. Une fonction absente rend un échec
+     * [org.teskatl.app.model.FailureCode.NOT_SUPPORTED] ; l'interface ne la
+     * propose pas.
+     */
+    val features: Features get() = Features()
 
     // --- Arrière-plan (F-16), points d'entrée pour plus tard ---------------
 

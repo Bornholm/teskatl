@@ -420,4 +420,27 @@
         <item quantity="one">%1$d file could not be read.</item>
         <item quantity="other">%1$d files could not be read.</item>
     </plurals>
+    <string name="failure_unauthorized">The machine refuses this phone. Pair it again.</string>
+    <string name="failure_approval_resolved">The request has already been decided.</string>
+    <string name="failure_cursor_expired">Part of the history is no longer kept by the machine.</string>
+    <string name="failure_pairing_busy">The machine is already pairing with another device.</string>
+    <string name="failure_result_unknown">The connection was lost before the machine answered. The action may have been applied.</string>
+    <string name="failure_unknown_machine">This machine is no longer paired.</string>
+    <string name="failure_not_supported">This feature is not supported yet.</string>
+    <string name="failure_closed">The app needs to be restarted.</string>
+    <string name="failure_unknown_command">This instruction no longer exists on the phone.</string>
+    <string name="failure_command_in_flight">The instruction is being sent: wait for its outcome.</string>
+    <string name="failure_storage">The local history cannot be read or written.</string>
+    <string name="failure_bad_code">This is not a valid Teskatl pairing code.</string>
+    <string name="failure_machine_not_found">No machine announces itself with this code. Check that teskatl pair is running and that the phone has network access.</string>
+    <string name="failure_pairing_refused">The machine refused the pairing.</string>
+    <string name="failure_pairing_failed">The pairing exchange failed. Try again.</string>
+    <string name="pairing_error_title">Pairing failed</string>
+    <string name="share_unsupported">Sending files is not supported yet: these files cannot be sent to a session.</string>
+    <string name="forget_revoke_on_machine">To also remove this phone\'s access, revoke it from the machine: teskatl devices revoke.</string>
+    <string name="settings_device">This device</string>
+    <string name="device_name">Device name</string>
+    <string name="device_name_help">Offered to machines when pairing. A change takes effect the next time the app starts.</string>
+    <string name="device_name_default">%1$s (phone model)</string>
+    <string name="action_save">Save</string>
 </resources>

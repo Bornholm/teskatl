@@ -313,6 +313,31 @@ enum class FailureCode(val wire: String) {
     TURN_ENDED("turn_ended"),
     // Le fichier dépasse la taille acceptée par la machine.
     FILE_TOO_LARGE("file_too_large"),
+    // La machine refuse ce téléphone : un nouvel appairage est nécessaire.
+    UNAUTHORIZED("unauthorized"),
+    // La demande d'approbation est déjà tranchée.
+    APPROVAL_RESOLVED("approval_resolved"),
+    // La purge du journal de la machine a rattrapé une relecture.
+    CURSOR_EXPIRED("cursor_expired"),
+    // La machine a déjà un appairage en cours avec un autre appareil.
+    PAIRING_BUSY("pairing_busy"),
+
+    // Codes propres au cœur du téléphone (façade mobile).
+    // Connexion perdue après l'envoi, avant la réponse : issue inconnue.
+    RESULT_UNKNOWN("result_unknown"),
+    UNKNOWN_MACHINE("unknown_machine"),
+    // Fonction prévue mais pas encore prise en charge (fichiers, révocation).
+    NOT_SUPPORTED("not_supported"),
+    CLOSED("closed"),
+    UNKNOWN_COMMAND("unknown_command"),
+    // Commande en cours de transmission : ni suppression ni nouvel essai.
+    COMMAND_IN_FLIGHT("command_in_flight"),
+    // Historique local illisible ou impossible à écrire.
+    STORAGE("storage"),
+    BAD_CODE("bad_code"),
+    MACHINE_NOT_FOUND("machine_not_found"),
+    PAIRING_REFUSED("pairing_refused"),
+    PAIRING_FAILED("pairing_failed"),
     ;
 
     companion object {
@@ -442,6 +467,9 @@ sealed interface PairingProgress {
     data object Expired : PairingProgress
     data class AlreadyPaired(val machineId: String, val localName: String) : PairingProgress
     data object Cancelled : PairingProgress
+    // Échec sans tentative décomptée : code mal formé, machine introuvable,
+    // appairage refusé ou interrompu.
+    data class Failed(val reason: Failure) : PairingProgress
 }
 
 // --- Réglages et données locales (F-17, 13.10) -----------------------------
@@ -465,6 +493,18 @@ data class Settings(
     val autoDownloadLimit: Long = 10_000_000L,
     // Sessions dont les notifications sont coupées.
     val mutedSessions: Set<SessionRef> = emptySet(),
+    // Nom de ce téléphone, proposé aux machines à l'appairage ; vide : le
+    // modèle du téléphone.
+    val deviceName: String = "",
+)
+
+// Fonctions prises en charge par le dépôt. L'interface masque celles qui
+// ne le sont pas, plutôt que d'offrir une action vouée à l'échec.
+data class Features(
+    // Envoi et réception de fichiers.
+    val files: Boolean = true,
+    // Révocation demandée depuis le téléphone.
+    val revocation: Boolean = true,
 )
 
 data class StorageUsage(val historyBytes: Long, val filesBytes: Long)
