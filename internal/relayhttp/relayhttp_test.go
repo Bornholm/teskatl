@@ -2,11 +2,14 @@ package relayhttp
 
 import (
 	"encoding/json"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const id = "/p2p/12D3KooWBysjcDyzknsx8AxBhxnngJCk5hPvSCMxnx7BKNbyevrK"
@@ -16,7 +19,7 @@ func get(t *testing.T, in Info, method, path string) *httptest.ResponseRecorder 
 	r := httptest.NewRequest(method, path, nil)
 	r.Host = "evil.example.net"
 	w := httptest.NewRecorder()
-	Handler(func() Info { return in }).ServeHTTP(w, r)
+	Handler(func() Info { return in }, slog.New(slog.DiscardHandler)).ServeHTTP(w, r)
 	return w
 }
 
@@ -35,8 +38,12 @@ func TestInfoAddresses(t *testing.T) {
 	}; !slices.Equal(in.Addresses, want) {
 		t.Fatalf("publiques : %v", in.Addresses)
 	}
-	if want := []string{"/ip4/192.168.1.5/udp/4002/quic-v1" + id, "/ip4/192.168.1.5/tcp/4002" + id}; !slices.Equal(in.PrivateAddresses, want) {
-		t.Fatalf("privées : %v", in.PrivateAddresses)
+	if len(in.PrivateAddresses) != 0 {
+		t.Fatalf("réseau interne montré par un relais public : %v", in.PrivateAddresses)
+	}
+	lan := []string{"/ip4/192.168.1.5/tcp/4002" + id, "/ip4/192.168.1.5/udp/4002/quic-v1" + id}
+	if got := NewInfo("ID", "dev", nil, nil, lan).PrivateAddresses; !slices.Equal(got, []string{lan[1], lan[0]}) {
+		t.Fatalf("privées : %v", got)
 	}
 	if want := "teskatl relay add " + in.Addresses[0]; in.Commands.RelayAdd != want {
 		t.Fatalf("%+v", in.Commands)
@@ -85,6 +92,56 @@ func TestPage(t *testing.T) {
 		t.Errorf("sans adresse :\n%s", b)
 	}
 }
+
+func TestCached(t *testing.T) {
+	n := 0
+	f := func() Info { n++; return Info{} }
+	hour, none := cached(time.Hour, f), cached(0, f)
+	hour()
+	hour()
+	if n != 1 {
+		t.Fatalf("%d calculs dans l'intervalle", n)
+	}
+	none()
+	none()
+	if n != 3 {
+		t.Fatalf("%d calculs, l'intervalle étant passé", n)
+	}
+}
+
+// Serve qui s'arrête de lui-même se voit au journal ; Close, non.
+func TestServeErrorLogged(t *testing.T) {
+	for _, broken := range []bool{true, false} {
+		logs := make(chan string, 8)
+		logger := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) { logs <- string(p); return len(p), nil }), nil))
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := serve(ln, http.NotFoundHandler(), logger)
+		if broken {
+			ln.Close()
+			select {
+			case l := <-logs:
+				if !strings.Contains(l, "page d'information arrêtée") {
+					t.Fatal(l)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("arrêt non journalisé")
+			}
+		}
+		srv.Close()
+		select {
+		case l := <-logs:
+			t.Fatalf("journal après Close : %s", l)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 func TestPageEscapes(t *testing.T) {
 	const x = `"><script>alert(1)</script>`

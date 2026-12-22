@@ -55,7 +55,7 @@ The relay serves a page over HTTP with the commands to run on a machine, its add
 
 `--http` sets the listen address, `:4003` by default on every interface, and `--http none` turns the page off. If the port is taken, the relay logs an error and runs without the page.
 
-The page leaves out loopback addresses and virtual bridges such as Docker, and lists private addresses apart. In a script:
+The page leaves out loopback addresses and virtual bridges such as Docker, and shows private addresses only if the relay has no public one. It refreshes its data every 30 seconds. In a script:
 
 ```sh
 teskatl relay add "$(curl -fsS http://relay.example.org:4003/info.json | jq -r '.addresses[0]')"

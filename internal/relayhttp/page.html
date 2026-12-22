@@ -27,10 +27,9 @@
 <ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul>
 {{end}}
 {{with .Info.PrivateAddresses}}
-<details{{if not $.Info.Addresses}} open{{end}}>
-<summary>Private addresses, for machines on the relay's own network</summary>
+<h2>Private addresses</h2>
+<p>For machines on the relay's own network.</p>
 <ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul>
-</details>
 {{end}}
 <h2>About</h2>
 <dl>

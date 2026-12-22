@@ -6,10 +6,12 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"golang.org/x/net/netutil"
@@ -34,15 +36,41 @@ func hash(s string) string {
 	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }
 
-// Handler sert /, /info.json et /healthz, en GET et HEAD. info est relue à
-// chaque requête : les adresses changent. Rien ne vient de la requête, ni
+// refresh sépare deux calculs des informations : elles énumèrent les
+// interfaces réseau, trop pour chaque requête d'un visiteur quelconque.
+const refresh = 30 * time.Second
+
+// cached garde le résultat de f pendant ttl.
+func cached(ttl time.Duration, f func() Info) func() Info {
+	var (
+		mu   sync.Mutex
+		last Info
+		at   time.Time
+	)
+	return func() Info {
+		mu.Lock()
+		defer mu.Unlock()
+		if at.IsZero() || time.Since(at) >= ttl {
+			last, at = f(), time.Now()
+		}
+		return last
+	}
+}
+
+// Handler sert /, /info.json et /healthz, en GET et HEAD. info est relue au
+// plus toutes les 30 secondes : les adresses changent peu. Rien ne vient de la requête, ni
 // l'en-tête Host ni l'adresse du visiteur.
-func Handler(info func() Info) http.Handler {
+func Handler(info func() Info, logger *slog.Logger) http.Handler {
+	info = cached(refresh, info)
+	fail := func(w http.ResponseWriter, what string, err error) {
+		logger.Error("page d'information : "+what, "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		var b bytes.Buffer
 		if err := page.Execute(&b, map[string]any{"Info": info(), "Style": template.CSS(pageCSS), "Script": template.JS(pageJS)}); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			fail(w, "gabarit", err)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -51,7 +79,7 @@ func Handler(info func() Info) http.Handler {
 	mux.HandleFunc("GET /info.json", func(w http.ResponseWriter, _ *http.Request) {
 		b, err := json.MarshalIndent(info(), "", "  ")
 		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			fail(w, "JSON", err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -81,6 +109,10 @@ func Listen(addr string, h http.Handler, logger *slog.Logger) (*http.Server, net
 	if err != nil {
 		return nil, nil, err
 	}
+	return serve(ln, h, logger), ln.Addr(), nil
+}
+
+func serve(ln net.Listener, h http.Handler, logger *slog.Logger) *http.Server {
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -90,6 +122,10 @@ func Listen(addr string, h http.Handler, logger *slog.Logger) (*http.Server, net
 		MaxHeaderBytes:    8 << 10,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
 	}
-	go srv.Serve(netutil.LimitListener(ln, maxConns))
-	return srv, ln.Addr(), nil
+	go func() {
+		if err := srv.Serve(netutil.LimitListener(ln, maxConns)); !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("page d'information arrêtée, le relais continue sans elle", "err", err)
+		}
+	}()
+	return srv
 }

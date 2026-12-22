@@ -143,7 +143,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 	}
 	if *httpAddr != "none" {
 		// La page aide à configurer ; le relais s'en passe.
-		page, addr, err := relayhttp.Listen(*httpAddr, relayhttp.Handler(func() relayhttp.Info { return pageInfo(srv) }), logger)
+		page, addr, err := relayhttp.Listen(*httpAddr, relayhttp.Handler(func() relayhttp.Info { return pageInfo(srv) }, logger), logger)
 		if err != nil {
 			logger.Error("page d'information indisponible, le relais continue sans elle", "http", *httpAddr, "err", err)
 		} else {
