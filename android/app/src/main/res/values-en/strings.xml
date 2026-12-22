@@ -644,4 +644,6 @@
         <item quantity="other">%1$d models</item>
     </plurals>
     <string name="failure_busy">The machine already has too many requests. Try again in a moment.</string>
+    <string name="question_absent">The machine no longer lists this question</string>
+    <string name="question_absent_help">It may have been answered. What you entered is kept, and you can go on if the question comes back.</string>
 </resources>

@@ -131,7 +131,8 @@ class QuestionsTest {
         override fun session(ref: SessionRef): Flow<Session?> = sessionState
         override fun machine(id: String): Flow<Machine?> = flowOf(Machine("m1", "Poste", "poste", pairedAt = t0, connection = ConnectionState.CONNECTED_DIRECT, lastSync = t0))
         override val network: Flow<NetworkState> = net
-        override suspend fun eventsBefore(ref: SessionRef, beforeSeq: Long, limit: Int) = EventPage(emptyList(), false)
+        var unreadable = false
+        override suspend fun eventsBefore(ref: SessionRef, beforeSeq: Long, limit: Int) = if (unreadable) null else EventPage(emptyList(), false)
         override fun events(ref: SessionRef, afterSeq: Long): Flow<SessionEvent> = flow { for (e in live) emit(e) }
         override fun questionDraft(ref: SessionRef, id: String): Flow<QuestionDraft> = drafts.map { it[id] ?: QuestionDraft() }
         override suspend fun saveQuestionDraft(ref: SessionRef, id: String, draft: QuestionDraft?) {
@@ -195,6 +196,39 @@ class QuestionsTest {
         assertTrue(r.drafts.value.isEmpty())
     }
 
+    // Absentes un instant de la liste, ou session elle-même absente, les
+    // questions ne sont pas closes pour autant : le brouillon reste sur le
+    // disque et la saisie reprend quand elles reviennent.
+    @Test
+    fun passingAbsenceKeepsTheDraft() = runTest(main) {
+        for (unreadable in listOf(false, true)) {
+            val r = repo()
+            r.unreadable = unreadable
+            val vm = QuestionsViewModel(r, ref, "q1")
+            settle()
+            vm.edit { d -> d.with(0) { it.write(base, "Postgres") } }
+            settle()
+            val session = r.sessionState.value!!
+            for (gone in listOf(session.copy(questions = emptyList()), null)) {
+                r.sessionState.value = gone
+                settle()
+                assertFalse("brouillon effacé", r.drafts.value.isEmpty())
+                assertFalse(vm.state.value.editable)
+                r.sessionState.value = session
+                settle()
+                assertTrue(vm.state.value.editable)
+                assertEquals("Postgres", vm.state.value.draft.answer(0).text)
+            }
+            // La fin de la session, elle, clôt.
+            r.sessionState.value = session.copy(state = SessionState.ENDED)
+            settle()
+            assertTrue(vm.state.value.closed)
+            assertTrue(r.drafts.value.isEmpty())
+            // Sans quoi les reprises de lecture n'auraient pas de fin.
+            androidx.lifecycle.ViewModelStore().apply { put("vm", vm) }.clear()
+        }
+    }
+
     // Réponse donnée au terminal pendant la saisie : l'écran le dit, montre
     // la réponse retenue et garde la saisie sous les yeux.
     @Test
@@ -206,7 +240,8 @@ class QuestionsTest {
         settle()
         r.sessionState.value = r.sessionState.value!!.copy(questions = emptyList())
         settle()
-        assertTrue(vm.state.value.closed)
+        assertTrue(vm.state.value.absent)
+        assertFalse(vm.state.value.editable)
         assertEquals("Quelle base ?", vm.state.value.questionnaire!!.questions[0].text)
         r.live.trySend(closed())
         settle()

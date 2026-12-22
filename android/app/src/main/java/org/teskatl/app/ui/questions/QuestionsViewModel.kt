@@ -26,6 +26,7 @@ import org.teskatl.app.model.QuestionReplyResult
 import org.teskatl.app.model.Questionnaire
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionRef
+import org.teskatl.app.model.SessionState
 import org.teskatl.app.ui.conversation.Link
 import org.teskatl.app.ui.conversation.TimelineSource
 import org.teskatl.app.ui.conversation.TimelineView
@@ -55,13 +56,20 @@ data class QuestionsUiState(
     val session: Session? = null,
     val machine: Machine? = null,
     val link: Link = Link.OK,
-    // Closes : la réponse retenue est dans [questionnaire], si elle est connue.
+    // Closes, c'est constaté : une réponse est retenue (dans [questionnaire]
+    // si elle est connue), une autre a précédé celle-ci, ou la session est
+    // finie.
     val closed: Boolean = false,
+    // Ni la machine ni le journal ne les donnent pour l'instant. Une absence
+    // peut passer : la saisie est suspendue, pas perdue.
+    val absent: Boolean = false,
+    // Le journal ne se lit pas : ne rien savoir n'est pas « plus de question ».
+    val unreadable: Boolean = false,
     val draft: QuestionDraft = QuestionDraft(),
     val sending: Sending = Sending.Idle,
 ) {
     // Réponse possible depuis ce téléphone, maintenant.
-    val editable get() = questionnaire != null && !closed && !terminalOnly && link == Link.OK && sending !is Sending.InFlight && sending != Sending.Done
+    val editable get() = questionnaire != null && !closed && !absent && !terminalOnly && link == Link.OK && sending !is Sending.InFlight && sending != Sending.Done
 
     // Seul le terminal peut répondre.
     val terminalOnly get() = session?.can(Capability.QUESTIONS) != true || questionnaire?.answerable() != true
@@ -94,14 +102,14 @@ class QuestionsViewModel(private val repo: TeskatlRepository, private val ref: S
         val q = logged?.takeIf { it.resolution != null } ?: listed ?: logged ?: before
         last = q
         QuestionsUiState(
-            loaded = l.draft != null && (q != null || view.ready),
+            loaded = l.draft != null && (q != null || view.opened),
             questionnaire = q,
             session = session,
             machine = machine,
             link = session?.let { sessionLink(it, machine, network) } ?: Link.UNREACHABLE,
-            // Une réponse l'a précédée, le journal le dit, ou les questions
-            // ont quitté la liste de la machine.
-            closed = q != null && (q.resolution != null || l.rejected || (listed == null && logged == null)),
+            closed = q != null && (q.resolution != null || l.rejected || session?.state == SessionState.ENDED),
+            absent = q != null && listed == null && logged == null,
+            unreadable = q == null && !view.ready,
             draft = l.draft ?: QuestionDraft(),
             sending = l.sending,
         )
@@ -112,7 +120,8 @@ class QuestionsViewModel(private val repo: TeskatlRepository, private val ref: S
             val saved = repo.questionDraft(ref, id).first()
             local.update { if (it.draft == null) it.copy(draft = saved) else it }
         }
-        // Closes : la saisie reste à l'écran, plus sur le disque.
+        // Closes : la saisie reste à l'écran, plus sur le disque. Une simple
+        // absence n'efface rien.
         viewModelScope.launch {
             state.first { it.closed }
             save(null)

@@ -654,4 +654,6 @@
         <item quantity="other">%1$d modèles</item>
     </plurals>
     <string name="failure_busy">La machine traite déjà trop de demandes. Réessayez dans un instant.</string>
+    <string name="question_absent">La machine n\'annonce plus cette question</string>
+    <string name="question_absent_help">Elle a peut-être reçu une réponse. Votre saisie est gardée, et reprend si la question revient.</string>
 </resources>

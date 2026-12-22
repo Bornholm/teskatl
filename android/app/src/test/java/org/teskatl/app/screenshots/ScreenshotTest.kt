@@ -347,7 +347,7 @@ class ScreenshotTest {
 
     private fun answering(
         draft: QuestionDraft = QuestionDraft(), sending: Sending = Sending.Idle, link: Link = Link.OK, closed: Boolean = false, q: Questionnaire = asked,
-    ) = QuestionsUiState(true, q, asking().session, asking().machine, link, closed, draft, sending)
+    ) = QuestionsUiState(true, q, asking().session, asking().machine, link, closed, draft = draft, sending = sending)
 
     private val partial = QuestionDraft(mapOf(0 to AnswerDraft(setOf(1), note = "Vu avec l'équipe.")))
     private val full = partial.with(1) { AnswerDraft(setOf(0, 2), true, "Un guide de reprise") }
@@ -411,6 +411,10 @@ class ScreenshotTest {
             q = asked.copy(resolution = QuestionResolution(QuestionOutcome.ANSWERED, listOf(QuestionAnswer(0, listOf(0)), QuestionAnswer(1, listOf(1))), decider = Decider.LocalUi)),
         ),
     )
+
+    // Plus annoncées, sans clôture constatée : suspendues.
+    @Test
+    fun questionsAbsent() = questions("questions_absent", answering(partial).copy(absent = true))
 
     @Test
     fun questionsUnsure() = questions("questions_unsure", answering(full, Sending.Unsure(asking = false)))

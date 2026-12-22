@@ -140,15 +140,24 @@ private fun Status(state: QuestionsUiState) {
     val q = state.questionnaire
     val sending = state.sending
     when {
+        state.unreadable -> Notice(TkIcons.Warning, stringResource(R.string.history_failed), null, c.attention)
         q == null -> Notice(TkIcons.Help, stringResource(R.string.question_gone), null, c.onSurfaceVariant)
         state.closed -> Notice(
             TkIcons.Check,
             // La réponse retenue peut être celle de ce téléphone, connue par
             // le journal avant son accusé.
-            stringResource(if ((q.resolution?.decider as? Decider.Device)?.thisDevice == true) R.string.question_yours_kept else R.string.question_already_closed),
-            q.resolution?.let { resolutionText(it, null) } ?: stringResource(R.string.question_closed_unknown), c.attention,
+            stringResource(
+                when {
+                    (q.resolution?.decider as? Decider.Device)?.thisDevice == true -> R.string.question_yours_kept
+                    q.resolution == null && state.link == Link.ENDED -> R.string.question_reason_ended
+                    else -> R.string.question_already_closed
+                },
+            ),
+            q.resolution?.let { resolutionText(it, null) } ?: stringResource(R.string.question_closed_unknown).takeIf { state.link != Link.ENDED }, c.attention,
         )
+        // Le lien d'abord : hors ligne, l'absence ne dit rien de plus.
         state.link != Link.OK -> Notice(TkIcons.Offline, stringResource(R.string.question_readonly), stringResource(linkReason(state.link)), c.onSurfaceVariant)
+        state.absent -> Notice(TkIcons.Help, stringResource(R.string.question_absent), stringResource(R.string.question_absent_help), c.attention)
         state.terminalOnly -> Notice(TkIcons.Lock, stringResource(R.string.question_terminal_only), null, c.onSurfaceVariant)
         sending is Sending.Unsure -> Notice(
             TkIcons.Help, stringResource(R.string.question_unsure),
