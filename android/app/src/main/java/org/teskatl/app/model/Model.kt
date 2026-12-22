@@ -339,6 +339,8 @@ enum class FailureCode(val wire: String) {
     // Fonction prévue mais pas encore prise en charge (fichiers, révocation).
     NOT_SUPPORTED("not_supported"),
     CLOSED("closed"),
+    // Un appairage est déjà en cours sur ce téléphone.
+    PAIRING_IN_PROGRESS("pairing_in_progress"),
     UNKNOWN_COMMAND("unknown_command"),
     // Commande en cours de transmission : ni suppression ni nouvel essai.
     COMMAND_IN_FLIGHT("command_in_flight"),

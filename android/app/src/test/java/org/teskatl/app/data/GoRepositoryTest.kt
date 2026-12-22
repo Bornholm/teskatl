@@ -109,9 +109,11 @@ class FakeCore : CoreApi {
     override fun setDeviceName(name: String) { calls += "device:$name" }
     override fun pair(input: String): String {
         calls += "pair:$input"
+        duringPair?.invoke()
         pairSteps.forEach { listener.onPairingStep(it) }
         return pairResult
     }
+    var duringPair: (() -> Unit)? = null
     override fun cancelPairing() { calls += "cancelPairing" }
     override fun sessions(machineId: String): String {
         calls += "sessions:$machineId"
@@ -920,5 +922,24 @@ class GoRepositoryTest {
         assertTrue("pair:482-cactus-violon-sable" in s.core.calls)
         s.core.pairResult = "pas du json"
         assertTrue(s.repo.pair(PairingInput.Code("482-cactus-violon-sable")).toList().last() is PairingProgress.Failed)
+    }
+
+    // Un seul appairage à la fois : le second est refusé tout de suite, et
+    // le premier garde le suivi de ses étapes.
+    @Test
+    fun secondPairingIsRefusedWhileOneRuns() = runTest(dispatcher) {
+        val s = setup()
+        var second: List<PairingProgress>? = null
+        s.core.duringPair = {
+            s.core.duringPair = null
+            second = kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(2_000) { s.repo.pair(PairingInput.Code("111-autre-code-ici")).toList() }
+            }
+        }
+        val first = s.repo.pair(PairingInput.Code("482-cactus-violon-sable")).toList()
+        assertEquals(Failure.Known(FailureCode.PAIRING_IN_PROGRESS), (second?.last() as? PairingProgress.Failed)?.reason)
+        assertEquals(1, s.core.calls.count { it.startsWith("pair:") })
+        assertEquals(PairingStep.REGISTRATION, (first.filterIsInstance<PairingProgress.InProgress>().last()).current)
+        assertTrue(first.last() is PairingProgress.Succeeded)
     }
 }

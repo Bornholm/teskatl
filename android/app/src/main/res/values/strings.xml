@@ -509,4 +509,5 @@
     <string name="battery_off">Désactivée pour Teskatl.</string>
     <string name="core_unavailable">Stockage local indisponible : historique, file d\'envoi et fichiers ne répondent pas.</string>
     <string name="core_next_attempt">Nouvelle tentative à %1$s.</string>
+    <string name="failure_pairing_in_progress">Un appairage est déjà en cours sur ce téléphone. Attendez sa fin ou annulez-le.</string>
 </resources>

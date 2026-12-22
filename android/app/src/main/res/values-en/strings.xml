@@ -504,4 +504,5 @@
     <string name="battery_off">Off for Teskatl.</string>
     <string name="core_unavailable">Local storage unavailable: history, outbox and files are not responding.</string>
     <string name="core_next_attempt">Next attempt at %1$s.</string>
+    <string name="failure_pairing_in_progress">A pairing is already in progress on this phone. Wait for it to end or cancel it.</string>
 </resources>

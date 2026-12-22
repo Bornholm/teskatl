@@ -558,7 +558,12 @@ class GoTeskatlRepository(
                 trySend(PairingProgress.InProgress(done.toSet(), current))
             }
         }
-        pairingSteps.set(sink)
+        // La façade n'ouvre qu'un appairage à la fois : le second est refusé
+        // ici, sans retirer au premier le suivi de ses étapes.
+        if (!pairingSteps.compareAndSet(null, sink)) {
+            send(PairingProgress.Failed(Failure.Known(FailureCode.PAIRING_IN_PROGRESS)))
+            return@channelFlow
+        }
         val result = try {
             call { decode(it.pair(text), WirePairResult.serializer()) }
         } finally {

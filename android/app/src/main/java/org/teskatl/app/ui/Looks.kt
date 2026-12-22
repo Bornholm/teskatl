@@ -43,6 +43,7 @@ fun failureRes(code: FailureCode): Int = when (code) {
         FailureCode.UNKNOWN_MACHINE -> R.string.failure_unknown_machine
         FailureCode.NOT_SUPPORTED -> R.string.failure_not_supported
         FailureCode.CLOSED -> R.string.failure_closed
+        FailureCode.PAIRING_IN_PROGRESS -> R.string.failure_pairing_in_progress
         FailureCode.UNKNOWN_COMMAND -> R.string.failure_unknown_command
         FailureCode.COMMAND_IN_FLIGHT -> R.string.failure_command_in_flight
         FailureCode.STORAGE -> R.string.failure_storage
