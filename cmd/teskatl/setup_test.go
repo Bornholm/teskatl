@@ -86,7 +86,7 @@ func TestInitThenDoctor(t *testing.T) {
 			t.Fatalf("diagnostic : %d\n%s", code, report)
 		}
 	}
-	for _, want := range []string{"démon en marche", "état : " + state, "aucun appareil appairé"} {
+	for _, want := range []string{"démon en marche", "état : " + state, "aucun appareil appairé", "relais " + hubAddr + " : adresse en boucle locale, injoignable depuis un téléphone"} {
 		if !strings.Contains(report, want) {
 			t.Errorf("diagnostic sans %q :\n%s", want, report)
 		}

@@ -50,6 +50,11 @@ type Options struct {
 	// PublicReachable déclare la machine joignable directement : pas de
 	// réservation de circuit (tests, serveur public).
 	PublicReachable bool
+	// ShareLocalAddrs donne aussi aux appareils (QR code, status.reach)
+	// les relais et rendez-vous qu'un téléphone ne joint pas : boucle
+	// locale, lien local, ponts virtuels. Pour les essais sur la boucle
+	// locale seulement.
+	ShareLocalAddrs bool
 
 	Registry *session.Registry
 	// Files garde les fichiers échangés, servis par /teskatl/file/1. Sans
@@ -198,7 +203,7 @@ const maxSharedAddrs = 6
 // QR code reste petit.
 func (n *Node) sharedAddrs() []string {
 	suffix := "/p2p/" + string(n.tr.LocalPeer())
-	out := rankAddrs(n.tr.Addrs(), outboundIPs(), maxSharedAddrs)
+	out := rankAddrs(machineAddrs(n.tr.Addrs(), n.opts.ShareLocalAddrs), outboundIPs(), maxSharedAddrs)
 	for i, a := range out {
 		out[i] = strings.TrimSuffix(a, suffix)
 	}

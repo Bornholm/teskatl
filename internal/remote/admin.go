@@ -214,7 +214,9 @@ func (n *Node) StartPairing(ttl time.Duration, attempts int) (local.Pairing, err
 	}
 	desc := pairing.Descriptor{
 		PeerID: string(n.tr.LocalPeer()), Name: n.opts.Name,
-		Addrs: n.sharedAddrs(), Relays: n.opts.Relays, Rendezvous: n.opts.Rendezvous,
+		Addrs:      n.sharedAddrs(),
+		Relays:     phoneAddrs(n.opts.Relays, n.opts.ShareLocalAddrs),
+		Rendezvous: phoneAddrs(n.opts.Rendezvous, n.opts.ShareLocalAddrs),
 	}
 	payload, err := pairing.MarshalDescriptor(desc)
 	if err != nil {

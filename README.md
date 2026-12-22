@@ -140,5 +140,6 @@ Commencer par `teskatl doctor`. Il vérifie la configuration, le démon, l'écou
 - Démon injoignable : `systemctl --user status teskatl` et `journalctl --user -u teskatl`. Sans systemd, lancer `teskatl daemon` dans un terminal pour lire son journal.
 - Service arrêté avec le code 4 : un autre démon tient déjà le socket ou l'état. `teskatl status` donne son pid. L'arrêter, puis `systemctl --user restart teskatl`.
 - Téléphone qui ne trouve pas la machine hors du réseau local : vérifier dans `teskatl doctor` que le relais a un circuit réservé et que l'inscription au rendez-vous a réussi. Un relais ajouté après l'appairage est connu du téléphone à sa connexion suivante, faite sur le réseau local ou par une adresse encore valable.
+- Relais ou rendez-vous en `127.0.0.1`, ou sur un pont Docker : le téléphone ne peut pas les joindre. Le démon s'en sert, mais ne les met ni dans le QR code ni dans ce qu'il donne aux appareils, et `teskatl doctor` le signale. Utiliser une adresse publique ou un nom DNS.
 - Téléphone refusé (« non autorisé ») : l'appareil a été révoqué. Il faut un nouvel appairage.
 - Pi ne voit pas le démon : vérifier que Pi et le démon utilisent le même `TESKATL_SOCKET`, et lire le journal de l'extension (`TESKATL_PI_LOG`).

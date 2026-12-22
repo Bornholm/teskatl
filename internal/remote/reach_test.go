@@ -72,7 +72,9 @@ func TestReachLearnedAndReused(t *testing.T) {
 	}
 
 	// La machine gagne un relais et un rendez-vous, à la même adresse.
-	f.restart(t, func(o *Options) { o.Relays, o.Rendezvous, o.PublicReachable = hubAddr, hubAddr, false })
+	f.restart(t, func(o *Options) {
+		o.Relays, o.Rendezvous, o.PublicReachable, o.ShareLocalAddrs = hubAddr, hubAddr, false, true
+	})
 	conn := dial(t, c, "poste")
 	conn.Close()
 	m, _ := c.Machine("poste")
@@ -141,7 +143,7 @@ func TestPairByCodeThroughConfiguredRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	hubAddr := hub.Addrs()[:1]
-	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, Relays: hubAddr, Rendezvous: hubAddr})
+	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, Relays: hubAddr, Rendezvous: hubAddr, ShareLocalAddrs: true})
 	try := func(relays []string) error {
 		c := newClient(t, "Pixel", client.Options{Rendezvous: hubAddr, Relays: relays, ForceRelay: true})
 		p, err := f.node.StartPairing(time.Minute, 0)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/p2p/libp2p"
+	"github.com/bornholm/teskatl/internal/remote"
 	"github.com/bornholm/teskatl/internal/store"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -93,6 +94,16 @@ func runInit(args []string) int {
 		if _, err := libp2p.PeerInfos(list.addrs); err != nil {
 			fmt.Fprintf(os.Stderr, "teskatl : %s : %v (attendu : multiaddr terminée par /p2p/<id>)\n", list.what, err)
 			return exitUsage
+		}
+	}
+	for _, list := range []struct {
+		what  string
+		addrs []string
+	}{{"relais", cfg.Relays}, {"rendez-vous", cfg.Rendezvous}} {
+		for _, a := range list.addrs {
+			if why := remote.PhoneUnreachable(a); why != "" {
+				fmt.Fprintf(os.Stderr, "attention : %s %s : %s, injoignable depuis un téléphone ; il ne sera pas donné aux appareils\n", list.what, a, why)
+			}
 		}
 	}
 	if err := writeConfig(path, cfg); err != nil {
@@ -257,6 +268,12 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 	}{{"relais", cfg.Relays}, {"rendez-vous", cfg.Rendezvous}} {
 		if _, err := libp2p.PeerInfos(l.addrs); err != nil {
 			c.fail("corriger avec teskatl init", "%s mal formé : %v", l.what, err)
+		}
+		for _, a := range l.addrs {
+			if why := remote.PhoneUnreachable(a); why != "" {
+				c.warn("donner une adresse publique ou un nom DNS joignable depuis le téléphone (teskatl init)",
+					"%s %s : %s, injoignable depuis un téléphone ; il n'est pas donné aux appareils (QR code)", l.what, a, why)
+			}
 		}
 	}
 
