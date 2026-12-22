@@ -34,6 +34,9 @@ type store struct {
 	broken error
 	// writes compte les écritures, pour voir celles d'une copie en cours.
 	writes atomic.Uint64
+	// compactMu fait passer les compactions l'une après l'autre : elles
+	// partagent le fichier de copie.
+	compactMu sync.Mutex
 }
 
 var (
@@ -72,13 +75,18 @@ func openBolt(path string) (*bolt.DB, error) {
 	return db, nil
 }
 
+// close ferme la base pour de bon : tout accès suivant, compaction
+// comprise, rend CodeClosed, et rien ne la rouvre.
 func (s *store) close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.db == nil {
+	db := s.db
+	s.db = nil
+	s.broken = errorf(CodeClosed, "historique local fermé")
+	if db == nil {
 		return nil
 	}
-	return s.db.Close()
+	return db.Close()
 }
 
 func (s *store) view(fn func(tx *bolt.Tx) error) error {
@@ -580,6 +588,8 @@ func (s *store) compact() error {
 	// continuent. Si une écriture passe pendant la copie, la copie est
 	// refaite sous le verrou exclusif, pour ne rien perdre ; sinon le
 	// verrou exclusif n'est pris que pour l'échange des fichiers.
+	s.compactMu.Lock()
+	defer s.compactMu.Unlock()
 	tmp := s.path + ".compact"
 	s.mu.RLock()
 	if s.db == nil {
