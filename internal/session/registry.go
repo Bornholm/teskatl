@@ -289,6 +289,7 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 	if strings.TrimSpace(h.Cwd) == "" {
 		return o, errorf(proto.CodeBadRequest, "annonce sans répertoire de travail")
 	}
+	h.Model, h.Title = line(h.Model), line(h.Title)
 	initial := proto.StateIdle
 	if h.State == proto.StateRunning {
 		initial = proto.StateRunning

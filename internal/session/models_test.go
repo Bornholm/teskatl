@@ -137,3 +137,43 @@ func TestSetModelAndReasoning(t *testing.T) {
 		t.Errorf("journal : %+v", last)
 	}
 }
+
+// Une liste en vol échoue aussitôt que l'adaptateur part, est remplacé, que
+// la session se termine ou que le démon s'arrête, et son minuteur est arrêté.
+func TestModelsCallEndsAtOnce(t *testing.T) {
+	for name, c := range map[string]struct {
+		end  func(r *Registry, id string, a *fakeAdapter)
+		code string
+	}{
+		"réponse":     {func(r *Registry, id string, a *fakeAdapter) { r.Models(id, a, proto.Models{ID: "models-1"}) }, ""},
+		"détachement": {func(r *Registry, id string, a *fakeAdapter) { r.Detach(id, a) }, proto.CodeSessionUnavailable},
+		"remplacement": {func(r *Registry, id string, a *fakeAdapter) {
+			attach(t, r, "s2", modelHello)
+		}, proto.CodeSessionUnavailable},
+		"fin":   {func(r *Registry, id string, a *fakeAdapter) { r.End(id, a, proto.EndClosed) }, proto.CodeSessionEnded},
+		"arrêt": {func(r *Registry, id string, a *fakeAdapter) { r.Close() }, proto.CodeSessionUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRegistry(t, Options{})
+			s, a := attach(t, r, "s1", modelHello)
+			errc := make(chan error, 1)
+			go func() { _, err := r.ListModels(proto.ListModels{SessionID: s.ID}); errc <- err }()
+			lastSent[*proto.ListModels](t, a)
+			r.mu.Lock()
+			call := r.sessions[s.ID].models
+			r.mu.Unlock()
+			c.end(r, s.ID, a)
+			select {
+			case err := <-errc:
+				if codeOf(err, "") != c.code {
+					t.Errorf("erreur %v, code %q attendu", err, c.code)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("la demande attend encore")
+			}
+			if call.timer.Stop() {
+				t.Error("minuteur encore armé")
+			}
+		})
+	}
+}

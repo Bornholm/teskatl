@@ -26,7 +26,9 @@ type modelsCall struct {
 	id   string
 	done chan struct{}
 	list []proto.ModelInfo
-	err  error
+	// timer borne l'attente ; endModels l'arrête.
+	timer *time.Timer
+	err   error
 }
 
 // ListModels rend une page des modèles d'une session. L'appel attend la
@@ -37,6 +39,10 @@ func (r *Registry) ListModels(q proto.ListModels) (*proto.Models, error) {
 	if !ok {
 		r.mu.Unlock()
 		return nil, errorf(proto.CodeUnknownSession, "session inconnue : %s", q.SessionID)
+	}
+	if r.closed {
+		r.mu.Unlock()
+		return nil, errorf(proto.CodeSessionUnavailable, "le démon s'arrête")
 	}
 	if code, msg := checkLive(e); code != "" {
 		r.mu.Unlock()
@@ -52,7 +58,7 @@ func (r *Registry) ListModels(q proto.ListModels) (*proto.Models, error) {
 		r.modelsN++
 		call = &modelsCall{id: "models-" + strconv.FormatUint(r.modelsN, 10), done: make(chan struct{})}
 		e.models = call
-		time.AfterFunc(modelsTimeout, func() {
+		call.timer = time.AfterFunc(modelsTimeout, func() {
 			r.finishModels(e, call, nil, errorf(proto.CodeCommandTimeout, "l'agent n'a pas donné ses modèles à temps"))
 		})
 	}
@@ -102,6 +108,7 @@ func (e *entry) endModels(call *modelsCall, list []proto.ModelInfo, err error) {
 		return
 	}
 	e.models = nil
+	call.timer.Stop()
 	call.list, call.err = list, err
 	close(call.done)
 }
