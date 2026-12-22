@@ -187,6 +187,8 @@ class TimelineRowsTest {
         fun call(status: ToolStatus, output: String?) = ToolCall("c", "t", "bash", status = status, output = output, startedAt = t0)
         assertEquals("Bloqué : commande interdite", failureReason(call(ToolStatus.FAILED, "Bloqué :\n  commande interdite\n")))
         assertEquals("exit status 1", failureReason(call(ToolStatus.FAILED, "ok pkg\n".repeat(100) + "exit status 1\n\n")))
+        assertNull(failureReason(call(ToolStatus.FAILED, "ok pkg\n".repeat(100)).copy(truncated = true)))
+        assertNull(failureReason(call(ToolStatus.FAILED, "ok pkg\n".repeat(100)).copy(totalLines = 400)))
         assertNull(failureReason(call(ToolStatus.FAILED, " ")))
         assertNull(failureReason(call(ToolStatus.SUCCEEDED, "ok")))
     }

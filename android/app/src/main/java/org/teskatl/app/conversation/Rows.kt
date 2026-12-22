@@ -93,6 +93,8 @@ private const val REASON_MAX = 240
 fun failureReason(call: ToolCall): String? {
     if (call.status != ToolStatus.FAILED && call.status != ToolStatus.REFUSED) return null
     val output = call.output?.trim().orEmpty()
+    // Sortie tronquée : sa fin manque, sa dernière ligne ne dit rien.
+    if (!isWholeReason(output) && (call.truncated || (call.totalLines ?: 0) > output.lines().size)) return null
     val reason = if (isWholeReason(output)) output else output.lineSequence().last { it.isNotBlank() }
     return BLANKS.replace(reason, " ").trim().take(REASON_MAX).ifEmpty { null }
 }
