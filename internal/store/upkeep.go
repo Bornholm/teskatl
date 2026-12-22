@@ -33,6 +33,9 @@ type Upkeep struct {
 // Upkeep rend compte de l'entretien fait par Open.
 func (b *Bolt) Upkeep() Upkeep { return b.upkeep }
 
+// statFile est os.Stat, remplacé dans les tests.
+var statFile = os.Stat
+
 // openFile ouvre un fichier bbolt et le verrouille. Un autre démon a pu le
 // remplacer (compaction) entre son ouverture et son verrou : le fichier
 // verrouillé n'a alors plus de nom, et l'ouverture est refaite.
@@ -53,15 +56,23 @@ func openFile(path string) (*bolt.DB, error) {
 			}
 			return nil, fmt.Errorf("ouverture de %s : %w", path, err)
 		}
-		opened, err1 := file.Stat()
-		named, err2 := os.Stat(path)
-		if err1 == nil && err2 == nil && os.SameFile(opened, named) {
+		opened, err := file.Stat()
+		if err != nil {
+			db.Close()
+			return nil, fmt.Errorf("ouverture de %s : %w", path, err)
+		}
+		named, err := statFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			db.Close()
+			return nil, fmt.Errorf("ouverture de %s : %w", path, err)
+		}
+		if err == nil && os.SameFile(opened, named) {
 			journal.Tune(db)
 			return db, nil
 		}
 		db.Close()
 	}
-	return nil, fmt.Errorf("%w : %s", ErrLocked, path)
+	return nil, fmt.Errorf("ouverture de %s : fichier remplacé à chaque essai", path)
 }
 
 func fileSize(path string) int64 {

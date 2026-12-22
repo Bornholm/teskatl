@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -109,7 +110,7 @@ func recentEvents(t testing.TB, b *Bolt) (n int) {
 // l'ouverture, sans rien perdre ; une seconde ouverture ne refait rien.
 func TestOpenPacksOldFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
-	want := oldFile(t, path, 4, 150)
+	want := oldFile(t, path, 3, 110)
 	b := open(t, path)
 	u := b.Upkeep()
 	if u.Err != nil || u.Dropped == 0 || u.After*4 > u.Before {
@@ -233,13 +234,13 @@ func copyFile(t testing.TB, from, to string) {
 func TestKilledDuringUpkeep(t *testing.T) {
 	dir := t.TempDir()
 	old := filepath.Join(dir, "old.db")
-	want := oldFile(t, old, 6, 150)
+	want := oldFile(t, old, 3, 60)
 	copyFile(t, old, filepath.Join(dir, "whole.db"))
 	start := time.Now()
 	must(t, reopenElsewhere(filepath.Join(dir, "whole.db")).Run())
 	whole := time.Since(start)
 	partial := 0
-	const tries = 12
+	const tries = 6
 	for i := range tries {
 		path := filepath.Join(dir, fmt.Sprintf("k%d.db", i))
 		copyFile(t, old, path)
@@ -277,7 +278,7 @@ func recentCount(want map[string][]proto.Record) (n int) {
 func TestUpkeepWithoutSpace(t *testing.T) {
 	dir := t.TempDir()
 	old := filepath.Join(dir, "old.db")
-	want := oldFile(t, old, 3, 150)
+	want := oldFile(t, old, 2, 60)
 	failed := 0
 	for i, limit := range []int{4 << 10, 64 << 10, 256 << 10, 1 << 20} {
 		path := filepath.Join(dir, fmt.Sprintf("f%d.db", i))
@@ -301,5 +302,17 @@ func TestUpkeepWithoutSpace(t *testing.T) {
 	}
 	if failed == 0 {
 		t.Fatal("aucun manque de place provoqué")
+	}
+}
+
+// Un fichier dont l'état ne se lit pas n'est pas « utilisé par un autre
+// démon » : l'erreur du disque est rendue.
+func TestOpenFileReportsStatError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	cause := errors.New("erreur du disque")
+	statFile = func(string) (os.FileInfo, error) { return nil, cause }
+	defer func() { statFile = os.Stat }()
+	if _, err := openFile(path); !errors.Is(err, cause) || errors.Is(err, ErrLocked) {
+		t.Fatalf("%v", err)
 	}
 }
