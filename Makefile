@@ -27,11 +27,13 @@ endif
 packages: dist
 	sh scripts/packages.sh '$(VERSION)'
 
-# Tests des scripts de release : versions tirées des tags (rapide), puis
+# Tests des scripts de release : versions tirées des tags et push vers un
+# faux dépôt AUR (rapides), puis
 # signature de l'APK release avec un keystore jetable (SDK Android, JDK et
 # archive android/app/libs/teskatl.aar requis).
 test-release:
 	bash scripts/test-release-version.sh
+	bash scripts/test-aur-push.sh
 
 test-release-apk:
 	bash scripts/test-release-apk.sh
