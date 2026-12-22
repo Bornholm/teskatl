@@ -60,7 +60,10 @@ func SanitizeName(name string) string {
 // Ingest copie dans le stockage un fichier offert par l'agent de la
 // session, pour les clients (sens to_client). path doit désigner un fichier
 // ordinaire, par un chemin sans lien symbolique (l'adaptateur le contrôle
-// liens résolus) : un lien à n'importe quel niveau est refusé. f donne le nom
+// liens résolus). Sous Linux avec openat2 (noyau 5.6 et plus, appel non
+// filtré), un lien à n'importe quel niveau est refusé ; ailleurs, seul un
+// lien en dernière position l'est, et un répertoire parent remplacé par un
+// lien après le contrôle de l'adaptateur reste suivi. f donne le nom
 // présenté, la légende, le type, et la taille et l'empreinte calculées par
 // l'adaptateur au contrôle : un fichier modifié depuis est refusé. Le
 // fichier n'est disponible qu'une fois copié et vérifié.

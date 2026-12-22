@@ -26,3 +26,14 @@ func openNoLinks(path string) (*os.File, error) {
 	}
 	return os.NewFile(uintptr(fd), path), nil
 }
+
+// noLinksAtAnyLevel dit si openNoLinks refuse un lien à tous les niveaux
+// (openat2 disponible), et pas seulement en dernière position.
+func noLinksAtAnyLevel() bool {
+	fd, err := unix.Openat2(unix.AT_FDCWD, "/", &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS})
+	if err != nil {
+		return false
+	}
+	unix.Close(fd)
+	return true
+}

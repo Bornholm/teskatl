@@ -479,6 +479,9 @@ func TestPlaceInInboxLinkLandsElsewhere(t *testing.T) {
 // Ingest ouvre le chemin contrôlé par l'adaptateur sans suivre de lien,
 // à aucun niveau : un répertoire parent remplacé par un lien est refusé.
 func TestIngestRefusesLinkedParent(t *testing.T) {
+	if !noLinksAtAnyLevel() {
+		t.Skip("openat2 indisponible : seul le dernier composant est protégé")
+	}
 	s := open(t, Options{})
 	dir := t.TempDir()
 	other := t.TempDir()
