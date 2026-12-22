@@ -21,10 +21,11 @@ func (c *Client) AnnounceFile(ctx context.Context, ref string, f proto.FileInfo)
 	return m.(*proto.FileStatus).File, nil
 }
 
-// WriteChunk écrit un morceau d'un fichier annoncé (files.ChunkWriter).
-func (c *Client) WriteChunk(ctx context.Context, fileID string, offset int64, data []byte) (proto.FileInfo, error) {
+// WriteChunk écrit un morceau du fichier annoncé f, dans sa session
+// (files.ChunkWriter).
+func (c *Client) WriteChunk(ctx context.Context, f proto.FileInfo, offset int64, data []byte) (proto.FileInfo, error) {
 	m, err := c.request(ctx, func(id string) proto.Message {
-		return &proto.FileWrite{ID: id, FileID: fileID, Offset: offset, Data: data}
+		return &proto.FileWrite{ID: id, SessionID: f.SessionID, FileID: f.ID, Offset: offset, Data: data}
 	}, nil)
 	if err != nil {
 		return proto.FileInfo{}, err
@@ -32,10 +33,11 @@ func (c *Client) WriteChunk(ctx context.Context, fileID string, offset int64, da
 	return m.(*proto.FileStatus).File, nil
 }
 
-// ReadChunk lit un morceau d'un fichier vérifié (files.ChunkReader).
-func (c *Client) ReadChunk(ctx context.Context, fileID string, offset int64, n int) ([]byte, bool, error) {
+// ReadChunk lit un morceau du fichier vérifié f, dans sa session
+// (files.ChunkReader).
+func (c *Client) ReadChunk(ctx context.Context, f proto.FileInfo, offset int64, n int) ([]byte, bool, error) {
 	m, err := c.request(ctx, func(id string) proto.Message {
-		return &proto.FileRead{ID: id, FileID: fileID, Offset: offset, Length: n}
+		return &proto.FileRead{ID: id, SessionID: f.SessionID, FileID: f.ID, Offset: offset, Length: n}
 	}, nil)
 	if err != nil {
 		return nil, false, err

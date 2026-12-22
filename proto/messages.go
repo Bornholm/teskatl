@@ -317,22 +317,30 @@ type FileAnnounce struct {
 // morceau doit commencer au plus à File.Received : sans trou, mais un
 // morceau renvoyé après une coupure est réécrit sans dommage. Quand la
 // taille annoncée est atteinte, le démon vérifie l'empreinte : la réponse
-// porte alors l'état "verified" ou "failed".
+// porte alors l'état "verified" ou "failed". SessionID désigne la session
+// du fichier (identifiant ou préfixe) : un fichier d'une autre session est
+// refusé (unknown_file), comme un fichier qui n'est pas un envoi vers la
+// machine (file_unavailable) ou une session qui ne reçoit plus de fichiers
+// (capability_missing).
 type FileWrite struct {
-	ID     string `json:"id"`
-	FileID string `json:"file_id"`
-	Offset int64  `json:"offset"`
-	// Data est le contenu du morceau, en base64 sur le fil.
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	FileID    string `json:"file_id"`
+	Offset    int64  `json:"offset"`
+	// Data est le contenu du morceau : en base64 dans le contrat local, en
+	// chaîne d'octets CBOR dans le contrat distant.
 	Data []byte `json:"data"`
 }
 
-// FileRead lit un morceau d'un fichier vérifié, à partir de Offset, d'au
-// plus Length octets.
+// FileRead lit un morceau d'un fichier vérifié de la session SessionID
+// (identifiant ou préfixe), à partir de Offset, d'au plus Length octets.
+// Un fichier d'une autre session est refusé (unknown_file).
 type FileRead struct {
-	ID     string `json:"id"`
-	FileID string `json:"file_id"`
-	Offset int64  `json:"offset"`
-	Length int    `json:"length"`
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	FileID    string `json:"file_id"`
+	Offset    int64  `json:"offset"`
+	Length    int    `json:"length"`
 }
 
 // FileStatus répond à FileAnnounce et FileWrite : l'état du fichier.

@@ -130,6 +130,12 @@
 // l'annonce avec le sens "to_client" et l'écrit comme ci-dessus. Les
 // clients lisent un fichier vérifié par file_read, morceau par morceau, et
 // vérifient l'empreinte ; list_files donne les fichiers d'une session.
+// file_write et file_read nomment la session du fichier comme
+// file_announce et list_files : un fichier d'une autre session est inconnu
+// (unknown_file), et une écriture vérifie de nouveau que la session reçoit
+// des fichiers. Connaître l'identifiant d'un fichier (publié par
+// list_files et file_offered) ne suffit donc pas à le lire ni à l'écrire
+// depuis une autre session.
 //
 // Les fichiers vivent dans le répertoire d'état du démon, sous un nom tiré
 // au hasard, jusqu'à leur expiration ou la fin de la session.

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,10 +195,10 @@ func (s *scenario) fileRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.client.WriteChunk(ctx, small.ID, 0, []byte("abcdef")); remoteCode(err) != proto.CodeSizeMismatch {
+	if _, err := s.client.WriteChunk(ctx, small, 0, []byte("abcdef")); remoteCode(err) != proto.CodeSizeMismatch {
 		t.Fatalf("contenu plus long que l'annonce : %v", err)
 	}
-	if _, err := s.client.WriteChunk(ctx, small.ID, 2, []byte("cd")); remoteCode(err) != proto.CodeBadOffset {
+	if _, err := s.client.WriteChunk(ctx, small, 2, []byte("cd")); remoteCode(err) != proto.CodeBadOffset {
 		t.Fatalf("morceau avec un trou : %v", err)
 	}
 }
@@ -214,7 +215,7 @@ func (s *scenario) fileResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	half := int64(len(content) / 2)
-	if _, err := first.WriteChunk(ctx, info.ID, 0, content[:half]); err != nil {
+	if _, err := first.WriteChunk(ctx, info, 0, content[:half]); err != nil {
 		t.Fatal(err)
 	}
 	first.Close()
@@ -309,7 +310,91 @@ func (s *scenario) fileCapabilities(t *testing.T) {
 	checkRejected(t, acks, s.opts.Timeout, proto.CodeCapabilityMissing)
 }
 
+// otherSession ouvre une seconde session, tenue par un adaptateur minimal
+// branché directement sur le socket, qui reçoit des fichiers. Elle se
+// termine avec le test.
+func (s *scenario) otherSession(t *testing.T) string {
+	t.Helper()
+	nc, err := net.Dial("unix", s.env.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { nc.Close() })
+	w, r := proto.NewWriter(nc), proto.NewReader(nc)
+	if err := w.Write(&proto.Hello{
+		Versions: proto.SupportedVersions, Agent: proto.Agent{Name: "conformance-other", Version: "1"},
+		Capabilities: []string{proto.CapFileUpload}, Cwd: t.TempDir(), AgentSessionID: "other-" + token(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := r.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wel, ok := m.(*proto.Welcome)
+	if !ok || wel.SessionID == "" {
+		t.Fatalf("accueil de la seconde session : %#v", m)
+	}
+	// La connexion doit être lue : le démon y écrit.
+	go func() {
+		for {
+			if _, err := r.Read(); err != nil {
+				return
+			}
+		}
+	}()
+	return wel.SessionID
+}
+
+// fileIsolation : un fichier d'une autre session n'est ni lisible, ni
+// inscriptible, ni listé, ni repris depuis la session du scénario, même si
+// son identifiant est connu.
+func (s *scenario) fileIsolation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), s.opts.Timeout)
+	defer cancel()
+	other := s.otherSession(t)
+	content := []byte("fichier de l'autre session " + token())
+	done, err := s.client.Upload(ctx, other, bytes.NewReader(content), proto.FileInfo{Name: "autre.txt", Size: int64(len(content)), SHA256: digest(content), Direction: proto.DirectionToClient})
+	if err != nil || done.State != proto.FileVerified {
+		t.Fatalf("fichier de l'autre session : %+v %v", done, err)
+	}
+	partial, err := s.client.AnnounceFile(ctx, other, proto.FileInfo{Name: "partiel.txt", Size: int64(len(content)), SHA256: digest(content)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// La session du scénario vise les fichiers de l'autre.
+	foreign := func(f proto.FileInfo) proto.FileInfo { f.SessionID = s.info.ID; return f }
+	if _, _, err := s.client.ReadChunk(ctx, foreign(done), 0, 16); remoteCode(err) != proto.CodeUnknownFile {
+		t.Fatalf("lecture d'un fichier d'une autre session : %v", err)
+	}
+	if _, err := s.client.WriteChunk(ctx, foreign(partial), 0, content[:4]); remoteCode(err) != proto.CodeUnknownFile {
+		t.Fatalf("écriture dans un fichier d'une autre session : %v", err)
+	}
+	if _, err := s.client.AnnounceFile(ctx, s.info.ID, proto.FileInfo{ID: partial.ID}); remoteCode(err) != proto.CodeUnknownFile {
+		t.Fatalf("reprise d'un fichier d'une autre session : %v", err)
+	}
+	list, err := s.client.Files(ctx, s.info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range list {
+		if f.ID == done.ID || f.ID == partial.ID {
+			t.Fatalf("fichier d'une autre session listé : %+v", f)
+		}
+	}
+	// L'envoi partiel de l'autre session n'a pas bougé et reste à elle.
+	if got, err := s.env.Files.Get(partial.ID); err != nil || got.Received != 0 || got.SessionID != other {
+		t.Fatalf("envoi de l'autre session touché : %+v %v", got, err)
+	}
+	// Sa propre session lit le fichier.
+	var out bytes.Buffer
+	if err := files.Fetch(ctx, s.client, done, &out, 0); err != nil || !bytes.Equal(out.Bytes(), content) {
+		t.Fatalf("lecture dans sa session : %v", err)
+	}
+}
+
 func runFiles(t *testing.T, s *scenario) {
+	t.Run("file_isolation", s.fileIsolation)
 	t.Run("file_capability", s.fileCapabilities)
 	if s.info.HasCapability(proto.CapFileUpload) {
 		t.Run("file_upload", s.fileUpload)

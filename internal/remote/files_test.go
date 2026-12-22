@@ -18,6 +18,7 @@ import (
 	"github.com/bornholm/teskatl/internal/clientapi"
 	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/internal/remote/client"
+	"github.com/bornholm/teskatl/internal/testadapter"
 	"github.com/bornholm/teskatl/proto"
 )
 
@@ -193,7 +194,7 @@ func TestRemoteFileRefusals(t *testing.T) {
 	}
 
 	// Lecture d'un fichier inconnu.
-	if err := files.Fetch(ctx, mustFiles(t, conn), proto.FileInfo{ID: "f-inconnu", Size: 1}, &bytes.Buffer{}, 0); remoteCode(err) != proto.CodeUnknownFile {
+	if err := files.Fetch(ctx, mustFiles(t, conn), proto.FileInfo{ID: "f-inconnu", SessionID: f.session, Size: 1}, &bytes.Buffer{}, 0); remoteCode(err) != proto.CodeUnknownFile {
 		t.Fatalf("fichier inconnu : %v", err)
 	}
 }
@@ -425,5 +426,50 @@ func TestLargeTransferDoesNotDelayCommands(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("envoi inachevé")
+	}
+}
+
+// Par le flux de fichiers aussi, un fichier d'une autre session n'est ni
+// lisible ni inscriptible depuis une session qui le vise.
+func TestRemoteFileOtherSession(t *testing.T) {
+	f, c := fileFixture(t, fixtureFiles{})
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan *testadapter.Adapter, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		testadapter.Serve(ctx, testadapter.Config{Socket: f.env.Socket, Cwd: t.TempDir(), AgentSessionID: "autre"}, func(a *testadapter.Adapter) { ready <- a })
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	var other string
+	select {
+	case a := <-ready:
+		other = a.SessionID
+	case <-time.After(10 * time.Second):
+		t.Fatal("seconde session absente")
+	}
+	conn := dial(t, c, "poste")
+	tctx, tcancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer tcancel()
+	content := []byte("à l'autre session")
+	info, err := conn.Upload(tctx, other, bytes.NewReader(content), proto.FileInfo{
+		Name: "x.txt", Size: int64(len(content)), SHA256: sum(content), Direction: proto.DirectionToClient,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := mustFiles(t, conn)
+	foreign := info
+	foreign.SessionID = f.session
+	if _, _, err := fc.ReadChunk(tctx, foreign, 0, 8); remoteCode(err) != proto.CodeUnknownFile {
+		t.Fatalf("lecture depuis une autre session : %v", err)
+	}
+	partial, err := fc.AnnounceFile(tctx, other, proto.FileInfo{Name: "p.txt", Size: int64(len(content)), SHA256: sum(content), Direction: proto.DirectionToClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial.SessionID = f.session
+	if _, err := fc.WriteChunk(tctx, partial, 0, content); remoteCode(err) != proto.CodeUnknownFile {
+		t.Fatalf("écriture depuis une autre session : %v", err)
 	}
 }

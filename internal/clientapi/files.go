@@ -68,6 +68,22 @@ func fileRequest(c Conn, m proto.Message, opts Options) bool {
 			fail(m.ID, noFiles)
 			return true
 		}
+		// Le fichier doit appartenir à la session visée, être un envoi
+		// annoncé, et la session doit toujours recevoir des fichiers.
+		id, err := reg.Resolve(m.SessionID)
+		if err != nil {
+			fail(m.ID, err)
+			return true
+		}
+		cur, err := st.InSession(id, m.FileID)
+		if err != nil {
+			fail(m.ID, err)
+			return true
+		}
+		if err := reg.CheckUpload(id, cur.Direction); err != nil {
+			fail(m.ID, err)
+			return true
+		}
 		info, verified, err := st.WriteAt(m.FileID, m.Offset, m.Data)
 		if err != nil {
 			fail(m.ID, err)
@@ -88,6 +104,15 @@ func fileRequest(c Conn, m proto.Message, opts Options) bool {
 	case *proto.FileRead:
 		if st == nil {
 			fail(m.ID, noFiles)
+			return true
+		}
+		id, err := reg.Resolve(m.SessionID)
+		if err != nil {
+			fail(m.ID, err)
+			return true
+		}
+		if _, err := st.InSession(id, m.FileID); err != nil {
+			fail(m.ID, err)
 			return true
 		}
 		data, eof, err := st.ReadAt(m.FileID, m.Offset, m.Length)

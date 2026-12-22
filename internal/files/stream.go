@@ -13,28 +13,51 @@ import (
 	"github.com/bornholm/teskatl/proto"
 )
 
-// ChunkWriter écrit un morceau d'un fichier annoncé, à un décalage donné,
-// et rend l'état du fichier. Le stockage du démon l'implémente, le client
-// du contrat local aussi ; le protocole distant le fera de même.
+// ChunkWriter écrit un morceau du fichier annoncé f (f.ID, dans la session
+// f.SessionID), à un décalage donné, et rend l'état du fichier. Le
+// stockage du démon l'implémente, le client du contrat aussi (socket local
+// et flux distant).
 type ChunkWriter interface {
-	WriteChunk(ctx context.Context, fileID string, offset int64, data []byte) (proto.FileInfo, error)
+	WriteChunk(ctx context.Context, f proto.FileInfo, offset int64, data []byte) (proto.FileInfo, error)
 }
 
-// ChunkReader lit au plus n octets d'un fichier vérifié, à un décalage
-// donné. eof signale la fin du fichier.
+// ChunkReader lit au plus n octets du fichier vérifié f (f.ID, dans la
+// session f.SessionID), à un décalage donné. eof signale la fin du
+// fichier.
 type ChunkReader interface {
-	ReadChunk(ctx context.Context, fileID string, offset int64, n int) (data []byte, eof bool, err error)
+	ReadChunk(ctx context.Context, f proto.FileInfo, offset int64, n int) (data []byte, eof bool, err error)
 }
 
-// WriteChunk implémente ChunkWriter.
-func (s *Store) WriteChunk(_ context.Context, fileID string, offset int64, data []byte) (proto.FileInfo, error) {
-	info, _, err := s.WriteAt(fileID, offset, data)
+// WriteChunk implémente ChunkWriter. Un fichier d'une autre session que
+// f.SessionID (si elle est donnée) est inconnu.
+func (s *Store) WriteChunk(_ context.Context, f proto.FileInfo, offset int64, data []byte) (proto.FileInfo, error) {
+	if _, err := s.InSession(f.SessionID, f.ID); err != nil {
+		return proto.FileInfo{}, err
+	}
+	info, _, err := s.WriteAt(f.ID, offset, data)
 	return info, err
 }
 
-// ReadChunk implémente ChunkReader.
-func (s *Store) ReadChunk(_ context.Context, fileID string, offset int64, n int) ([]byte, bool, error) {
-	return s.ReadAt(fileID, offset, n)
+// ReadChunk implémente ChunkReader, avec le même contrôle de session.
+func (s *Store) ReadChunk(_ context.Context, f proto.FileInfo, offset int64, n int) ([]byte, bool, error) {
+	if _, err := s.InSession(f.SessionID, f.ID); err != nil {
+		return nil, false, err
+	}
+	return s.ReadAt(f.ID, offset, n)
+}
+
+// InSession rend un fichier s'il appartient à la session sessionID (toute
+// session si elle est vide), et unknown_file sinon : un fichier d'une
+// autre session n'existe pas pour qui ne la vise pas.
+func (s *Store) InSession(sessionID, id string) (proto.FileInfo, error) {
+	info, err := s.Get(id)
+	if err != nil {
+		return info, err
+	}
+	if sessionID != "" && info.SessionID != sessionID {
+		return proto.FileInfo{}, errorf(proto.CodeUnknownFile, "fichier inconnu dans cette session : %s", id)
+	}
+	return info, nil
 }
 
 // Send écrit le contenu de r dans le fichier annoncé info, à partir de
@@ -60,7 +83,7 @@ func Send(ctx context.Context, w ChunkWriter, info proto.FileInfo, r io.ReaderAt
 		if err != nil && !(errors.Is(err, io.EOF) && k == n) {
 			return info, fmt.Errorf("lecture du fichier à envoyer : %w", err)
 		}
-		st, err := w.WriteChunk(ctx, info.ID, offset, buf[:k])
+		st, err := w.WriteChunk(ctx, info, offset, buf[:k])
 		if err != nil {
 			return info, err
 		}
@@ -107,7 +130,7 @@ func FetchFrom(ctx context.Context, rd ChunkReader, info proto.FileInfo, w io.Wr
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		data, eof, err := rd.ReadChunk(ctx, info.ID, offset, chunk)
+		data, eof, err := rd.ReadChunk(ctx, info, offset, chunk)
 		if err != nil {
 			return err
 		}
