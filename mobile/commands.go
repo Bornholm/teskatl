@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -583,4 +584,44 @@ func (c *Core) Interrupting(machineID, sessionID string) (string, error) {
 		return "", err
 	}
 	return ml.interruptingTurn(sessionID), nil
+}
+
+// AnswerQuestions répond à un questionnaire de l'agent (question_result).
+// answerJSON est un objet question_answer. Comme une décision, la réponse
+// n'est jamais mise en file ni renvoyée : hors connexion, l'issue est failed
+// (machine_unreachable) ; une coupure avant l'accusé donne failed
+// (result_unknown), et la liste des questionnaires de la session dit alors
+// s'il est clos. Un questionnaire déjà clos donne rejected.
+func (c *Core) AnswerQuestions(machineID, sessionID, questionnaireID, answerJSON, commandID string) (string, error) {
+	ml, err := c.linkOf(machineID)
+	if err != nil {
+		return "", err
+	}
+	if sessionID == "" || questionnaireID == "" {
+		return "", errorf(CodeBadRequest, "session ou questionnaire manquant")
+	}
+	var a questionAnswer
+	if err := json.Unmarshal([]byte(answerJSON), &a); err != nil {
+		return "", errorf(CodeBadRequest, "réponse illisible : %v", err)
+	}
+	if commandID == "" {
+		commandID = NewCommandID()
+	}
+	ctx, cancel := context.WithTimeout(ml.ctx, 30*time.Second)
+	defer cancel()
+	ack, err := ml.link.AnswerQuestions(ctx, proto.QuestionReply{
+		CommandID: commandID, SessionID: sessionID, QuestionnaireID: questionnaireID,
+		Answers: a.Answers, Note: a.Note, Decline: a.Decline,
+	})
+	if err != nil {
+		return mustJSON(questionResult{Outcome: QuestionFailed, Failure: remoteFailure(err)}), nil
+	}
+	ml.poke()
+	switch {
+	case ack.Status == proto.AckAccepted:
+		return mustJSON(questionResult{Outcome: QuestionApplied}), nil
+	case ack.Code == proto.CodeQuestionClosed:
+		return mustJSON(questionResult{Outcome: QuestionRejected, Failure: &failure{Code: ack.Code, Message: ack.Message}}), nil
+	}
+	return mustJSON(questionResult{Outcome: QuestionFailed, Failure: &failure{Code: ack.Code, Message: ack.Message}}), nil
 }

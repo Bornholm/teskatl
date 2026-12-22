@@ -286,6 +286,31 @@ const (
 	InterruptRefused   = "refused"
 )
 
+// Issues d'une réponse à un questionnaire.
+const (
+	// QuestionApplied : l'agent a pris la réponse.
+	QuestionApplied = "applied"
+	// QuestionRejected : le questionnaire était déjà clos, répondu ailleurs
+	// ou fermé.
+	QuestionRejected = "rejected"
+	// QuestionFailed : la réponse n'est pas partie, ne convient pas, ou son
+	// sort est inconnu.
+	QuestionFailed = "failed"
+)
+
+// questionResult est l'issue d'une réponse à un questionnaire.
+type questionResult struct {
+	Outcome string   `json:"outcome"`
+	Failure *failure `json:"failure,omitempty"`
+}
+
+// questionAnswer est la réponse que donne l'application.
+type questionAnswer struct {
+	Answers []proto.QuestionAnswer `json:"answers,omitempty"`
+	Note    string                 `json:"note,omitempty"`
+	Decline bool                   `json:"decline,omitempty"`
+}
+
 // interruptResult est l'issue d'une demande d'interruption.
 type interruptResult struct {
 	Outcome string   `json:"outcome"`

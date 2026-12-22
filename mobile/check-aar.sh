@@ -77,6 +77,7 @@ for m in \
 	'java.lang.String retryCommand(java.lang.String, java.lang.String) throws java.lang.Exception' \
 	'java.lang.String replyApproval(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception' \
 	'java.lang.String interrupt(java.lang.String, java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception' \
+	'java.lang.String answerQuestions(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception' \
 	'java.lang.String interrupting(java.lang.String, java.lang.String) throws java.lang.Exception' \
 	'java.lang.String storageUsage() throws java.lang.Exception' \
 	'void purgeMachineHistory(java.lang.String) throws java.lang.Exception' \

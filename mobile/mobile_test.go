@@ -661,6 +661,55 @@ func TestLocalPrompt(t *testing.T) {
 	d.waitIdle(t)
 }
 
+// Questions de l'agent : l'appareil répond, une réponse tardive est
+// rejetée, une réponse donnée au terminal ferme le questionnaire ici aussi.
+// La liste de tâches suit.
+func TestQuestionsAndTasks(t *testing.T) {
+	d := newDaemon(t)
+	r := newRecorder()
+	c := openCore(t, t.TempDir(), r)
+	m := pair(t, c, d)
+	r.wait(t, "connexion", func() bool { return connected(r, m.ID) })
+	if err := c.Follow(m.ID, d.session); err != nil {
+		t.Fatal(err)
+	}
+	session := func() sessionView {
+		for _, s := range decode[[]sessionView](t, must(c.Sessions(m.ID))) {
+			if s.ID == d.session {
+				return s
+			}
+		}
+		return sessionView{}
+	}
+	must(c.SendInstruction(m.ID, d.session, "a1", "ask tasks", "", ""))
+	r.wait(t, "question en attente", func() bool { return len(session().Questions) == 1 })
+	id := session().Questions[0].ID
+	bad := decode[questionResult](t, must(c.AnswerQuestions(m.ID, d.session, id, `{"answers":[{"question":0,"options":[1]}]}`, "")))
+	if bad.Outcome != QuestionFailed || bad.Failure.Code != proto.CodeBadRequest {
+		t.Fatalf("réponse incomplète : %+v", bad)
+	}
+	good := `{"answers":[{"question":0,"options":[1]},{"question":1,"options":[0,2],"text":"et plus"}],"note":"vite"}`
+	if res := decode[questionResult](t, must(c.AnswerQuestions(m.ID, d.session, id, good, ""))); res.Outcome != QuestionApplied {
+		t.Fatalf("réponse : %+v", res)
+	}
+	if late := decode[questionResult](t, must(c.AnswerQuestions(m.ID, d.session, id, `{"decline":true}`, ""))); late.Outcome != QuestionRejected {
+		t.Fatalf("réponse tardive : %+v", late)
+	}
+	r.wait(t, "tâches", func() bool { s := session(); return s.Tasks != nil && len(s.Tasks.Items) == 2 && len(s.Questions) == 0 })
+	d.waitIdle(t)
+	must(c.SendInstruction(m.ID, d.session, "a2", "ask local", "", ""))
+	key := m.ID + "/" + d.session
+	r.wait(t, "réponse au terminal", func() bool {
+		for _, e := range r.events[key] {
+			if e.Event.Kind == proto.EventQuestionClosed && e.Event.Questionnaire.Resolution.DecidedBy.Kind == proto.DeciderLocalUI {
+				return true
+			}
+		}
+		return false
+	})
+	d.waitIdle(t)
+}
+
 // Coupure de la machine pendant le suivi : hors ligne, l'historique se
 // lit, une instruction est mise en file (et survit à la fermeture du
 // cœur), une réorientation, une approbation et une interruption sont
@@ -712,6 +761,10 @@ func TestOfflineQueueAndResume(t *testing.T) {
 	ir := decode[interruptResult](t, must(c.Interrupt(m.ID, d.session, "t1", "")))
 	if ir.Outcome != InterruptRefused || ir.Failure.Code != CodeMachineUnreachable {
 		t.Fatalf("interruption hors ligne : %+v", ir)
+	}
+	qr := decode[questionResult](t, must(c.AnswerQuestions(m.ID, d.session, "x", `{"decline":true}`, "")))
+	if qr.Outcome != QuestionFailed || qr.Failure.Code != CodeMachineUnreachable {
+		t.Fatalf("réponse hors ligne : %+v", qr)
 	}
 	outbox := decode[[]commandView](t, must(c.Outbox()))
 	if len(outbox) != 1 || outbox[0].ID != "q1" {

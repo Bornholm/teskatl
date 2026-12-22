@@ -1,0 +1,6 @@
+{
+  "outcome": "rejected",
+  "failure": {
+    "code": "question_closed"
+  }
+}

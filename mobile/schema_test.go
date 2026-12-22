@@ -132,12 +132,26 @@ func TestSchema(t *testing.T) {
 		"approval_rejected":   approvalResult{Outcome: ApprovalRejected, Resolution: &proto.Resolution{Outcome: proto.OutcomeDenied, DecidedBy: proto.Decider{Kind: proto.DeciderLocalUI}}},
 		"interrupt_refused":   interruptResult{Outcome: InterruptRefused, Failure: &failure{Code: proto.CodeTurnEnded}},
 		"interrupt_requested": interruptResult{Outcome: InterruptRequested},
-		"pending_approvals":   []pendingApproval{{MachineID: machineID, SessionID: sessionID, Cwd: "/home/dev/projet", CreatedAt: &t0, Approval: sampleApproval()}},
-		"storage":             storageView{HistoryBytes: 182044, Events: 950, DatabaseBytes: 524288},
-		"status":              statusView{SchemaVersion: SchemaVersion, Version: Version, DeviceID: "12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB", DeviceName: "Pixel", NetworkAvailable: true, Foreground: true, Machines: 1},
-		"failure":             failure{Code: CodeMachineUnreachable, Message: "lien non établi"},
-		"options":             options{Rendezvous: []string{"/dns4/rdv.example.org/tcp/4001/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"}, MDNS: func() *bool { b := true; return &b }(), SessionPollMillis: 5000, AppVersion: "0.1.0", LogLevel: "info"},
-		"command_deleted":     func() commandView { c := sampleCommand(CommandQueued, nil); c.Deleted = true; return c }(),
+		"question_applied":    questionResult{Outcome: QuestionApplied},
+		"question_rejected":   questionResult{Outcome: QuestionRejected, Failure: &failure{Code: proto.CodeQuestionClosed}},
+		"question_answer":     questionAnswer{Answers: []proto.QuestionAnswer{{Question: 0, Options: []int{1}}, {Question: 1, Options: []int{0, 2}, Text: "et la CI", Note: "sans urgence"}}, Note: "merci"},
+		"session_questions": func() sessionView {
+			s := sampleSession()
+			s.State, s.Approvals = proto.StateRunning, nil
+			s.Capabilities = append(s.Capabilities, proto.CapQuestions)
+			s.Questions = []proto.Questionnaire{{ID: "q-51c0", TurnID: "t-3", ToolCallID: "call-2", AskedAt: &t0, Questions: []proto.Question{
+				{Header: "Base", Text: "Quelle base ?", FreeText: true, Options: []proto.QuestionOption{{Label: "SQLite", Description: "un fichier"}, {Label: "bbolt"}}},
+				{Header: "Options", Text: "Quoi d'autre ?", Multiple: true, FreeText: true, Options: []proto.QuestionOption{{Label: "Tests"}, {Label: "Docs"}, {Label: "CI"}}},
+			}}}
+			s.Tasks = &proto.TaskList{Items: []proto.Task{{ID: "1", Title: "Lire le code", Status: proto.TaskCompleted}, {ID: "2", Title: "Écrire les tests", Status: proto.TaskInProgress, Activity: "écrit les tests", DependsOn: []string{"1"}}}}
+			return s
+		}(),
+		"pending_approvals": []pendingApproval{{MachineID: machineID, SessionID: sessionID, Cwd: "/home/dev/projet", CreatedAt: &t0, Approval: sampleApproval()}},
+		"storage":           storageView{HistoryBytes: 182044, Events: 950, DatabaseBytes: 524288},
+		"status":            statusView{SchemaVersion: SchemaVersion, Version: Version, DeviceID: "12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB", DeviceName: "Pixel", NetworkAvailable: true, Foreground: true, Machines: 1},
+		"failure":           failure{Code: CodeMachineUnreachable, Message: "lien non établi"},
+		"options":           options{Rendezvous: []string{"/dns4/rdv.example.org/tcp/4001/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"}, MDNS: func() *bool { b := true; return &b }(), SessionPollMillis: 5000, AppVersion: "0.1.0", LogLevel: "info"},
+		"command_deleted":   func() commandView { c := sampleCommand(CommandQueued, nil); c.Deleted = true; return c }(),
 		"command_with_files": func() commandView {
 			c := sampleCommand(CommandQueued, nil)
 			c.Text, c.Attachments = "", []string{"t-5b1c0e9a"}
