@@ -227,6 +227,24 @@ describe("PromptHandler et pièces jointes", () => {
 		assert.equal(sent.length, 0);
 	});
 
+	it("retire les pièces déjà déposées quand une suivante est refusée", async () => {
+		const { cwd, h, acks, sent, received } = setup(false);
+		h.handle({
+			type: "prompt",
+			command_id: "c1",
+			content: [
+				{ type: "file", file: stored("un", "a.txt") },
+				{ type: "file", file: stored("deux", "b.txt") },
+				{ type: "file", file: { ...stored("x", "c.txt"), sha256: sha("y") } },
+			],
+		});
+		await until(() => acks.length > 0);
+		assert.equal(acks[0].status, "rejected");
+		assert.equal(sent.length, 0);
+		assert.equal(received.length, 0);
+		assert.deepEqual(readdirSync(join(cwd, ".teskatl/inbox")), []);
+	});
+
 	it("rejette une pièce jointe si l'adaptateur ne reçoit pas de fichiers", async () => {
 		const acks: CommandAck[] = [];
 		const h = new PromptHandler({ sendAck: (a) => acks.push(a), agent: { sendUserMessage: () => {} }, translator: new Translator() });

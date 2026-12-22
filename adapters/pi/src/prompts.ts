@@ -14,6 +14,7 @@
 // tranché, mais relie le message à sa commande pour que le client
 // réconcilie.
 
+import { rm } from "node:fs/promises";
 import { formatSize, inlineImage, type Placed } from "./files.ts";
 import { Codes, type CommandAck, type FileInfo, type Prompt } from "./protocol.ts";
 import type { Translator } from "./translate.ts";
@@ -132,8 +133,17 @@ export class PromptHandler {
 		this.sendAck({ type: "command_ack", command_id: commandId, status: "rejected", code, message });
 	}
 
-	/** Dépose les pièces jointes, puis injecte l'instruction qui les cite. */
+	/**
+	 * Dépose les pièces jointes, puis injecte l'instruction qui les cite.
+	 * Une instruction rejetée ne laisse aucune de ses pièces dans la boîte
+	 * de réception : celles déjà déposées sont retirées, l'agent ne doit
+	 * pas tomber sur des fichiers d'une instruction qu'il n'a jamais reçue.
+	 */
 	private async handleWithFiles(p: Prompt): Promise<void> {
+		const placed: Placed[] = [];
+		const discard = async () => {
+			await Promise.all(placed.map((got) => rm(got.abs, { force: true }).catch(() => {})));
+		};
 		try {
 			const files = this.files;
 			if (!files) {
@@ -143,7 +153,6 @@ export class PromptHandler {
 			const texts: string[] = [];
 			const lines: string[] = [];
 			const images: { type: "image"; data: string; mimeType: string }[] = [];
-			const placed: Placed[] = [];
 			for (const c of p.content ?? []) {
 				if (c.type === "text" && typeof c.text === "string") {
 					if (c.text.trim() !== "") texts.push(c.text);
@@ -154,6 +163,7 @@ export class PromptHandler {
 					try {
 						got = await files.place(c.file);
 					} catch (err) {
+						await discard();
 						this.reject(p.command_id, Codes.agentRejected, `pièce jointe ${c.file.name ?? c.file.id ?? ""} non déposée : ${err instanceof Error ? err.message : String(err)}`);
 						return;
 					}
@@ -178,6 +188,7 @@ export class PromptHandler {
 			this.inject(p, { content, text });
 		} catch (err) {
 			this.log?.(`instruction ${p.command_id} : ${String(err)}`);
+			await discard();
 			this.reject(p.command_id, Codes.agentRejected, err instanceof Error ? err.message : String(err));
 		}
 	}
