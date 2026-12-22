@@ -18,7 +18,7 @@ import (
 func TestAnnounce(t *testing.T) {
 	relay, err := New(Options{
 		ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0", "/ip4/127.0.0.1/udp/0/quic-v1"}, PublicReachable: true,
-		Announce: []string{"/dns4/relay.example.org", "/dns4/relay.example.org/tcp/443"},
+		Announce: []string{"/dns4/relay.example.org", "/dns4/relay.example.org", "/dns4/relay.example.org/tcp/443", "/dns4/relay.example.org/tcp/443"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestAnnounce(t *testing.T) {
 
 func TestAnnounceInvalid(t *testing.T) {
 	for _, a := range []string{
-		"relay.example.org", "/tcp/443", "/ip4/0.0.0.0", "/dns4/a b", "/dns4/a;id", "/dns4/$(id)",
+		"relay.example.org", "/tcp/443", "/ip4/0.0.0.0", "/ip4/127.0.0.1", "/ip4/127.0.0.1/tcp/4002", "/ip6/::1", "/ip4/169.254.1.1", "/ip6/fe80::1", "/dns4/localhost", "/dns4/a b", "/dns4/a;id", "/dns4/$(id)",
 		"/dns4/a/udp/4002", "/dns4/a/tcp/443/p2p-circuit",
 		"/dns4/a/tcp/1/p2p/12D3KooWBysjcDyzknsx8AxBhxnngJCk5hPvSCMxnx7BKNbyevrK",
 	} {

@@ -39,7 +39,7 @@ The relay lists the addresses of its network interfaces. Behind a NAT it does no
 teskatl-relay --announce /dns4/relay.example.org
 ```
 
-A name or IP alone takes each listen transport and port. If the public port differs, give the full address, for example `/dns4/relay.example.org/udp/443/quic-v1`. `/dns4` and `/ip4` cover the IPv4 listeners, `/dns6` and `/ip6` the IPv6 ones, `/dns` both.
+A name or IP alone takes each listen transport and port. If the public port differs, give the full address, for example `/dns4/relay.example.org/udp/443/quic-v1`. `/dns4` and `/ip4` cover the IPv4 listeners, `/dns6` and `/ip6` the IPv6 ones, `/dns` both. The relay refuses to start with a loopback, link-local or virtual bridge address here.
 
 The relay shows these addresses first on its page, and also announces them to every peer over libp2p, in addition to its own. A machine builds its relayed address from what the relay announces. Behind a NAT, without `--announce`, that would be a private address.
 

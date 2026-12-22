@@ -68,6 +68,10 @@ func Unreachable(addr string, bridges []*net.IPNet) string {
 	case ip.IsUnspecified():
 		return "adresse non spécifiée"
 	}
+	if manet.IsPublicAddr(m) {
+		// Un pont peut porter l'adresse publique d'un serveur (br-ext…).
+		return ""
+	}
 	for _, n := range bridges {
 		if n.Contains(ip) {
 			return "adresse d'un pont virtuel de la machine (Docker, libvirt…)"

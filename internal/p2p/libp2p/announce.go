@@ -2,13 +2,14 @@ package libp2p
 
 import (
 	"fmt"
-	"net"
 	"regexp"
+	"strings"
 
 	ci "github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 
+	"github.com/bornholm/teskatl/internal/p2p/netaddr"
 	"github.com/bornholm/teskatl/internal/p2p/transport"
 )
 
@@ -21,6 +22,7 @@ func parseAnnounce(addrs []string, key ci.PrivKey) ([]ma.Multiaddr, error) {
 	bad := func(s, why string) error {
 		return fmt.Errorf("adresse à annoncer %q : %s : %w", s, why, transport.ErrInvalidArgument)
 	}
+	bridges := netaddr.BridgeNets()
 	var out []ma.Multiaddr
 	for _, s := range addrs {
 		m, err := ma.NewMultiaddr(s)
@@ -39,12 +41,15 @@ func parseAnnounce(addrs []string, key ci.PrivKey) ([]ma.Multiaddr, error) {
 		host, rest := ma.SplitFirst(m)
 		switch host.Protocol().Code {
 		case ma.P_IP4, ma.P_IP6:
-			if net.ParseIP(host.Value()).IsUnspecified() {
-				return nil, bad(s, "adresse non spécifiée")
+			if why := netaddr.Unreachable(m.String(), bridges); why != "" {
+				return nil, bad(s, why+", injoignable depuis une autre machine")
 			}
 		case ma.P_DNS, ma.P_DNS4, ma.P_DNS6:
 			if !dnsName.MatchString(host.Value()) {
 				return nil, bad(s, "nom DNS invalide")
+			}
+			if n := strings.ToLower(strings.TrimSuffix(host.Value(), ".")); n == "localhost" || strings.HasSuffix(n, ".localhost") {
+				return nil, bad(s, "nom de la boucle locale, injoignable depuis une autre machine")
 			}
 		default:
 			return nil, bad(s, "attendu /ip4, /ip6, /dns, /dns4 ou /dns6")
@@ -54,7 +59,7 @@ func parseAnnounce(addrs []string, key ci.PrivKey) ([]ma.Multiaddr, error) {
 		}
 		out = append(out, m)
 	}
-	return out, nil
+	return unique(out), nil
 }
 
 // dialable dit si rest est un transport que les clients Teskatl savent
