@@ -40,7 +40,6 @@ modification de `mobile/`, il faut reconstruire l'archive et la recopier.
 ```sh
 ./gradlew testDebugUnitTest           # tests JVM et Robolectric
 ./gradlew recordRoborazziDebug        # régénère les captures de src/test/screenshots
-./gradlew assembleDebugAndroidTest    # tests instrumentés (émulateur)
 ```
 
 Les tests JVM ne chargent pas la bibliothèque native : l'application de test
