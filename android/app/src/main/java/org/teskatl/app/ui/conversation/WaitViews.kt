@@ -167,7 +167,7 @@ private fun taskLook(s: TaskStatus): Look {
     return when (s) {
         TaskStatus.COMPLETED -> Look(stringResource(R.string.task_completed), TkIcons.Check, c.primary)
         TaskStatus.IN_PROGRESS -> Look(stringResource(R.string.task_in_progress), TkIcons.Spinner, c.primary)
-        TaskStatus.PENDING -> Look(stringResource(R.string.task_pending), TkIcons.Hourglass, c.onSurfaceVariant)
+        TaskStatus.PENDING -> Look(stringResource(R.string.task_pending), TkIcons.Circle, c.onSurfaceVariant)
     }
 }
 
