@@ -44,8 +44,9 @@ sealed interface Change {
     data class Applied(val level: Boolean) : Change
     data class Refused(val reason: Failure) : Change
 
-    // Issue inconnue ; [checked] : la machine a redit le modèle en vigueur.
-    data class Unsure(val checked: Boolean) : Change
+    // Issue inconnue ; [checked] : la machine a redit le modèle en vigueur, ou
+    // n'a pas pu ; null tant qu'elle est interrogée.
+    data class Unsure(val checked: Boolean?) : Change
 }
 
 data class ModelList(
@@ -220,14 +221,21 @@ class ModelsViewModel(private val repo: TeskatlRepository, private val ref: Sess
         if (change.value is Change.InFlight) return
         change.value = Change.InFlight(target)
         viewModelScope.launch {
-            // Quitter l'écran n'annule pas un changement parti.
-            val r = withContext(NonCancellable) { send() }
-            change.value = when (r) {
-                ChangeResult.Applied -> {
-                    repo.refreshSession(ref)
-                    Change.Applied(level)
+            // Quitter l'écran n'annule ni un changement parti, ni la relève qui
+            // le montre à la conversation. L'issue se dit avant la relève : une
+            // machine lente ne bloque pas le changement suivant.
+            withContext(NonCancellable) {
+                val r = send()
+                val refused = (r as? ChangeResult.Refused)?.reason
+                val said = when {
+                    refused == null -> Change.Applied(level)
+                    (refused as? Failure.Known)?.kind in UNKNOWN -> Change.Unsure(checked = null)
+                    else -> Change.Refused(refused)
                 }
-                is ChangeResult.Refused -> if ((r.reason as? Failure.Known)?.kind in UNKNOWN) Change.Unsure(repo.refreshSession(ref)) else Change.Refused(r.reason)
+                change.value = said
+                if (said is Change.Refused) return@withContext
+                val refreshed = repo.refreshSession(ref)
+                if (said is Change.Unsure) change.compareAndSet(said, Change.Unsure(refreshed))
             }
         }
     }

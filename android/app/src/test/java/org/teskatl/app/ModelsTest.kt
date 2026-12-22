@@ -154,6 +154,29 @@ class ModelsTest {
         assertEquals(listOf(":0", ":100", ":200"), r.asked)
     }
 
+    // Changement appliqué : l'écran n'attend pas la relève, et la relève a
+    // lieu même si l'écran est quitté.
+    @Test
+    fun refreshNeitherBlocksNorIsLost() = runTest(main) {
+        val r = repo()
+        val vm = ModelsViewModel(r, ref)
+        settle()
+        r.refreshGate = CompletableDeferred()
+        vm.setModel(all[4])
+        settle()
+        assertEquals(Change.Applied(level = false), vm.state.value.change)
+        assertTrue(vm.state.value.canModel)
+        r.refreshGate = null
+        r.gate = CompletableDeferred()
+        val before = r.refreshes
+        vm.setModel(all[5])
+        settle()
+        androidx.lifecycle.ViewModelStore().apply { put("vm", vm) }.clear()
+        r.gate!!.complete(Unit)
+        settle()
+        assertEquals(before + 1, r.refreshes)
+    }
+
     // La machine cherche : seule la dernière saisie lui est demandée, et une
     // réponse en retard à une autre recherche ne la remplace pas.
     @Test

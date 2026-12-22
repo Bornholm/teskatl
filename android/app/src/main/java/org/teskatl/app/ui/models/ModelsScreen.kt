@@ -193,7 +193,11 @@ private fun Status(state: ModelsUiState) {
         is Change.Refused -> Notice(TkIcons.Warning, c.error, stringResource(R.string.models_refused), failureText(ch.reason))
         is Change.Unsure -> Notice(
             TkIcons.Help, c.attention, stringResource(R.string.models_unsure),
-            if (ch.checked) stringResource(R.string.models_unsure_help, shortModel(state.session?.model.orEmpty())) else stringResource(R.string.models_unsure_offline),
+            when (ch.checked) {
+                null -> stringResource(R.string.question_checking)
+                true -> stringResource(R.string.models_unsure_help, shortModel(state.session?.model.orEmpty()))
+                false -> stringResource(R.string.models_unsure_offline)
+            },
         )
         is Change.Applied -> Notice(TkIcons.Check, c.primary, stringResource(if (ch.level) R.string.models_level_changed else R.string.models_changed), if (state.turnActive) stringResource(R.string.models_turn) else null)
         else -> when {
