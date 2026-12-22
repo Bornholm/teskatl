@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bornholm/teskatl/internal/pairing"
@@ -80,6 +81,8 @@ type Core struct {
 	network    bool
 	foreground bool
 	pairCancel context.CancelFunc
+	// pairGen numérote les appairages et leurs annulations.
+	pairGen atomic.Uint64
 
 	// cmdMu sérialise les changements d'état des commandes. Pris avant
 	// tmu quand il faut les deux.
@@ -503,6 +506,11 @@ func (c *Core) Pair(input string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 2*time.Minute)
 	c.pairCancel = cancel
+	// Chaque appairage a son numéro : une étape n'est livrée que si son
+	// appairage est toujours le dernier ouvert et n'a pas été annulé au
+	// moment de la livraison. Celles d'un appairage annulé, encore en
+	// file, sont abandonnées et ne se mêlent pas au suivant.
+	gen := c.pairGen.Add(1)
 	c.mu.Unlock()
 	defer func() {
 		cancel()
@@ -512,7 +520,11 @@ func (c *Core) Pair(input string) (string, error) {
 	}()
 	input = strings.TrimSpace(input)
 	res, err := c.cl.PairProgress(ctx, input, func(step string) {
-		c.disp.post(func(l Listener) { l.OnPairingStep(step) })
+		c.disp.post(func(l Listener) {
+			if c.pairGen.Load() == gen {
+				l.OnPairingStep(step)
+			}
+		})
 	})
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -572,6 +584,8 @@ func (c *Core) CancelPairing() {
 	defer c.mu.Unlock()
 	if c.pairCancel != nil {
 		c.pairCancel()
+		// Les étapes encore en file ne sont plus livrées.
+		c.pairGen.Add(1)
 	}
 }
 

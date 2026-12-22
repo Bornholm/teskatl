@@ -641,6 +641,10 @@ func Claim(ctx context.Context, tr transport.Transport, peer transport.PeerID, c
 	if dl, ok := ctx.Deadline(); ok {
 		st.SetDeadline(dl)
 	}
+	// Une annulation coupe aussitôt une lecture ou une écriture en
+	// attente : l'échéance seule la ferait attendre ExchangeTimeout.
+	stop := context.AfterFunc(ctx, func() { st.Reset() })
+	defer stop()
 	joiner, inviter := tr.LocalPeer(), peer
 	msgA, state, err := cpace.Start(code.String(), contextInfo(code.Channel, joiner, inviter))
 	if err != nil {
