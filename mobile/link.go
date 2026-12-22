@@ -58,9 +58,11 @@ func newMachineLink(c *Core, id string) (*machineLink, error) {
 	return ml, nil
 }
 
-// close ferme le lien et ses suivis.
+// close ferme le lien et ses suivis. Les événements reçus et pas encore
+// gardés sont abandonnés : ils seront relevés de nouveau.
 func (ml *machineLink) close() {
 	ml.cancel()
+	ml.pauseFollows()
 	ml.link.Close()
 	<-ml.done
 }
@@ -259,11 +261,21 @@ func (ml *machineLink) interruptingTurn(session string) string {
 
 // --- Suivis ------------------------------------------------------------------
 
-// follow suit une session pour le cœur : il garde chaque événement reçu
-// et signale les lacunes.
+// follow est le suivi d'une session par le cœur. Chaque abonnement
+// (start) a son propre récepteur, sub : un abonnement arrêté, pour une
+// purge par exemple, ne peut plus rien livrer ni garder.
 type follow struct {
 	ml      *machineLink
 	session string
+
+	mu  sync.Mutex
+	sub *followSub
+}
+
+// followSub reçoit les événements d'un abonnement : il garde chacun et
+// signale les lacunes.
+type followSub struct {
+	fo *follow
 
 	mu      sync.Mutex
 	f       *client.Follow
@@ -280,7 +292,11 @@ func (ml *machineLink) follow(session string) error {
 	fo := &follow{ml: ml, session: session}
 	ml.follows[session] = fo
 	ml.mu.Unlock()
-	return fo.start()
+	if err := fo.start(); err != nil {
+		ml.unfollow(session)
+		return err
+	}
+	return nil
 }
 
 // start abonne le suivi après le dernier numéro gardé.
@@ -289,25 +305,46 @@ func (fo *follow) start() error {
 	if err != nil {
 		return err
 	}
+	sub := &followSub{fo: fo, cursor: last}
 	fo.mu.Lock()
-	fo.cursor, fo.stopped = last, false
+	fo.sub = sub
 	fo.mu.Unlock()
-	f := fo.ml.link.Follow(fo.session, last, fo)
-	fo.mu.Lock()
-	fo.f = f
-	fo.mu.Unlock()
+	f := fo.ml.link.Follow(fo.session, last, sub)
+	sub.mu.Lock()
+	sub.f = f
+	stopped := sub.stopped
+	sub.mu.Unlock()
+	if stopped {
+		f.Stop()
+	}
 	return nil
 }
 
-// stop arrête l'abonnement, sans retirer le suivi.
+// stop arrête l'abonnement en cours, sans retirer le suivi.
 func (fo *follow) stop() {
 	fo.mu.Lock()
-	f := fo.f
-	fo.f, fo.stopped = nil, true
+	sub := fo.sub
+	fo.sub = nil
 	fo.mu.Unlock()
+	if sub != nil {
+		sub.stop()
+	}
+}
+
+func (sub *followSub) stop() {
+	sub.mu.Lock()
+	f := sub.f
+	sub.stopped = true
+	sub.mu.Unlock()
 	if f != nil {
 		f.Stop()
 	}
+}
+
+func (sub *followSub) isStopped() bool {
+	sub.mu.Lock()
+	defer sub.mu.Unlock()
+	return sub.stopped
 }
 
 func (ml *machineLink) unfollow(session string) {
@@ -361,24 +398,24 @@ func (ml *machineLink) restartFollow(session string) {
 }
 
 // OnSubscribed reçoit chaque (ré)abonnement.
-func (fo *follow) OnSubscribed(info proto.SessionInfo, gap bool) {
+func (sub *followSub) OnSubscribed(info proto.SessionInfo, gap bool) {
+	fo := sub.fo
+	if sub.isStopped() {
+		return
+	}
 	fo.ml.updateSession(info)
 	if !gap {
 		return
 	}
-	fo.mu.Lock()
-	if fo.stopped {
-		fo.mu.Unlock()
+	sub.mu.Lock()
+	from, to := sub.cursor+1, info.FirstSeq-1
+	if sub.stopped || info.FirstSeq == 0 || to < from {
+		sub.mu.Unlock()
 		return
 	}
-	from, to := fo.cursor+1, info.FirstSeq-1
-	if info.FirstSeq == 0 || to < from {
-		fo.mu.Unlock()
-		return
-	}
-	fo.cursor = to
-	fo.mu.Unlock()
-	fo.ml.c.wr.push(pendingEvent{machine: fo.ml.id, session: fo.session, ev: storedEvent{
+	sub.cursor = to
+	sub.mu.Unlock()
+	fo.ml.c.wr.push(pendingEvent{machine: fo.ml.id, session: fo.session, sub: sub, ev: storedEvent{
 		Seq: to, Time: time.Now().UTC(),
 		Event: proto.Event{Kind: proto.EventHistoryGap, Missing: int(to - from + 1)},
 		Gap:   &gapView{FromSeq: from, ToSeq: to},
@@ -386,15 +423,16 @@ func (fo *follow) OnSubscribed(info proto.SessionInfo, gap bool) {
 }
 
 // OnRecord reçoit un événement, dans l'ordre, sans doublon.
-func (fo *follow) OnRecord(rec proto.Record) {
-	fo.mu.Lock()
-	if fo.stopped || rec.Seq <= fo.cursor {
-		fo.mu.Unlock()
+func (sub *followSub) OnRecord(rec proto.Record) {
+	fo := sub.fo
+	sub.mu.Lock()
+	if sub.stopped || rec.Seq <= sub.cursor {
+		sub.mu.Unlock()
 		return
 	}
-	fo.cursor = rec.Seq
-	fo.mu.Unlock()
-	fo.ml.c.wr.push(pendingEvent{machine: fo.ml.id, session: fo.session, ev: storedEvent{Seq: rec.Seq, Time: rec.Time, Event: rec.Event}})
+	sub.cursor = rec.Seq
+	sub.mu.Unlock()
+	fo.ml.c.wr.push(pendingEvent{machine: fo.ml.id, session: fo.session, sub: sub, ev: storedEvent{Seq: rec.Seq, Time: rec.Time, Event: rec.Event}})
 	switch rec.Event.Kind {
 	case proto.EventStateChanged, proto.EventSessionEnded, proto.EventApprovalRequested,
 		proto.EventApprovalResolved, proto.EventTurnStarted, proto.EventTurnEnded, proto.EventSessionUpdated:
@@ -403,13 +441,11 @@ func (fo *follow) OnRecord(rec proto.Record) {
 	}
 }
 
-// OnEnd reçoit la fin du suivi.
-func (fo *follow) OnEnd(err error) {
-	fo.mu.Lock()
-	stopped := fo.stopped
-	fo.mu.Unlock()
+// OnEnd reçoit la fin de l'abonnement.
+func (sub *followSub) OnEnd(err error) {
+	fo := sub.fo
 	ml := fo.ml
-	if err == nil || stopped || ml.ctx.Err() != nil {
+	if err == nil || sub.isStopped() || ml.ctx.Err() != nil {
 		// Arrêt demandé, ou lien fermé.
 		return
 	}

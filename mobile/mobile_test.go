@@ -858,10 +858,12 @@ func TestGapIsRecorded(t *testing.T) {
 		delete(c.links, "m")
 		c.mu.Unlock()
 	})
-	fo := &follow{ml: ml, session: "s", cursor: 3}
-	fo.OnSubscribed(proto.SessionInfo{ID: "s", FirstSeq: 10, LastSeq: 11, State: proto.StateIdle}, true)
+	fo := &follow{ml: ml, session: "s"}
+	sub := &followSub{fo: fo, cursor: 3}
+	fo.sub = sub
+	sub.OnSubscribed(proto.SessionInfo{ID: "s", FirstSeq: 10, LastSeq: 11, State: proto.StateIdle}, true)
 	for _, n := range []uint64{9, 10, 11} {
-		fo.OnRecord(proto.Record{SessionID: "s", Seq: n, Time: time.Now(), Event: proto.Event{Kind: proto.EventStateChanged, State: proto.StateIdle}})
+		sub.OnRecord(proto.Record{SessionID: "s", Seq: n, Time: time.Now(), Event: proto.Event{Kind: proto.EventStateChanged, State: proto.StateIdle}})
 	}
 	c.wr.flush(c)
 	h := history(t, c, "m", "s")

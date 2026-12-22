@@ -181,6 +181,8 @@ func (c *Core) Close() error {
 		c.pairCancel()
 	}
 	c.mu.Unlock()
+	// Ce qui est reçu est gardé avant l'arrêt des suivis.
+	c.wr.flush(c)
 	for _, ml := range links {
 		ml.close()
 	}
@@ -823,9 +825,15 @@ func (w *writer) flush(c *Core) {
 	w.busy.Lock()
 	defer w.busy.Unlock()
 	w.mu.Lock()
-	batch := w.queue
+	queued := w.queue
 	w.queue = nil
 	w.mu.Unlock()
+	batch := queued[:0]
+	for _, p := range queued {
+		if p.sub == nil || !p.sub.isStopped() {
+			batch = append(batch, p)
+		}
+	}
 	if len(batch) == 0 {
 		return
 	}

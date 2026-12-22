@@ -124,7 +124,10 @@ func sessionBucket(tx *bolt.Tx, machine, session string, create bool) (*bolt.Buc
 // pendingEvent est un événement à garder.
 type pendingEvent struct {
 	machine, session string
-	ev               storedEvent
+	// sub est l'abonnement qui l'a reçu : s'il est arrêté, l'événement
+	// est abandonné (il sera relevé de nouveau).
+	sub *followSub
+	ev  storedEvent
 }
 
 // appendEvents garde des événements, dans une seule transaction, et rend
