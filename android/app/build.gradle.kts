@@ -1,7 +1,19 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
     id("io.github.takahirom.roborazzi")
+}
+
+// Cœur mobile en Go (façade gomobile), construit hors de ce projet par
+// `make aar` à la racine du dépôt, puis copié ici (voir android/README.md).
+// Le fichier n'est pas versionné.
+val coreAar = file("libs/teskatl.aar")
+if (!coreAar.isFile) {
+    throw GradleException(
+        "Cœur mobile absent : ${coreAar.path}. Construire l'archive avec `make aar` à la racine du dépôt, " +
+            "puis la copier : cp build/android/teskatl.aar android/app/libs/ (voir android/README.md).",
+    )
 }
 
 android {
@@ -15,9 +27,19 @@ android {
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("versionName") as String?) ?: "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Dépôt factice, sans réseau, au lieu du cœur Go : variante demo.
+        buildConfigField("boolean", "DEMO", "false")
     }
 
     buildTypes {
+        // Démonstration et captures : données fictives, installable à côté
+        // de la version réelle.
+        create("demo") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".demo"
+            matchingFallbacks += "debug"
+            buildConfigField("boolean", "DEMO", "true")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -50,6 +72,9 @@ roborazzi {
 }
 
 dependencies {
+    implementation(files(coreAar))
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    implementation("androidx.datastore:datastore:1.1.7")
     val composeBom = platform("androidx.compose:compose-bom:2025.12.00")
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")
@@ -57,6 +82,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-process:2.9.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     // Lecture du QR code d'appairage : CameraX et ZXing, sans services Google.
