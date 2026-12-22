@@ -158,6 +158,8 @@ func nextCandidate(err error) bool {
 func (c *Client) find(ctx context.Context, ns discovery.Namespace) ([]transport.PeerInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, findTimeout+siteWait)
 	defer cancel()
+	// Le client qui s'arrête met fin à la recherche.
+	defer context.AfterFunc(c.ctx, cancel)()
 	var finders []discovery.Discovery
 	if c.md != nil {
 		if err := c.md.Advertise(ctx, ns); err == nil {

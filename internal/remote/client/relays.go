@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -73,9 +74,23 @@ func (c *Client) Site(site string) relayurl.Entry { return c.dir.Get(site) }
 
 // ResolveSite relit le document d'un site. La réponse n'est gardée sur
 // disque que si le site est l'un des relais de l'appareil.
+// Close l'interrompt et l'attend.
 func (c *Client) ResolveSite(ctx context.Context, site string) (relayurl.Entry, error) {
+	c.mu.Lock()
+	if c.closing {
+		c.mu.Unlock()
+		return c.dir.Get(site), errClosed
+	}
+	c.fetching.Add(1)
+	c.mu.Unlock()
+	defer c.fetching.Done()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(c.ctx, cancel)()
 	return c.dir.Refresh(ctx, site)
 }
+
+var errClosed = errors.New("client arrêté")
 
 func (c *Client) keepSites() {
 	if err := c.dir.Keep(c.sites()...); err != nil {
