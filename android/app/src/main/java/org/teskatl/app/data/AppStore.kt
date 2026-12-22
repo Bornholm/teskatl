@@ -32,6 +32,10 @@ data class AppData(
     @SerialName("drafts") val drafts: Map<String, String> = emptyMap(),
     // Machines dont les notifications sont coupées.
     @SerialName("muted_machines") val mutedMachines: Set<String> = emptySet(),
+    // Fichiers reçus supprimés de ce téléphone, par session (clé de [key],
+    // puis identifiant du fichier sur la machine) : le cœur n'en garde
+    // plus rien, le journal les montre supprimés.
+    @SerialName("removed_files") val removedFiles: Map<String, Set<String>> = emptyMap(),
 )
 
 @Serializable
@@ -113,6 +117,12 @@ class AppStore(private val store: DataStore<AppData>) {
         store.updateData { d -> d.copy(drafts = if (text.isEmpty()) d.drafts - key(ref) else d.drafts + (key(ref) to text)) }
     }
 
+    fun removedFiles(ref: SessionRef): Flow<Set<String>> = store.data.map { it.removedFiles[key(ref)].orEmpty() }.distinctUntilChanged()
+
+    suspend fun addRemovedFile(ref: SessionRef, fileId: String) {
+        store.updateData { d -> d.copy(removedFiles = d.removedFiles + (key(ref) to d.removedFiles[key(ref)].orEmpty() + fileId)) }
+    }
+
     suspend fun updateSettings(transform: (Settings) -> Settings) {
         store.updateData { d -> d.copy(settings = StoredSettings.of(transform(d.settings.toSettings()))) }
     }
@@ -127,6 +137,7 @@ class AppStore(private val store: DataStore<AppData>) {
             d.copy(
                 drafts = d.drafts.filterKeys { refOf(it)?.machineId != machineId },
                 mutedMachines = d.mutedMachines - machineId,
+                removedFiles = d.removedFiles.filterKeys { refOf(it)?.machineId != machineId },
                 settings = d.settings.copy(mutedSessions = d.settings.mutedSessions.filterTo(HashSet()) { refOf(it)?.machineId != machineId }),
             )
         }

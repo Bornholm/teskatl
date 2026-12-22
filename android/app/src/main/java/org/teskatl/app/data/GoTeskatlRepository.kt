@@ -110,6 +110,13 @@ private val FINAL_FOLLOW = setOf("unknown_session", "session_ended", "unauthoriz
 fun normalizePairingCode(code: String): String =
     code.trim().lowercase().split(Regex("[-.\\s]+")).filter { it.isNotEmpty() }.joinToString("-")
 
+// Trace d'un fichier reçu puis supprimé : le journal garde le nom et la
+// taille, seule la marque compte.
+private fun removedFile(ref: SessionRef, fileId: String) = Transfer(
+    "removed-$fileId", TransferDirection.TO_DEVICE, ref.machineId, ref.sessionId, "", 0, null,
+    state = TransferState.PROPOSED, createdAt = Instant.EPOCH, fileId = fileId, removed = true,
+)
+
 /**
  * Dépôt branché sur le cœur Go (façade gomobile, mobile/SCHEMA.md).
  *
@@ -394,8 +401,6 @@ class GoTeskatlRepository(
             return@safely
         }
         transferWire.update { it + (t.id to t) }
-        // Fichier de nouveau offert par le cœur : il redevient récupérable.
-        if (t.fileId != null) localTransfers.update { l -> l.filterNot { it.removed && it.fileId == t.fileId && it.machineId == t.machineId } }
         // Une pièce jointe vérifiée par la machine n'a plus besoin de sa copie.
         if (t.direction == "to_agent" && t.state == "verified") dropCopy(t.sourcePath)
         maybeAutoDownload(t)
@@ -797,12 +802,12 @@ class GoTeskatlRepository(
     }
 
     // Un fichier reçu supprimé n'a plus d'enregistrement dans le cœur : le
-    // fichier offert du journal ne se récupère plus. Une trace le dit, au
-    // lieu d'un téléchargement qui n'aboutirait pas.
+    // fichier offert du journal ne se récupère plus. Une trace gardée le
+    // dit, au lieu d'un téléchargement qui n'aboutirait pas.
     private fun markRemoved(w: WireTransfer) {
-        if (w.direction != "to_client" || w.fileId == null) return
-        val gone = w.toTransfer().copy(removed = true, progress = 0f, awaitingUser = false)
-        localTransfers.update { l -> l.filterNot { it.id == w.id } + gone }
+        val fileId = w.fileId ?: return
+        if (w.direction != "to_client") return
+        scope.launch { store.addRemovedFile(SessionRef(w.machineId, w.sessionId), fileId) }
     }
 
     override suspend fun removeAttachment(transferId: String) {
@@ -819,11 +824,15 @@ class GoTeskatlRepository(
     }
 
     override fun transfers(ref: SessionRef): Flow<List<Transfer>> =
-        combine(transferWire, localTransfers, store.settings.map { it.autoDownloadLimit }.distinctUntilChanged()) { wire, local, limit ->
-            wire.values.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId }
-                .sortedBy { it.createdAt }
-                .map { it.toTransfer(limit) } +
-                local.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId }
+        combine(
+            transferWire, localTransfers, store.settings.map { it.autoDownloadLimit }.distinctUntilChanged(), store.removedFiles(ref),
+        ) { wire, local, limit, removed ->
+            val mine = wire.values.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId }
+            // Un fichier de nouveau offert par le cœur redevient récupérable.
+            val offeredAgain = mine.mapNotNullTo(HashSet()) { it.fileId }
+            mine.sortedBy { it.createdAt }.map { it.toTransfer(limit) } +
+                local.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId } +
+                (removed - offeredAgain).map { removedFile(ref, it) }
         }.distinctUntilChanged()
 
     // Demande un fichier proposé, ou relance une récupération en échec ou

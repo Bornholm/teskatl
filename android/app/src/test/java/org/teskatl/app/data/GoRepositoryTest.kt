@@ -616,9 +616,12 @@ class GoRepositoryTest {
             assertTrue("remove:t-small:true" in s.core.calls)
             // Le cœur n'a plus d'enregistrement : le fichier est marqué
             // supprimé, sans téléchargement proposé, jusqu'à une nouvelle offre.
+            runCurrent()
             val gone = s.repo.transfers(ref).first().single { it.fileId == "f-1" }
             assertTrue(gone.removed)
-            s.core.listener.onTransfer(transferJson("t-again", "to_client", "offered", size = 50, fileId = "f-1"))
+            // Gardée d'un démarrage à l'autre, et retirée avec la machine.
+            assertEquals(setOf("f-1"), s.store.state.value.removedFiles[key(ref)])
+            s.core.listener.onTransfer(transferJson("t-again", "to_client", "offered", size = 500, fileId = "f-1"))
             runCurrent()
             val now = s.repo.transfers(ref).first()
             assertTrue(now.none { it.removed })
@@ -656,7 +659,7 @@ class GoRepositoryTest {
     fun forgetMachineDropsAttachmentCopies() = runTest(dispatcher) {
         val dir = tempDir()
         try {
-            val s = setup(filesDir = dir)
+            val s = setup(filesDir = dir, data = AppData(removedFiles = mapOf(key(ref) to setOf("f-9"))))
             val copy = copyIn(dir)
             s.repo.attach(ref, AttachmentSource(copy.path, "a.txt", 7, null))
             File(dir, "received/$M").mkdirs()

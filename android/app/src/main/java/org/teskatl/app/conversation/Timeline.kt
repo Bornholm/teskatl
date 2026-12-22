@@ -255,7 +255,8 @@ class TimelineBuilder {
                 is Entry.FileRef -> {
                     val offered = files.getValue(e.id)
                     val current = transferById[e.id] ?: offered.fileId?.let { transferByFile[it] }
-                    TimelineItem.File("file-${e.id}", current ?: offered)
+                    // Supprimé du téléphone : le fichier du journal, marqué.
+                    TimelineItem.File("file-${e.id}", if (current?.removed == true) offered.copy(removed = true) else current ?: offered)
                 }
                 is Entry.Plain -> e.item
             }
