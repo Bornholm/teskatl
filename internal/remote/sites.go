@@ -2,6 +2,7 @@ package remote
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -191,7 +192,7 @@ func (n *Node) watchSites() {
 				continue
 			}
 			before := n.sites.Get(u)
-			_, err := n.sites.Refresh(n.ctx, u)
+			after, err := n.sites.Refresh(n.ctx, u)
 			if n.ctx.Err() != nil {
 				return
 			}
@@ -202,6 +203,7 @@ func (n *Node) watchSites() {
 				n.opts.Logger.Warn("site de relais non résolu, dernière réponse gardée", "site", u, "known", !before.FetchedAt.IsZero(), "retry", wait, "err", err)
 				continue
 			}
+			n.logPeerChange(before, after)
 			s.fails = 0
 			// Un peu de hasard : les machines d'un même relais ne
 			// reviennent pas toutes ensemble.
@@ -213,6 +215,15 @@ func (n *Node) watchSites() {
 			return
 		case <-tick.C:
 		}
+	}
+}
+
+// logPeerChange signale un site qui désigne d'autres pairs qu'avant : rien
+// ne prouve que le nouveau relais appartient à la même personne.
+func (n *Node) logPeerChange(before, after relayurl.Entry) {
+	was, is := peerSet(slices.Concat(before.Relays, before.Rendezvous)), peerSet(slices.Concat(after.Relays, after.Rendezvous))
+	if len(was) > 0 && !maps.Equal(was, is) {
+		n.opts.Logger.Warn("le site désigne un autre relais", "site", after.URL, "before", slices.Sorted(maps.Keys(was)), "after", slices.Sorted(maps.Keys(is)), "served_by", after.ServedBy)
 	}
 }
 

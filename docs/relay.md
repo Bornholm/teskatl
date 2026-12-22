@@ -63,7 +63,11 @@ The page and the document leave out loopback addresses and virtual bridges such 
 
 ## Site address
 
-A machine or a phone only reads the document over HTTPS. The certificate is what proves that the relay is yours, so the relay needs a TLS proxy in front of its page. Listen on loopback and tell the relay its public address, so the page shows it:
+The site is a directory you trust. Its certificate proves that the document comes from that site. It does not prove who runs the relay. Whoever controls the site chooses the relay, and can change it later without asking you. Such a relay cannot read sessions, which are encrypted between the phone and the machine, but it sees who connects and can refuse to relay. Use a site you control, or one whose owner you trust, and check the spelling of the name.
+
+When a site starts to name another relay, the daemon logs a warning with both peer IDs, and `teskatl doctor` reports the change for 7 days.
+
+Machines and phones read the document over HTTPS only, so the relay needs a TLS proxy in front of its page. Listen on loopback and tell the relay its public address, so the page shows it:
 
 ```sh
 teskatl-relay --announce /dns4/relay.example.org --http 127.0.0.1:4003 --public-url https://relay.example.org

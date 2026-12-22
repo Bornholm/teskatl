@@ -1,13 +1,16 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -63,6 +66,23 @@ func waitStatus(t *testing.T, n *Node, what string, ok func(*proto.RemoteStatus)
 	}
 }
 
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 func using(addr string) func(*proto.RemoteStatus) bool {
 	return func(st *proto.RemoteStatus) bool {
 		return len(st.Relays) == 1 && st.Relays[0].Addr == addr && st.Relays[0].Connected &&
@@ -77,8 +97,9 @@ func TestRelaySiteChanges(t *testing.T) {
 	site := newRelaySite(t, oldRelay)
 	timing := fastWatch
 	timing.refresh = 300 * time.Millisecond
+	var logs lockedBuffer
 	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, Relays: []string{site.URL}, Rendezvous: []string{site.URL}, ShareLocalAddrs: true,
-		RelayCache: filepath.Join(t.TempDir(), "relays.json"), watch: timing})
+		RelayCache: filepath.Join(t.TempDir(), "relays.json"), watch: timing, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	waitStatus(t, f.node, "relais du site non utilisé", using(oldRelay[0]))
 	c := newClient(t, "Pixel", client.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, ForceRelay: true})
 	// AutoRelay ne réserve chez un relais arrivé après le démarrage qu'à sa
@@ -102,6 +123,9 @@ func TestRelaySiteChanges(t *testing.T) {
 	st := waitStatus(t, f.node, "nouveau relais non suivi", using(newRelay[0]))
 	if s := st.RelaySites; len(s) != 1 || !slices.Equal(s[0].Retired, oldRelay) || s[0].FetchedAt == nil {
 		t.Fatalf("%+v", s)
+	}
+	if l := logs.String(); !strings.Contains(l, "le site désigne un autre relais") {
+		t.Fatalf("changement d'identité non journalisé :\n%s", l)
 	}
 	if !slices.Equal(st.ConfiguredRelays, []string{site.URL}) {
 		t.Fatalf("%v", st.ConfiguredRelays)

@@ -2,9 +2,14 @@
 // lit le document /.well-known/teskatl.json, qui donne les multiaddrs du
 // relais et du rendez-vous. Le démon, la CLI et le cœur mobile s'en servent.
 //
-// Le certificat du site garantit l'identité du relais : le document la
-// contient, et rien d'autre ne la vérifie. HTTPS est donc obligatoire, sauf
-// vers la boucle locale. Il n'y a pas d'option pour un réseau privé sans
+// Le site est un annuaire de confiance. Son certificat prouve que le
+// document vient bien de ce site, pas à qui est le relais : l'identité du
+// relais est celle que le document donne, et qui tient le site (ou un hôte
+// vers lequel il redirige) choisit le relais. Il ne lit pas pour autant les
+// sessions, chiffrées de bout en bout ; il voit qui se connecte et peut
+// refuser de relayer. Il faut donc donner un site qu'on tient ou à qui on se
+// fie. HTTPS est obligatoire, sauf vers la boucle locale : sans lui,
+// n'importe qui sur le trajet serait cet annuaire. Il n'y a pas d'option pour un réseau privé sans
 // TLS : une multiaddr, qui porte l'identité du relais, y convient et ne se
 // falsifie pas en route.
 package relayurl
@@ -78,7 +83,7 @@ func Parse(input string) (string, error) {
 		host = ascii
 	}
 	if u.Scheme == "http" && !isLoopback(host) {
-		return "", errorf(CodeBadAddress, "adresse %q : https obligatoire, c'est le certificat qui garantit l'identité du relais ; sans TLS, donner la multiaddr du relais", input)
+		return "", errorf(CodeBadAddress, "adresse %q : https obligatoire, sans certificat, n'importe qui sur le trajet choisirait le relais ; sans TLS, donner la multiaddr du relais", input)
 	}
 	port := u.Port()
 	if port != "" {
