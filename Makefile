@@ -13,8 +13,7 @@ relay:
 	go build -trimpath -ldflags "-X main.version=$(VERSION)" -o build/bin/teskatl-relay ./cmd/teskatl-relay
 
 # Archives de release dans dist/ : binaires statiques des plateformes
-# publiées et extension Pi (voir scripts/dist.sh et « Publier une version »
-# dans le README).
+# publiées et extension Pi (voir scripts/dist.sh et docs/releasing.md).
 # VERSION est obligatoire ici : la valeur par défaut (git describe) n'est pas
 # un tag de release.
 dist:
@@ -81,8 +80,8 @@ test:
 test-race:
 	go test -race ./...
 
-# Sources Go du module ; .claude/ et les autres répertoires cachés (copies
-# de travail d'autres branches) n'en font pas partie.
+# Sources Go du module ; les répertoires cachés (copies de travail d'autres
+# branches) n'en font pas partie.
 GO_DIRS := cmd internal proto adapters
 
 lint: neutral

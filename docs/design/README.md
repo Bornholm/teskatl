@@ -8,7 +8,7 @@ Feature IDs such as F-02 or F14-03 refer to the [functional specification](../sp
 
 Material 3, phone in portrait. The dark theme is the reference theme and the app default. Every screen exists in dark. The light theme reuses the same roles with its own tokens and got less attention. The settings keep the theme choice (Dark, Light, System), with Dark selected.
 
-"Teskatl" means "mirror" in Nahuatl. The theme follows that: a greenish black background like polished obsidian, a jade accent, and a mark made of a dark ringed disc with a reflection (shown on the empty machine list and in notifications). No decorative patterns.
+"Teskatl" means "mirror" in Nahuatl. The theme draws on that, with a greenish black background like polished obsidian, a jade accent, and a mark made of a dark ringed disc with a reflection (shown on the empty machine list and in notifications). No decorative patterns.
 
 | Dark, machines | Light, machines | Conversation |
 |---|---|---|
@@ -28,7 +28,7 @@ Material 3, phone in portrait. The dark theme is the reference theme and the app
 
 Two rules apply to every screen:
 
-- No fixed text names an agent. The agent appears as a data chip in the session list, the conversation header, the send queue and the destination picker. A session list can mix Pi and OpenCode sessions. A session that only accepts instructions after the turn has no mode selector at all; it is not greyed out.
+- No fixed text names an agent. The agent appears as a data chip in the session list, the conversation header, the send queue and the destination picker. The layouts allow one list to mix sessions of different agents, though Pi is the only adapter today. A session that only accepts instructions after the turn has no mode selector at all; it is not greyed out.
 - The destination is always visible. The input area carries a "To machine > session" line. The send queue and notifications name the machine and the session too.
 
 ## Design tokens
@@ -95,7 +95,7 @@ Where the specification left room:
 - The agent name precedes each agent message and sits in a chip in the header. Tool names are shown as the agent gives them, in monospace, followed by their main argument.
 - During a turn, the "Steer / Send next" selector only appears once some text is typed. With an empty field, only the field and the interrupt button remain. The send button changes icon and label with the mode, including "Add to the send queue" when offline.
 - Outgoing messages: "received by the daemon" reads "Received by the machine" on screen. A failure offers Edit and Retry. An unknown result offers no resend.
-- Approval: the banner shows the tool, the directory, the command and the time left. A detail screen lists every argument. While an approval is pending, the user can still type a draft but there is no send button, only interrupt.
+- The approval banner shows the tool, the directory, the command and the time left. A detail screen lists every argument. While an approval is pending, the user can still type a draft but there is no send button, only interrupt.
 - A notification with reduced content names the machine and the session, without arguments, and has no blind accept or deny action. Its action opens the conversation.
 - A late decision shows a temporary message saying it was not applied, with the decision that was and where it came from.
 - Sessions have two sections, Active and Ended. The order inside Active follows the specification. A session waiting for an approval gets an outline on top of its chip.

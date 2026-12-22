@@ -28,7 +28,7 @@ Exit codes: 0 success, 1 failure, 2 usage error, 3 daemon unreachable, 4 another
 teskatl pair
 ```
 
-The command prints a short code and a QR code. They are valid for 5 minutes (`--ttl`) and allow 3 attempts (`--attempts`). A wrong code does not use up the offer: the same code works again until the attempts run out. The command returns once a phone is paired.
+The command prints a short code and a QR code. They are valid for 5 minutes (`--ttl`) and allow 3 attempts (`--attempts`). A wrong code does not use up the offer, and the same code works again until the attempts run out. The command returns once a phone is paired.
 
 ## Following a session
 

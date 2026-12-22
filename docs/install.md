@@ -50,7 +50,7 @@ loginctl enable-linger "$USER"     # optional: keep it running with no open sess
 journalctl --user -u teskatl       # daemon log
 ```
 
-Without systemd, `teskatl daemon` runs the daemon in the foreground. You can also skip this step entirely: the Pi extension starts a detached daemon when none answers.
+Without systemd, `teskatl daemon` runs the daemon in the foreground. The Pi extension also starts a detached daemon when none answers, so this step is optional.
 
 Only one daemon can hold a given socket and state file. A second one exits with code 4. If the extension started a daemon before the service, the service stops with code 4 and systemd does not restart it. `teskatl status` gives the running daemon's pid; stop it, then `systemctl --user restart teskatl`. Setting `TESKATL_SPAWN=systemd` for Pi avoids this (see [pi-adapter.md](pi-adapter.md)).
 

@@ -2,7 +2,7 @@
 
 The extension in `adapters/pi` connects a Pi session to the Teskatl daemon. It is the only part of Teskatl that knows about Pi. It translates Pi's events into the common model of the local protocol and injects the instructions that come from phones and other clients.
 
-It runs inside Pi's process and opens no network connection: it talks to the daemon over the Unix socket. A daemon failure never blocks Pi. No handler waits on the daemon, except the goodbye message at shutdown, which is capped at half a second.
+It runs inside Pi's process and opens no network connection. It talks to the daemon over the Unix socket. A daemon failure never blocks Pi. No handler waits on the daemon, except the goodbye message at shutdown, which is capped at half a second.
 
 ## Loading the extension
 

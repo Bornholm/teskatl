@@ -41,7 +41,9 @@ The release variant is signed with a release key kept outside the repository. Gr
 | `TESKATL_ANDROID_KEY_ALIAS` | `teskatl.keyAlias` | key alias |
 | `TESKATL_ANDROID_KEY_PASSWORD` | `teskatl.keyPassword` | key password, the keystore password by default |
 
-Without a keystore, `./gradlew assembleRelease` builds an unsigned APK (`app/build/outputs/apk/release/app-release-unsigned.apk`) and says so. It is never signed with the debug key. A keystore given without a password or an alias stops the build with a message.
+Gradle only checks this configuration when a task produces a release APK or bundle (`assembleRelease`, `build`, `bundleRelease`); debug builds ignore it. A keystore that cannot be found, or given without a password or an alias, then stops the build with a message. Without a keystore, the same tasks warn that the release output will be unsigned: `./gradlew assembleRelease` builds `app/build/outputs/apk/release/app-release-unsigned.apk`. The release variant is never signed with the debug key.
+
+`make test-release-apk` checks this end to end with a throwaway keystore (see [releasing.md](releasing.md#testing-the-release-scripts)).
 
 ### Creating the release key
 
@@ -75,11 +77,11 @@ JVM tests do not load the native library. The test application (`src/test/resour
 The Go core belongs to the app process (`TeskatlApplication`). The UI and the service share the single instance. The foreground service `LinkService` only keeps the process and its network alive with the screen off, with an ongoing notification that shows the link state and a "Stop" action.
 
 - It runs when a machine is paired and the "Stay connected in the background" setting is on. Android forbids starting it from the background, so it starts when the app opens or when the phone boots.
-- Its type is `remoteMessaging` (Android 14 and later): the phone relays a conversation with an agent running on another machine. This type has no duration cap, whereas `dataSync` is limited to 6 hours per 24 since Android 15 (`Service.onTimeout`). It will need a justification in the Play console.
+- Its type is `remoteMessaging` (Android 14 and later), because the phone relays a conversation with an agent running on another machine. This type has no duration cap, whereas `dataSync` is limited to 6 hours per 24 since Android 15 (`Service.onTimeout`). It will need a justification in the Play console.
 - If Android ends the service (`onTimeout`) or the user taps "Stop", the service stops at once. After a timeout, a notification explains why. Following resumes the next time the app opens.
-- Start with the phone ("Start with the phone" setting): `BOOT_COMPLETED` arrives after the first unlock, and only if the app has been opened once. Android 15 forbids this start for the `dataSync`, `camera`, `mediaPlayback`, `phoneCall`, `mediaProjection` and `microphone` types, not for `remoteMessaging`. A refusal is recorded and shown in the settings.
+- With the "Start with the phone" setting, `BOOT_COMPLETED` arrives after the first unlock, and only if the app has been opened once. Android 15 forbids this start for the `dataSync`, `camera`, `mediaPlayback`, `phoneCall`, `mediaProjection` and `microphone` types, not for `remoteMessaging`. A refusal is recorded and shown in the settings.
 - On Android 13 and later, the app asks for the notification permission once, after the first pairing. If refused, the settings offer to grant it. Without it the service runs but its notification does not show.
-- Battery: a foreground service keeps network access during Doze. Some manufacturers still kill background apps, so the settings open Android's battery optimization page. The app does not request the exemption directly (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), which Google Play reserves for specific cases.
+- A foreground service keeps network access during Doze. Some manufacturers still kill background apps, so the settings open Android's battery optimization page. The app does not request the exemption directly (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), which Google Play reserves for specific cases.
 
 Notifications (`notifications/`) cover approval requests, turn ends, turn failures and received files, on separate channels, grouped by session.
 

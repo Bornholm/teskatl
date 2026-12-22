@@ -9,6 +9,8 @@ git push origin v0.2.0
 
 Tags must be `vMAJOR.MINOR.PATCH`, or `vMAJOR.MINOR.PATCH-rc.N` for a pre-release, with N from 1 to 98. Any other `v*` tag fails the workflow. MINOR and PATCH stay under 100.
 
+If the release already exists, for example after an interrupted run, rerunning the publish job uploads the files to it and replaces those with the same name.
+
 Started by hand (Actions tab, "Run workflow"), the workflow is a dry run. It builds everything and keeps the files as run artifacts, and publishes nothing. Without a keystore, the dry-run APK is unsigned.
 
 ## Published files
@@ -22,7 +24,9 @@ Started by hand (Actions tab, "Run workflow"), the workflow is a dry run. It bui
 | `teskatl_<version>_android.apk` | signed Android app (arm64-v8a and x86_64) |
 | `SHA256SUMS` | SHA-256 sums of all these files |
 
-Binaries are static (`CGO_ENABLED=0`). Windows is not published because the daemon does not build there. Archives are reproducible: fixed file order, owner and date (the last commit's date, or `SOURCE_DATE_EPOCH`). `make dist VERSION=v0.2.0` builds the same archives locally in `dist/`.
+Binaries are static (`CGO_ENABLED=0`). Windows is not published because the daemon does not build there. Archives are reproducible: fixed file order, owner and date (the last commit's date, or `SOURCE_DATE_EPOCH`).
+
+`make dist VERSION=v0.2.0` builds the same archives locally in `dist/`. `VERSION` is required and must have the form of a release tag (`vX.Y.Z` or `vX.Y.Z-rc.N`); anything else fails before building. `make dist` needs GNU tar for the reproducibility options. On macOS, `brew install gnu-tar` and put its `gtar` in the `PATH` under the name `tar`.
 
 ## Android version numbers
 
@@ -49,3 +53,12 @@ The APK is only published when signed by the registered release key. Set these i
 [android.md](android.md#creating-the-release-key) explains how to create the keystore and compute the fingerprint.
 
 Before publishing, the workflow checks the APK with `scripts/check-apk-signature.sh`: a valid signature, a single signer, no debug key, and a certificate whose fingerprint equals `ANDROID_SIGNING_CERT_SHA256`. Without a keystore, or with an APK signed by another certificate, the workflow stops before publishing. A manual dry run with the keystore checks the fingerprint too, so the variable must already be set.
+
+## Testing the release scripts
+
+```sh
+make test-release        # versions derived from tags: valid and invalid tags, bounds, versionCode order
+make test-release-apk    # release APK signing end to end, with a throwaway keystore
+```
+
+`make test-release-apk` needs none of the release secrets. It checks that an APK built without a keystore is unsigned and refused by `scripts/check-apk-signature.sh`, that an APK signed with a throwaway keystore passes with its own fingerprint and fails with another, and that a debug APK is refused. It needs the Android SDK (`ANDROID_HOME`), a JDK for `keytool`, and `android/app/libs/teskatl.aar`. CI runs both.

@@ -1,6 +1,6 @@
 name: ci
 
-# Tests à chaque push et pull request. Aucun secret ici. Les tests de
+# Tests à chaque push sur main et à chaque pull request. Aucun secret ici. Les tests de
 # conformité contre un vrai Pi ne tournent pas : ils demandent
 # TESKATL_PI_CONFORMANCE=1 et un pi dans le PATH (adapters/pi/conformance_test.go).
 

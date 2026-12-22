@@ -17,7 +17,9 @@ make lint         # make neutral, gofmt check, go vet
 make neutral      # no agent-specific names outside adapters/
 make adapter-pi   # Pi extension: npm ci, tsc --noEmit, node --test
 make aar          # Android archive of the mobile core, then mobile/check-aar.sh
-make dist         # release archives in dist/ (see releasing.md)
+make dist VERSION=v0.2.0   # release archives in dist/, GNU tar required (see releasing.md)
+make test-release           # tests of the versions derived from release tags
+make test-release-apk       # release APK signing with a throwaway keystore (Android SDK, JDK, AAR)
 ```
 
 `make` alone runs `lint` and `test`.
@@ -47,11 +49,11 @@ teskatl daemon
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every push and pull request, with no secrets:
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, with no secrets. Pushing a tag only runs the release workflow ([releasing.md](releasing.md)).
 
-- `make neutral`, `make lint`, `go test -race ./...` and `make dist` (every published platform must build);
+- `make neutral`, `make lint`, `go test -race ./...`, `make test-release` and `make dist VERSION=v0.0.0-rc.1` (every published platform must build);
 - `make adapter-pi`;
-- `make aar`, then `./gradlew assembleDebug testDebugUnitTest`.
+- `make aar`, then `./gradlew assembleDebug testDebugUnitTest`, then `make test-release-apk`.
 
 The Pi conformance test does not run in CI.
 

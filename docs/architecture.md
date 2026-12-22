@@ -60,7 +60,7 @@ Each session event carries an increasing sequence number. A phone subscribes wit
 
 ## Approvals
 
-An approval request can be answered from the agent's own terminal or from any client. The adapter arbitrates: it applies the first decision among the local UI, the clients, the deadline and an interrupt, and reports which one won. Only then is the decision final. The daemon accepts the command of the client whose decision was applied and rejects the others with the actual outcome. A disconnect, a deadline or a restart never produces an acceptance.
+An approval request can be answered from the agent's own terminal or from any client. The adapter arbitrates. It applies the first decision among the local UI, the clients, the deadline and an interrupt, and reports which one won. Only then is the decision final. The daemon accepts the command of the client whose decision was applied and rejects the others with the actual outcome. A disconnect, a deadline or a restart never produces an acceptance.
 
 ## Pairing
 
