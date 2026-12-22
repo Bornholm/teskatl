@@ -28,9 +28,14 @@ check_installed() {
 	XDG_RUNTIME_DIR=/tmp systemd-analyze --user verify --man=no /usr/lib/systemd/user/teskatl.service
 	[[ -f /usr/share/teskatl/pi/index.ts && -f /usr/share/teskatl/pi/package.json ]] || fail "extension Pi absente"
 	[[ -f /usr/share/doc/teskatl/docs/install.md ]] || fail "documentation absente"
-	if find /etc/systemd -name 'teskatl*' | grep .; then
+	# Activation pour le système, pour tous les utilisateurs ou pour un seul :
+	# un lien dans un répertoire .wants, ou une unité hors de celles du paquet.
+	if find /etc /root /home \( -path '/etc/systemd/*' -o -path '*/.config/systemd/*' \) -name 'teskatl*' | grep . ||
+		find /usr/lib/systemd -path '*.wants/teskatl*' | grep .; then
 		fail "un service a été activé"
 	fi
+	[[ $(systemctl --global is-enabled teskatl.service) == disabled ]] || fail "le démon est activé pour les utilisateurs"
+	[[ $(systemctl is-enabled teskatl-relay.service) == disabled ]] || fail "le relais est activé"
 }
 
 check_removed() {
