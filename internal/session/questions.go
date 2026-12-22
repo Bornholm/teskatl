@@ -36,6 +36,11 @@ func (r *Registry) checkAnswer(e *entry, p proto.QuestionReply) (code, msg strin
 	if !e.info.HasCapability(proto.CapQuestions) {
 		return proto.CodeCapabilityMissing, "la session ne déclare pas la capacité " + proto.CapQuestions
 	}
+	// Avant la recherche : la fin de la session a clos ses questionnaires, et
+	// c'est elle qu'il faut dire.
+	if code, msg := checkLive(e); code != "" {
+		return code, msg
+	}
 	i := e.question(p.QuestionnaireID)
 	if i < 0 {
 		known, err := r.opts.Store.HasKeys(e.info.ID, []EventKey{{proto.EventQuestionClosed, p.QuestionnaireID}})
@@ -43,9 +48,6 @@ func (r *Registry) checkAnswer(e *entry, p proto.QuestionReply) (code, msg strin
 			return proto.CodeQuestionClosed, "le questionnaire " + p.QuestionnaireID + " est déjà clos"
 		}
 		return proto.CodeUnknownQuestion, "aucun questionnaire " + p.QuestionnaireID + " dans la session"
-	}
-	if code, msg := checkLive(e); code != "" {
-		return code, msg
 	}
 	if err := e.info.Questions[i].Check(p.Answers, p.Decline); err != nil {
 		return proto.CodeBadRequest, err.Error()

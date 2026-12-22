@@ -233,3 +233,16 @@ func TestModelAndTitleAreBounded(t *testing.T) {
 	recs, _ := r.opts.Store.Read(s.ID, 0, 1000)
 	check("modèle au journal", recs[len(recs)-1].Event.Model)
 }
+
+// Une réponse à une session finie dit que la session est finie, pas que la
+// question est close.
+func TestAnswerAfterSessionEnded(t *testing.T) {
+	r := newRegistry(t, Options{})
+	s, a := attach(t, r, "s1", announce)
+	r.End(s.ID, a, proto.EndClosed)
+	l := collect()
+	r.AnswerQuestions(proto.QuestionReply{CommandID: "c1", SessionID: s.ID, QuestionnaireID: "q1", Decline: true}, proto.Origin{Kind: proto.OriginClient}, l.notify)
+	if code := l.last().Code; code != proto.CodeSessionEnded {
+		t.Errorf("code %s", code)
+	}
+}
