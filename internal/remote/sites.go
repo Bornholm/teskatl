@@ -76,15 +76,45 @@ func (n *Node) siteURLs() []string {
 }
 
 // currentRelays rend les multiaddrs actuelles des relais et des rendez-vous
-// configurés : ce qui est donné aux appareils. Au-delà des relais où la
-// machine réserve, une adresse de circuit ne mènerait nulle part : les
-// premiers de la configuration l'emportent.
+// configurés.
 func (n *Node) currentRelays() (relays, rendezvous []string) {
 	if n.sites == nil {
 		return n.opts.Relays, n.opts.Rendezvous
 	}
-	relays, rendezvous = n.sites.Expand(n.opts.Relays, n.opts.Rendezvous)
-	return firstPeers(relays, libp2p.MaxReservations), rendezvous
+	return n.sites.Expand(n.opts.Relays, n.opts.Rendezvous)
+}
+
+// deviceRelays rend les relais à donner aux appareils : ceux qu'un téléphone
+// peut joindre, et où la machine a le plus de chances de répondre.
+func (n *Node) deviceRelays() []string {
+	relays, _ := n.currentRelays()
+	addrs := n.tr.Addrs()
+	return workingRelays(phoneAddrs(relays, n.opts.ShareLocalAddrs), func(id string) bool { return hasCircuit(addrs, id) }, n.connectedTo)
+}
+
+// workingRelays garde les adresses de libp2p.MaxReservations pairs au plus :
+// ceux où un circuit est réservé, puis ceux auxquels la machine est reliée
+// (une réservation chez un relais privé ne s'annonce pas), puis l'ordre donné.
+func workingRelays(relays []string, reserved, connected func(id string) bool) []string {
+	rank := func(a string) int {
+		for id := range peerSet([]string{a}) {
+			switch {
+			case reserved(id):
+				return 0
+			case connected(id):
+				return 1
+			}
+		}
+		return 2
+	}
+	sorted := slices.Clone(relays)
+	slices.SortStableFunc(sorted, func(a, b string) int { return rank(a) - rank(b) })
+	return firstPeers(sorted, libp2p.MaxReservations)
+}
+
+// hasCircuit dit si addrs annonce un circuit par le relais id.
+func hasCircuit(addrs []string, id string) bool {
+	return slices.ContainsFunc(addrs, func(a string) bool { return strings.Contains(a, "/p2p/"+id+"/p2p-circuit") })
 }
 
 // firstPeers garde les adresses des max premiers pairs.
@@ -110,7 +140,7 @@ func firstPeers(addrs []string, max int) []string {
 // sont pas revenues par ailleurs.
 func (n *Node) retiredAddrs() relayLists {
 	var l relayLists
-	relays, rendezvous := n.sites.Expand(n.opts.Relays, n.opts.Rendezvous)
+	relays, rendezvous := n.currentRelays()
 	add := func(list *[]string, current []string, retired []relayurl.Retired) {
 		for _, r := range retired {
 			if !slices.Contains(current, r.Addr) && !slices.Contains(*list, r.Addr) {
@@ -131,19 +161,21 @@ func (n *Node) retiredAddrs() relayLists {
 }
 
 // wantedRelays ajoute aux adresses actuelles celles retirées depuis peu, dans
-// les places que les relais actuels laissent.
+// les places que les relais actuels laissent. Les actuels y sont tous, même
+// au-delà des réservations : AutoRelay se rabat sur ceux qui répondent.
 func (n *Node) wantedRelays() relayLists {
 	relays, rendezvous := n.currentRelays()
 	retired := n.retiredAddrs()
+	left := max(0, libp2p.MaxReservations-len(peerSet(relays)))
 	return relayLists{
-		relays:     firstPeers(slices.Concat(relays, retired.relays), libp2p.MaxReservations),
+		relays:     slices.Concat(relays, firstPeers(retired.relays, left)),
 		rendezvous: slices.Concat(rendezvous, retired.rendezvous),
 	}
 }
 
 // lastingAddrs ôte de addrs les circuits par un relais retiré.
 func (n *Node) lastingAddrs(addrs []string) []string {
-	current, _ := n.sites.Expand(n.opts.Relays, n.opts.Rendezvous)
+	current, _ := n.currentRelays()
 	keep, retired := peerSet(current), peerSet(n.retiredAddrs().relays)
 	maps.DeleteFunc(retired, func(id string, _ bool) bool { return keep[id] })
 	if len(retired) == 0 {

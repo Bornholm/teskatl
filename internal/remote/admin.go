@@ -3,7 +3,6 @@ package remote
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -151,13 +150,7 @@ func (n *Node) RemoteStatus() *proto.RemoteStatus {
 		if infos, err := libp2p.PeerInfos([]string{r}); err == nil && len(infos) == 1 {
 			if id, err := peer.Decode(string(infos[0].ID)); err == nil {
 				rs.Connected = len(h.Network().ConnsToPeer(id)) > 0
-				marker := "/p2p/" + id.String() + "/p2p-circuit"
-				for _, a := range st.Addrs {
-					if strings.Contains(a, marker) {
-						rs.Reserved = true
-						break
-					}
-				}
+				rs.Reserved = hasCircuit(st.Addrs, id.String())
 			}
 		}
 		st.Relays = append(st.Relays, rs)
@@ -216,11 +209,11 @@ func (n *Node) StartPairing(ttl time.Duration, attempts int) (local.Pairing, err
 		// Hôte démarré, service d'appairage non enregistré.
 		return nil, errorf(proto.CodeRemoteUnavailable, "service d'appairage indisponible")
 	}
-	relays, rendezvous := n.currentRelays()
+	_, rendezvous := n.currentRelays()
 	desc := pairing.Descriptor{
 		PeerID: string(n.tr.LocalPeer()), Name: n.opts.Name,
 		Addrs:      n.sharedAddrs(),
-		Relays:     phoneAddrs(relays, n.opts.ShareLocalAddrs),
+		Relays:     n.deviceRelays(),
 		Rendezvous: phoneAddrs(rendezvous, n.opts.ShareLocalAddrs),
 	}
 	payload, err := pairing.MarshalDescriptor(desc)

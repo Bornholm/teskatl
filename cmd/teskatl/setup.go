@@ -456,16 +456,7 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 	default:
 		c.warn("attendre la réservation, ou vérifier le relais ci-dessous", "aucun circuit de relais annoncé pour l'instant")
 	}
-	for _, rs := range r.Relays {
-		switch {
-		case rs.Reserved:
-			c.ok("relais %s : circuit réservé", rs.Addr)
-		case rs.Connected:
-			c.warn("le relais refuse peut-être les réservations (limites, liste d'accès) ; voir son journal", "relais %s : connecté, sans réservation", rs.Addr)
-		default:
-			c.fail("vérifier l'adresse, le réseau et que le relais tourne", "relais %s : injoignable", rs.Addr)
-		}
-	}
+	doctorRelays(c, r.Relays)
 	if len(r.Rendezvous) == 0 && len(r.ConfiguredRendezvous) == 0 && len(r.Relays) > 0 {
 		c.warn("ajouter un rendez-vous (teskatl relay add --rendezvous-only <https://site ou multiaddr>), sinon un téléphone hors du réseau local ne retrouve pas une machine qui change d'adresse", "aucun rendez-vous")
 	}
@@ -502,6 +493,22 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 	}
 	if active == 0 {
 		c.info("aucun appareil appairé : teskatl pair, puis scanner le QR code avec le téléphone")
+	}
+}
+
+func doctorRelays(c *checkup, relays []proto.RelayStatus) {
+	full := allReserved(relays)
+	for _, rs := range relays {
+		switch {
+		case rs.Reserved:
+			c.ok("relais %s : circuit réservé", rs.Addr)
+		case full:
+			c.info("relais %s : %s", rs.Addr, unusedRelay)
+		case rs.Connected:
+			c.warn("le relais refuse peut-être les réservations (limites, liste d'accès) ; voir son journal", "relais %s : connecté, sans réservation", rs.Addr)
+		default:
+			c.fail("vérifier l'adresse, le réseau et que le relais tourne", "relais %s : injoignable", rs.Addr)
+		}
 	}
 }
 

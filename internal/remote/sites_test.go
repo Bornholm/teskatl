@@ -316,10 +316,9 @@ func TestPairSearchIsBounded(t *testing.T) {
 	}
 }
 
-// Les appareils ne reçoivent que les relais où la machine réserve : quatre
-// pairs au plus, les actuels d'abord, dans l'ordre de la configuration ; les
-// retirés prennent les places qui restent.
-func TestRelaysAreLimitedToReservations(t *testing.T) {
+// AutoRelay reçoit tous les relais actuels, pour se rabattre sur les suivants
+// si les premiers sont morts. Les retirés prennent les places qui restent.
+func TestAllCurrentRelaysAreTried(t *testing.T) {
 	addr := func(i int, port int) string {
 		return fmt.Sprintf("/dns4/r%d.example.org/tcp/%d/p2p/%s", i, port, testPeerID(t, i))
 	}
@@ -329,32 +328,64 @@ func TestRelaysAreLimitedToReservations(t *testing.T) {
 	if err := n.openSites(); err != nil {
 		t.Fatal(err)
 	}
-	refresh := func() {
-		t.Helper()
+	for _, tc := range []struct{ published, want []string }{
+		{[]string{addr(1, 1), addr(2, 1), addr(3, 1)}, []string{addr(0, 1), addr(0, 2), addr(1, 1), addr(2, 1), addr(3, 1)}},
+		{[]string{addr(4, 1), addr(5, 1)}, []string{addr(0, 1), addr(0, 2), addr(4, 1), addr(5, 1), addr(1, 1)}},
+		{[]string{addr(1, 1), addr(2, 1), addr(3, 1), addr(4, 1), addr(5, 1)}, []string{addr(0, 1), addr(0, 2), addr(1, 1), addr(2, 1), addr(3, 1), addr(4, 1), addr(5, 1)}},
+	} {
+		site.publish(tc.published)
 		if _, err := n.sites.Refresh(t.Context(), site.URL); err != nil {
 			t.Fatal(err)
 		}
+		if l := n.wantedRelays().relays; !slices.Equal(l, tc.want) {
+			t.Fatalf("%v, attendu %v", l, tc.want)
+		}
 	}
-	refresh()
-	want := []string{addr(0, 1), addr(0, 2), addr(1, 1), addr(2, 1), addr(3, 1)}
-	if relays, _ := n.currentRelays(); !slices.Equal(relays, want) {
-		t.Fatalf("%v", relays)
+}
+
+// Les appareils reçoivent quatre relais au plus : ceux qui ont une
+// réservation, puis ceux auxquels la machine est reliée, puis l'ordre de la
+// configuration.
+func TestDevicesGetWorkingRelays(t *testing.T) {
+	var ids, relays []string
+	for i := range 6 {
+		ids = append(ids, testPeerID(t, i))
+		relays = append(relays, fmt.Sprintf("/dns4/r%d.example.org/tcp/1/p2p/%s", i, ids[i]))
 	}
-	// 4, 5 : un seul retiré tient encore.
-	site.publish([]string{addr(4, 1), addr(5, 1)})
-	refresh()
-	current := []string{addr(0, 1), addr(0, 2), addr(4, 1), addr(5, 1)}
-	if relays, _ := n.currentRelays(); !slices.Equal(relays, current) {
-		t.Fatalf("%v", relays)
+	set := func(is ...int) func(string) bool {
+		return func(id string) bool { return slices.ContainsFunc(is, func(i int) bool { return ids[i] == id }) }
 	}
-	if l := n.wantedRelays().relays; !slices.Equal(l, append(slices.Clone(current), addr(1, 1))) {
-		t.Fatalf("%v", l)
+	for _, tc := range []struct {
+		reserved, connected func(string) bool
+		want                []int
+	}{
+		{set(), set(), []int{0, 1, 2, 3}},
+		{set(5, 4), set(5, 4, 2), []int{4, 5, 2, 0}},
+		{set(2, 3, 4, 5), set(0, 1, 2, 3, 4, 5), []int{2, 3, 4, 5}},
+	} {
+		var want []string
+		for _, i := range tc.want {
+			want = append(want, relays[i])
+		}
+		if got := workingRelays(relays, tc.reserved, tc.connected); !slices.Equal(got, want) {
+			t.Errorf("%v, attendu %v", got, want)
+		}
 	}
-	// Trop de relais actuels : les premiers, et aucun retiré.
-	site.publish([]string{addr(1, 1), addr(2, 1), addr(3, 1), addr(4, 1), addr(5, 1)})
-	refresh()
-	if relays, _ := n.currentRelays(); !slices.Equal(relays, want) || !slices.Equal(n.wantedRelays().relays, want) {
-		t.Fatalf("%v", relays)
+}
+
+// Les quatre premiers relais sont morts : la machine passe par le cinquième.
+func TestFallbackPastDeadRelays(t *testing.T) {
+	var relays []string
+	for i := range 4 {
+		relays = append(relays, "/ip4/127.0.0.1/tcp/1/p2p/"+testPeerID(t, i))
+	}
+	alive := startRelay(t)[0]
+	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, Relays: append(relays, alive), ShareLocalAddrs: true})
+	waitStatus(t, f.node, "cinquième relais jamais essayé", func(st *proto.RemoteStatus) bool {
+		return len(st.Relays) == 5 && st.Relays[4].Connected
+	})
+	if got := f.node.deviceRelays(); len(got) != 4 || got[0] != alive {
+		t.Fatalf("%v", got)
 	}
 }
 

@@ -199,6 +199,9 @@ func failBrokenConfig(err error) int {
 	return fail(fmt.Errorf("%w ; corriger ce fichier d'abord, rien n'a été écrit", err))
 }
 
+// unusedRelay décrit un relais en trop.
+var unusedRelay = fmt.Sprintf("non utilisé pour l'instant : %d autres relais sont réservés, le maximum", libp2p.MaxReservations)
+
 func attention(format string, a ...any) {
 	fmt.Fprintf(os.Stderr, "attention : "+format+"\n", a...)
 }
@@ -493,7 +496,7 @@ type relayEntry struct {
 	// Site : ce qu'un site a donné, et quand ; Resolved, l'état de chaque
 	// adresse qu'il a donnée pour cette liste.
 	Site *proto.RelaySite `json:"site,omitempty"`
-	// Unused : relais au-delà de ceux où le démon réserve.
+	// Unused : relais en trop, le démon a toutes ses réservations ailleurs.
 	Unused   bool         `json:"unused,omitempty"`
 	Resolved []relayEntry `json:"resolved,omitempty"`
 }
@@ -534,18 +537,31 @@ func newRelayListing(path string, relays, rendezvous []string, v daemonView, cac
 	for _, rs := range v.remote.Relays {
 		forAddr(l.Relays, rs.Addr, func(e *relayEntry) { e.Relay = &rs })
 	}
-	markUnused(l.Relays)
+	if allReserved(v.remote.Relays) {
+		markUnused(l.Relays)
+	}
 	for _, rs := range v.remote.RendezvousStatus {
 		forAddr(l.Rendezvous, rs.Addr, func(e *relayEntry) { e.Registration = &rs })
 	}
 	return l
 }
 
-// markUnused marque les relais actifs dont le démon ne dit rien.
+// allReserved dit si le démon a toutes les réservations qu'il cherche : un
+// relais sans réservation est alors en trop, qu'il réponde ou non.
+func allReserved(relays []proto.RelayStatus) bool {
+	peers := map[string]bool{}
+	for _, r := range relays {
+		if r.Reserved {
+			peers[addrPeer(r.Addr)] = true
+		}
+	}
+	return len(peers) >= libp2p.MaxReservations
+}
+
 func markUnused(list []relayEntry) {
 	for i := range list {
 		e := &list[i]
-		e.Unused = e.Active && e.Relay == nil && e.Site == nil && !relayurl.IsURL(e.Addr)
+		e.Unused = e.Relay != nil && !e.Relay.Reserved
 		markUnused(e.Resolved)
 	}
 }
@@ -612,7 +628,7 @@ func (e relayEntry) state(running bool) string {
 	case !e.Active:
 		return "pas encore appliqué par le démon"
 	case e.Unused:
-		state = fmt.Sprintf("non utilisé : le démon réserve chez %d relais au plus, les premiers de la liste", libp2p.MaxReservations)
+		state = unusedRelay
 	case e.Relay != nil:
 		state = relayState(*e.Relay)
 	case e.Registration != nil:

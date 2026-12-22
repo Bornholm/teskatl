@@ -255,11 +255,33 @@ func TestRelayAddBrokenFileAsksNoSite(t *testing.T) {
 	}
 }
 
+// « non utilisé » ne se dit que si les réservations sont toutes prises
+// ailleurs ; un relais simplement injoignable reste injoignable.
 func TestUnusedRelaysAreNamed(t *testing.T) {
-	r := &proto.RemoteStatus{ConfiguredRelays: []string{addrA, addrB}, Relays: []proto.RelayStatus{{Addr: addrA, Connected: true}}}
-	l := newRelayListing("config.json", []string{addrA, addrB}, nil, daemonView{running: true, remote: r}, nil)
-	if l.Pending || l.Relays[0].Unused || !l.Relays[1].Unused || !strings.Contains(l.Relays[1].state(true), "non utilisé") {
-		t.Fatalf("%+v", l)
+	r := &proto.RemoteStatus{}
+	for i := range 5 {
+		a := fmt.Sprintf("/dns4/r%d.example.org/tcp/1/p2p/%s", i, []string{
+			"12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB", "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u", peerA, peerB,
+			"12D3KooWGhfsqJnwrowYaDUpGukA7QDJotdiV4ZLiMGptKKFjyqz"}[i])
+		r.ConfiguredRelays = append(r.ConfiguredRelays, a)
+		r.Relays = append(r.Relays, proto.RelayStatus{Addr: a, Connected: i != 1, Reserved: i != 1})
+	}
+	for _, tc := range []struct {
+		reserved int
+		unused   bool
+	}{{4, true}, {3, false}} {
+		r.Relays[4].Reserved = tc.reserved == 4
+		l := newRelayListing("config.json", r.ConfiguredRelays, nil, daemonView{running: true, remote: r}, nil)
+		e := l.Relays[1]
+		if l.Pending || e.Unused != tc.unused || strings.Contains(e.state(true), "non utilisé") != tc.unused || !tc.unused && !strings.Contains(e.state(true), "injoignable") || l.Relays[0].Unused {
+			t.Errorf("%d réservations : %+v, %s", tc.reserved, e, e.state(true))
+		}
+		var b strings.Builder
+		c := &checkup{w: &b}
+		doctorRelays(c, r.Relays)
+		if (c.problems == 0) != tc.unused {
+			t.Errorf("%d réservations, doctor :\n%s", tc.reserved, b.String())
+		}
 	}
 }
 
