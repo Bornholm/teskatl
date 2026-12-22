@@ -287,3 +287,54 @@ func TestLimits(t *testing.T) {
 	}
 	kept(t, st, key("grosse"))
 }
+
+// Un tour plus gros que la borne, sans début de message où couper, est coupé
+// en son milieu ; et ce que la coupe retire vraiment est ce qui compte pour
+// l'ensemble : une autre session n'est ni effacée ni gardée à tort.
+func TestLimitCutsInsideHugeTurn(t *testing.T) {
+	st := testStore(t)
+	now := time.Now()
+	huge, other := logKey{"m", "enorme"}, logKey{"m", "autre"}
+	call := func(i int) proto.Event {
+		return proto.Event{Kind: proto.EventToolCallEnded, TurnID: "t", ToolCall: &proto.ToolCall{ID: fmt.Sprint(i), Status: proto.ToolCompleted, Output: fmt.Sprintf("%0900d", i)}}
+	}
+	events := []proto.Event{{Kind: proto.EventTurnStarted, TurnID: "t"}}
+	for i := range 400 {
+		events = append(events, call(i))
+	}
+	// Le prochain début de message est tout à la fin : y couper viderait tout.
+	events = append(events, proto.Event{Kind: proto.EventMessageStarted, TurnID: "t", MessageID: "m"}, call(400))
+	put(t, st, huge, 1, events, now)
+	put(t, st, other, 1, journaltest.Hard(2, 1), now.Add(-time.Hour))
+	raw := func(k logKey) (n int64) {
+		st.view(func(tx *bolt.Tx) error {
+			l, _ := sessionLog(tx, k.machine, k.session)
+			if l.Recent != nil {
+				u, _ := l.Usage()
+				n = u.Raw
+			}
+			return nil
+		})
+		return n
+	}
+	for _, k := range []logKey{huge, other} {
+		if err := st.pack(k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	size := raw(other)
+	lim := limits{session: 200_000, total: 200_000 + size + 2000, gone: time.Hour}
+	drop := func(_ logKey, drop func() error) (bool, error) { return true, drop() }
+	if err := st.limit(lim, now, drop); err != nil {
+		t.Fatal(err)
+	}
+	if n := raw(huge); n > lim.session+1000 || n < lim.session*3/4 {
+		t.Fatalf("%d octets gardés du tour, borne %d", n, lim.session)
+	}
+	if raw(other) != size {
+		t.Fatal("autre session effacée alors que la place suffit")
+	}
+	if got := kept(t, st, huge); got[0].Event.Kind != proto.EventHistoryGap || got[len(got)-1].Seq != uint64(len(events)) {
+		t.Fatalf("début %s, fin %d", got[0].Event.Kind, got[len(got)-1].Seq)
+	}
+}

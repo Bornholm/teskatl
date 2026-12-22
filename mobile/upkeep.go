@@ -302,11 +302,12 @@ func (s *store) limit(lim limits, now time.Time, evict func(k logKey, drop func(
 	// La marge évite de couper à chaque passage une session qui grandit.
 	for i, u := range list {
 		if excess := u.raw - lim.session; excess > lim.session/8 {
-			if err := s.trim(u.logKey, excess); err != nil {
+			freed, err := s.trim(u.logKey, excess, lim.session/8)
+			if err != nil {
 				return err
 			}
-			list[i].raw -= excess
-			total -= excess
+			list[i].raw -= freed
+			total -= freed
 		}
 	}
 	for _, u := range list {
@@ -345,17 +346,20 @@ func (s *store) dropHistory(k logKey, forget bool) error {
 	})
 }
 
-// trim retire au moins excess octets du début d'une session, jusqu'au début
-// d'un tour ou d'un message, et y laisse une lacune : l'utilisateur voit que
-// le début manque.
-func (s *store) trim(k logKey, excess int64) error {
-	return s.update(func(tx *bolt.Tx) error {
+// trim retire au moins excess octets du début d'une session et y laisse une
+// lacune : l'utilisateur voit que le début manque. La coupe attend le début
+// d'un tour ou d'un message, mais pas plus de slack octets : un tour plus gros
+// que la borne est coupé en son milieu, et la suite d'un message ou d'un appel
+// dont le début est parti ne s'affiche pas. Rend la place libérée.
+func (s *store) trim(k logKey, excess, slack int64) (freed int64, err error) {
+	err = s.update(func(tx *bolt.Tx) error {
 		l, ok := sessionLog(tx, k.machine, k.session)
 		if !ok {
 			return nil
 		}
 		c := l.Cursor()
 		var from, cut uint64
+		var gone int64
 		for seq, v := c.First(); v != nil; seq, v = c.Next() {
 			if from == 0 {
 				from = seq
@@ -365,11 +369,14 @@ func (s *store) trim(k logKey, excess int64) error {
 					from = se.Gap.FromSeq
 				}
 			}
-			if kind := kindOf(v); excess <= 0 && (kind == proto.EventTurnStarted || kind == proto.EventMessageStarted) {
-				cut = seq
-				break
+			if gone >= excess {
+				kind := kindOf(v)
+				if gone >= excess+slack || kind == proto.EventTurnStarted || kind == proto.EventMessageStarted {
+					cut = seq
+					break
+				}
 			}
-			excess -= int64(len(v))
+			gone += int64(len(v))
 		}
 		if err := c.Err(); err != nil || cut <= from {
 			return err
@@ -382,9 +389,12 @@ func (s *store) trim(k logKey, excess int64) error {
 		if err != nil {
 			return err
 		}
-		_, err = l.Trim(cut, head)
+		if _, err = l.Trim(cut, head); err == nil {
+			freed = gone - int64(len(head))
+		}
 		return err
 	})
+	return freed, err
 }
 
 // wasteful dit si une compaction vaut la peine.
