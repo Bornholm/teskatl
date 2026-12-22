@@ -10,7 +10,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/remote/client"
 )
 
@@ -71,7 +70,7 @@ func (o *remoteOptions) open() (*client.Client, error) {
 // remoteDialer ouvre des connexions à une machine appairée ; notify
 // reçoit le chemin et le délai de chaque connexion.
 func remoteDialer(rc *client.Client, m client.Machine, notify func(string)) dialer {
-	return func() (*local.Client, error) {
+	return func() (*daemonConn, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		start := time.Now()
@@ -80,7 +79,12 @@ func remoteDialer(rc *client.Client, m client.Machine, notify func(string)) dial
 			return nil, err
 		}
 		notify(fmt.Sprintf("connecté à %s (%s) en %s", m.Name, pathLabel(conn.Path()), time.Since(start).Round(time.Millisecond)))
-		return conn.Client, nil
+		// Les fichiers passent par le flux /teskatl/file/1 de la machine,
+		// fermé avec la connexion.
+		return &daemonConn{
+			Client:    conn.Client,
+			openFiles: func(ctx context.Context) (fileClient, error) { return conn.Files(ctx) },
+		}, nil
 	}
 }
 

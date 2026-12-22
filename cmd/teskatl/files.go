@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bornholm/teskatl/internal/files"
@@ -14,14 +15,86 @@ import (
 	"github.com/bornholm/teskatl/proto"
 )
 
-// fileTimeout borne un envoi ou une récupération de fichier par le socket
-// local.
+// fileTimeout borne un envoi ou une récupération de fichier.
 const fileTimeout = 5 * time.Minute
+
+// fileClient porte les requêtes de fichiers : une connexion du socket
+// local, ou le flux de fichiers (/teskatl/file/1) d'une machine appairée.
+type fileClient interface {
+	files.ChunkReader
+	files.ChunkWriter
+	AnnounceFile(ctx context.Context, ref string, f proto.FileInfo) (proto.FileInfo, error)
+	Files(ctx context.Context, ref string) ([]proto.FileInfo, error)
+}
+
+// daemonConn est une connexion au démon, locale ou distante, et sa
+// connexion de fichiers, à part : un gros transfert ne retarde pas les
+// événements ni les accusés de la connexion principale.
+type daemonConn struct {
+	*local.Client
+	// openFiles ouvre la connexion de fichiers.
+	openFiles func(ctx context.Context) (fileClient, error)
+	// closeFiles, s'il est fourni, ferme la connexion de fichiers.
+	closeFiles func()
+}
+
+// Close ferme la connexion et sa connexion de fichiers.
+func (d *daemonConn) Close() error {
+	if d.closeFiles != nil {
+		d.closeFiles()
+	}
+	return d.Client.Close()
+}
+
+// files rend la connexion de fichiers, ouverte au besoin.
+func (d *daemonConn) files() (fileClient, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return d.openFiles(ctx)
+}
+
+// socketConn enveloppe une connexion du socket local ; sa connexion de
+// fichiers est une seconde connexion au socket, ouverte au premier
+// fichier.
+func socketConn(c *local.Client, socket string) *daemonConn {
+	var (
+		mu sync.Mutex
+		fc *local.Client
+	)
+	return &daemonConn{
+		Client: c,
+		openFiles: func(ctx context.Context) (fileClient, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if fc != nil {
+				select {
+				case <-fc.Done():
+					fc = nil
+				default:
+					return fc, nil
+				}
+			}
+			var err error
+			if fc, err = local.Dial(ctx, socket, "teskatl-cli", version); err != nil {
+				return nil, err
+			}
+			return fc, nil
+		},
+		closeFiles: func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if fc != nil {
+				fc.Close()
+				fc = nil
+			}
+		},
+	}
+}
 
 // uploadPath envoie un fichier de la machine dans une session : vers l'agent
 // (to_agent) ou offert aux clients (to_client). Le nom présenté est celui
 // du fichier ; le démon l'assainit.
-func uploadPath(c *local.Client, ref, path, direction, caption string) (proto.FileInfo, error) {
+func uploadPath(c fileClient, ref, path, direction, caption string) (proto.FileInfo, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return proto.FileInfo{}, err
@@ -43,9 +116,13 @@ func uploadPath(c *local.Client, ref, path, direction, caption string) (proto.Fi
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), fileTimeout)
 	defer cancel()
-	return c.Upload(ctx, ref, f, proto.FileInfo{
+	info, err := c.AnnounceFile(ctx, ref, proto.FileInfo{
 		Name: filepath.Base(path), Size: size, SHA256: sha, Direction: direction, Caption: caption,
 	})
+	if err != nil {
+		return info, err
+	}
+	return files.Send(ctx, c, info, f, files.ChunkSize, nil)
 }
 
 // saveFile récupère un fichier vérifié dans dest : un répertoire (le nom du
@@ -53,7 +130,7 @@ func uploadPath(c *local.Client, ref, path, direction, caption string) (proto.Fi
 // Rien n'est écrasé : un nom pris dans un répertoire reçoit un suffixe. Le
 // contenu est écrit à côté, vérifié, puis mis en place : aucun fichier
 // partiel ni faux ne reste. Rend le chemin écrit.
-func saveFile(c *local.Client, info proto.FileInfo, dest string) (string, error) {
+func saveFile(c fileClient, info proto.FileInfo, dest string) (string, error) {
 	if dest == "" {
 		dest = "."
 	}
@@ -166,7 +243,7 @@ func (s *fileSet) target(ref string) (proto.FileInfo, error) {
 
 // refreshFiles complète l'ensemble par la liste du démon : un fichier
 // offert avant le curseur de l'abonnement reste récupérable.
-func refreshFiles(c *local.Client, id string, set *fileSet) {
+func refreshFiles(c fileClient, id string, set *fileSet) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	list, err := c.Files(ctx, id)

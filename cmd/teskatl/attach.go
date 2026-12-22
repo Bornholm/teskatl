@@ -126,7 +126,9 @@ func runAttach(args []string) int {
 	turn := info.TurnID
 	// offered suit les fichiers de la session, cibles de /save.
 	offered := newFileSet()
-	refreshFiles(c, info.ID, offered)
+	if fc, err := c.files(); err == nil {
+		refreshFiles(fc, info.ID, offered)
+	}
 	if !*asJSON {
 		out.header(info)
 		for _, ap := range info.Approvals {
@@ -323,7 +325,11 @@ func runAttach(args []string) int {
 			case actionFile:
 				// L'envoi se fait d'abord, vérifié ; l'instruction ne part
 				// qu'avec un fichier complet (F14-11).
-				f, err := uploadPath(c, info.ID, act.arg, proto.DirectionToAgent, "")
+				fc, err := c.files()
+				var f proto.FileInfo
+				if err == nil {
+					f, err = uploadPath(fc, info.ID, act.arg, proto.DirectionToAgent, "")
+				}
 				if err != nil {
 					out.line(ansiRed, "fichier non envoyé : %v", err)
 					continue
@@ -340,16 +346,21 @@ func runAttach(args []string) int {
 				}
 				cmds.sent(commandID, contentText(content, false))
 			case actionSave:
+				fc, err := c.files()
+				if err != nil {
+					out.line(ansiRed, "fichiers indisponibles : %v", err)
+					continue
+				}
 				f, err := offered.target(act.arg)
 				if err != nil {
-					refreshFiles(c, info.ID, offered)
+					refreshFiles(fc, info.ID, offered)
 					f, err = offered.target(act.arg)
 				}
 				if err != nil {
 					out.line(ansiRed, "%v", err)
 					continue
 				}
-				path, err := saveFile(c, f, act.text)
+				path, err := saveFile(fc, f, act.text)
 				if err != nil {
 					out.line(ansiRed, "fichier %s non enregistré : %v", f.Name, err)
 					continue
@@ -406,7 +417,7 @@ func afterGap(cursor uint64, s proto.SessionInfo) uint64 {
 
 // resolveRef trouve l'identifiant complet d'une session à partir d'un
 // identifiant ou d'un préfixe sans ambiguïté.
-func resolveRef(c *local.Client, ref string) (string, error) {
+func resolveRef(c *daemonConn, ref string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	list, err := c.Sessions(ctx)
@@ -442,15 +453,21 @@ func resumeWarning(ref string, cursor uint64, err error) string {
 }
 
 // dialer ouvre une connexion au démon, locale ou distante.
-type dialer func() (*local.Client, error)
+type dialer func() (*daemonConn, error)
 
 // socketDialer ouvre une connexion par le socket local.
 func socketDialer(socket string) dialer {
-	return func() (*local.Client, error) { return dial(socket) }
+	return func() (*daemonConn, error) {
+		c, err := dial(socket)
+		if err != nil {
+			return nil, err
+		}
+		return socketConn(c, socket), nil
+	}
 }
 
 // resubscribe ouvre une connexion et s'abonne après le curseur.
-func resubscribe(connect dialer, id string, cursor uint64) (*local.Client, *local.ClientSubscription, error) {
+func resubscribe(connect dialer, id string, cursor uint64) (*daemonConn, *local.ClientSubscription, error) {
 	c, err := connect()
 	if err != nil {
 		return nil, nil, err
@@ -472,7 +489,7 @@ var waitNotice = 10 * time.Second
 // passagère (le démon peut redémarrer), en le rappelant par notify toutes
 // les waitNotice. Il rend l'erreur d'un refus définitif, et stopped sur un
 // signal d'arrêt.
-func reconnect(connect dialer, id string, cursor uint64, sigs <-chan os.Signal, notify func(string)) (c *local.Client, sub *local.ClientSubscription, stopped bool, err error) {
+func reconnect(connect dialer, id string, cursor uint64, sigs <-chan os.Signal, notify func(string)) (c *daemonConn, sub *local.ClientSubscription, stopped bool, err error) {
 	delay := 100 * time.Millisecond
 	start := time.Now()
 	next := start.Add(waitNotice)
