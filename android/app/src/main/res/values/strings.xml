@@ -463,4 +463,44 @@
     <string name="rendezvous_invalid">Adresse invalide : %1$s</string>
     <string name="file_no_app">Aucune application n\'ouvre ce type de fichier : utilisez Partager.</string>
     <string name="file_removed">Supprimé de ce téléphone</string>
+    <!-- Notifications et arrière-plan (F-16) -->
+    <string name="channel_approvals">Demandes d\'approbation</string>
+    <string name="channel_turn_ended">Fins de tour</string>
+    <string name="channel_turn_failed">Échecs de tour</string>
+    <string name="channel_files">Fichiers reçus</string>
+    <string name="channel_link">Lien en arrière-plan</string>
+    <string name="channel_service_stopped">Arrêt du suivi</string>
+    <string name="notif_destination">%1$s › %2$s</string>
+    <string name="notif_kind_approval">Demande d\'approbation</string>
+    <string name="notif_kind_turn_ended">Tour terminé</string>
+    <string name="notif_kind_turn_failed">Échec du tour</string>
+    <string name="notif_kind_file">Fichier reçu</string>
+    <string name="notif_kind_detail">%1$s : %2$s</string>
+    <string name="notif_decided_accepted">Acceptée depuis ce téléphone.</string>
+    <string name="notif_decided_refused">Refusée depuis ce téléphone.</string>
+    <string name="notif_decision_failed">Décision non transmise : %1$s</string>
+    <string name="action_open_app">Ouvrir</string>
+    <string name="link_title">Teskatl suit vos sessions</string>
+    <string name="link_starting">Connexion aux machines…</string>
+    <string name="link_service_offline">Hors ligne : reprise au retour du réseau</string>
+    <string name="link_none">Aucune machine joignable pour l\'instant</string>
+    <plurals name="link_connected">
+        <item quantity="one">%1$d machine connectée sur %2$d</item>
+        <item quantity="other">%1$d machines connectées sur %2$d</item>
+    </plurals>
+    <string name="link_stop">Arrêter</string>
+    <string name="link_stopped_title">Suivi en arrière-plan interrompu</string>
+    <string name="link_stopped_text">Android a mis fin au suivi en arrière-plan. Il reprend à la prochaine ouverture de Teskatl ; d\'ici là, aucune notification n\'arrive.</string>
+    <string name="settings_background">Arrière-plan</string>
+    <string name="background_keep">Rester connecté en arrière-plan</string>
+    <string name="background_keep_help">Notifie écran éteint. Une notification permanente le signale.</string>
+    <string name="background_keep_off_help">Désactivé : rien n\'arrive quand l\'application est fermée.</string>
+    <string name="background_boot">Démarrer avec le téléphone</string>
+    <string name="background_boot_help">Reprend le suivi après un redémarrage, si Android le permet.</string>
+    <string name="background_boot_refused">Refusé par Android au dernier démarrage : le suivi reprend à l\'ouverture de l\'application.</string>
+    <string name="notif_permission_title">Notifications bloquées</string>
+    <string name="notif_permission_help">Android n\'autorise pas Teskatl à notifier. Touchez pour l\'autoriser.</string>
+    <string name="battery_title">Optimisation de la batterie</string>
+    <string name="battery_on">Active : certains téléphones coupent le suivi écran éteint. Touchez pour la régler.</string>
+    <string name="battery_off">Désactivée pour Teskatl.</string>
 </resources>

@@ -8,6 +8,13 @@
     <!-- Lecture du QR code d'appairage et photo jointe à une instruction. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Notifications (Android 13 et plus : autorisation demandée). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Lien gardé écran éteint : service au premier plan (F16-12). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- Reprise du suivi au démarrage du téléphone, si le réglage le demande. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".TeskatlApplication"
@@ -34,6 +41,24 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".background.LinkService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+
+        <receiver
+            android:name=".background.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Accepter ou Refuser depuis une notification. -->
+        <receiver
+            android:name=".notifications.DecisionReceiver"
+            android:exported="false" />
 
         <!-- Ouverture et partage des fichiers reçus, photos prises pour une pièce jointe. -->
         <provider

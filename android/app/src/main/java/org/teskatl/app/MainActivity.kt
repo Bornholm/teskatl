@@ -1,6 +1,8 @@
 package org.teskatl.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -9,6 +11,14 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import org.teskatl.app.background.LinkService
+import org.teskatl.app.model.SessionRef
+import org.teskatl.app.notifications.AndroidNotifications
+import org.teskatl.app.ui.Screen
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +43,7 @@ class MainActivity : ComponentActivity() {
         // intent d'origine n'importe pas deux fois le même partage
         // (NavViewModel).
         handle(intent, redelivered = savedInstanceState != null)
+        askNotificationsOnce()
         setContent {
             val settings by repo.settings.collectAsStateWithLifecycle(Settings())
             val dark = isDarkTheme(settings.theme)
@@ -52,8 +63,39 @@ class MainActivity : ComponentActivity() {
         handle(intent, redelivered = false)
     }
 
-    // Partage depuis une autre application : choix de la destination.
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) LinkService.refresh(this)
+    }
+
+    // Android 13 et plus : l'autorisation de notifier est demandée une fois,
+    // dès qu'une machine est appairée. Refusée, elle reste réglable depuis
+    // les réglages de Teskatl.
+    private fun askNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val app = TeskatlApplication.from(this)
+        val store = app.store ?: return
+        lifecycleScope.launch {
+            app.repository.machines.first { it.isNotEmpty() }
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return@launch
+            if (store.data.first().notificationPermissionAsked) return@launch
+            store.update { it.copy(notificationPermissionAsked = true) }
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // Partage depuis une autre application : choix de la destination ;
+    // notification touchée : sa conversation, ou le détail de la demande.
     private fun handle(intent: Intent?, redelivered: Boolean) {
+        if (intent?.action == AndroidNotifications.ACTION_OPEN) {
+            // Activité recréée : la pile gardée montre déjà la destination.
+            if (redelivered) return
+            val machine = intent.getStringExtra(AndroidNotifications.EXTRA_MACHINE) ?: return
+            val session = intent.getStringExtra(AndroidNotifications.EXTRA_SESSION) ?: return
+            val ref = SessionRef(machine, session)
+            nav.openConversation(ref)
+            intent.getStringExtra(AndroidNotifications.EXTRA_APPROVAL)?.let { nav.push(Screen.Approval(ref, it)) }
+            return
+        }
         val uris = when (intent?.action) {
             Intent.ACTION_SEND -> listOfNotNull(intent.parcelable(Intent.EXTRA_STREAM))
             Intent.ACTION_SEND_MULTIPLE -> intent.parcelableList(Intent.EXTRA_STREAM)

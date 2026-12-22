@@ -1,0 +1,215 @@
+package org.teskatl.app.notifications
+
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.model.ApprovalDecision
+import org.teskatl.app.model.ApprovalReplyResult
+import org.teskatl.app.model.ApprovalRequest
+import org.teskatl.app.model.Machine
+import org.teskatl.app.model.MessageRole
+import org.teskatl.app.model.Session
+import org.teskatl.app.model.SessionEvent
+import org.teskatl.app.model.SessionRef
+import org.teskatl.app.model.SessionState
+import org.teskatl.app.model.Settings
+import org.teskatl.app.model.TurnEndReason
+
+// Une notification émise : sa clé (une par demande d'approbation, une par
+// type et par session pour les autres), son contenu, et la demande qu'elle
+// porte pour une approbation.
+data class Posted(val key: String, val content: NotificationContent, val approval: ApprovalRequest? = null)
+
+// Ce que le système affiche. AndroidNotifications l'implémente ; les tests
+// le simulent.
+interface NotificationSink {
+    fun post(n: Posted)
+
+    fun cancel(key: String)
+
+    // Résultat effectif d'une décision prise depuis la notification.
+    fun decided(n: Posted, decision: ApprovalDecision, result: ApprovalReplyResult)
+}
+
+fun approvalKey(machineId: String, approvalId: String) = "approval:$machineId:$approvalId"
+
+fun eventKey(kind: NotificationKind, ref: SessionRef) = "${kind.name.lowercase()}:${ref.machineId}:${ref.sessionId}"
+
+// Longueur gardée du dernier message de l'agent dans une notification.
+private const val DETAIL_MAX = 300
+
+// Sessions à suivre pour notifier fins de tour, échecs et fichiers reçus :
+// sessions vivantes d'une machine relevée depuis l'ouverture du cœur (son
+// dernier numéro est alors à jour), dont un de ces types est notifié. Les
+// demandes d'approbation, elles, viennent de la liste des sessions et ne
+// demandent aucun suivi.
+fun watchedSessions(machines: List<Machine>, sessions: Collection<Session>, settings: Settings): Set<SessionRef> {
+    val n = settings.notifications
+    if (!n.turnEnded && !n.turnFailed && !n.fileReceived) return emptySet()
+    val synced = machines.filter { it.notificationsEnabled && it.lastSync != null }.map { it.id }.toSet()
+    return sessions.filter { it.machineId in synced && it.state != SessionState.ENDED && it.ref !in settings.mutedSessions }
+        .map { it.ref }.toSet()
+}
+
+/**
+ * Notifications de Teskatl (F-16), décidées par [approvalNotification] et
+ * [eventNotification], émises par [sink].
+ *
+ * - Demandes d'approbation : d'après les demandes en attente ; retirées
+ *   quand la demande est tranchée ailleurs (F16-08).
+ * - Fin de tour, échec, fichier reçu : d'après les événements des sessions
+ *   suivies, au-delà du dernier numéro connu au début du suivi. Un
+ *   événement rejoué depuis l'historique n'est jamais notifié (F16-17).
+ * - La session affichée n'est pas notifiée, et ses notifications sont
+ *   retirées quand elle s'affiche (F16-09).
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class Notifier(private val repo: TeskatlRepository, private val scope: CoroutineScope, private val sink: NotificationSink) {
+    private class Context(val machines: List<Machine>, val sessions: Map<SessionRef, Session>, val settings: Settings)
+
+    private val sessions: Flow<Map<SessionRef, Session>> = repo.machines
+        .map { l -> l.map { it.id } }
+        .distinctUntilChanged()
+        .flatMapLatest { ids ->
+            if (ids.isEmpty()) flowOf(emptyMap())
+            else combine(ids.map { repo.sessions(it) }) { all -> all.toList().flatten().associateBy { it.ref } }
+        }
+
+    private val context: StateFlow<Context?> = combine(repo.machines, sessions, repo.settings) { m, s, st -> Context(m, s, st) }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    private val shown = ConcurrentHashMap<String, Posted>()
+    // Demandes d'approbation déjà traitées (notifiées ou non), et celles
+    // tranchées depuis la notification, dont le résultat reste affiché.
+    private val handled = ConcurrentHashMap.newKeySet<String>()
+    private val decided = ConcurrentHashMap.newKeySet<String>()
+    // Dernier numéro vu par session : rien en dessous n'est notifié.
+    private val watermarks = ConcurrentHashMap<SessionRef, Long>()
+    private val watchers = HashMap<SessionRef, Job>()
+    // Dernier message de l'agent par session, pour la fin de tour.
+    private val lastText = ConcurrentHashMap<SessionRef, Pair<String, String>>()
+
+    fun start(): Job = scope.launch {
+        launch { approvals() }
+        launch { events() }
+        launch { repo.visibleSession.filterNotNull().collect(::cancelSession) }
+    }
+
+    private suspend fun approvals() {
+        combine(repo.pendingApprovals, context.filterNotNull(), repo.visibleSession) { p, c, v -> Triple(p, c, v) }
+            .collect { (pending, ctx, visible) ->
+                val keys = pending.map { approvalKey(it.machineId, it.id) }.toSet()
+                for (p in pending) {
+                    val key = approvalKey(p.machineId, p.id)
+                    if (key in handled) continue
+                    val ref = SessionRef(p.machineId, p.sessionId)
+                    val machine = ctx.machines.firstOrNull { it.id == p.machineId } ?: continue
+                    val session = ctx.sessions[ref] ?: continue
+                    handled += key
+                    val s = ctx.settings
+                    approvalNotification(p, machine, session, s.notifications, s.lockScreen, ref in s.mutedSessions, visible)
+                        ?.let { post(Posted(key, it, p)) }
+                }
+                for (key in handled.toList() - keys) {
+                    handled -= key
+                    // Tranchée depuis la notification : le résultat reste ;
+                    // ailleurs : la notification n'a plus d'objet.
+                    if (!decided.remove(key)) cancel(key)
+                }
+            }
+    }
+
+    private suspend fun events() {
+        context.filterNotNull().collect { ctx ->
+            val wanted = watchedSessions(ctx.machines, ctx.sessions.values, ctx.settings)
+            synchronized(watchers) {
+                (watchers.keys - wanted).forEach { watchers.remove(it)?.cancel() }
+                for (ref in wanted - watchers.keys) {
+                    val after = maxOf(watermarks[ref] ?: 0, ctx.sessions[ref]?.lastSeq ?: 0)
+                    watermarks[ref] = after
+                    watchers[ref] = scope.launch { repo.events(ref, after).collect { onEvent(ref, it) } }
+                }
+            }
+        }
+    }
+
+    private fun onEvent(ref: SessionRef, e: SessionEvent) {
+        if (e.seq <= (watermarks[ref] ?: 0)) return
+        watermarks[ref] = e.seq
+        when (e) {
+            is SessionEvent.MessageStarted -> if (e.role == MessageRole.AGENT) lastText[ref] = e.messageId to e.text
+            is SessionEvent.MessageDelta -> lastText.computeIfPresent(ref) { _, (id, t) -> if (id == e.messageId) id to (t + e.text).take(DETAIL_MAX * 4) else id to t }
+            is SessionEvent.MessageEnded -> if (e.text != null) lastText.computeIfPresent(ref) { _, (id, t) -> if (id == e.messageId) id to e.text else id to t }
+            is SessionEvent.TurnEnded -> when (e.reason) {
+                TurnEndReason.COMPLETED -> notify(NotificationKind.TURN_ENDED, ref, lastText[ref]?.second)
+                TurnEndReason.ERROR -> notify(NotificationKind.TURN_FAILED, ref, e.error ?: lastText[ref]?.second)
+                // Interrompu : à la demande de l'utilisateur, rien à signaler.
+                TurnEndReason.INTERRUPTED -> Unit
+            }
+            is SessionEvent.FileOffered -> notify(NotificationKind.FILE_RECEIVED, ref, e.transfer.name)
+            else -> Unit
+        }
+    }
+
+    private fun notify(kind: NotificationKind, ref: SessionRef, detail: String?) {
+        val ctx = context.value ?: return
+        val machine = ctx.machines.firstOrNull { it.id == ref.machineId } ?: return
+        val session = ctx.sessions[ref] ?: return
+        val s = ctx.settings
+        val text = detail?.trim()?.takeIf { it.isNotEmpty() }?.let { if (it.length > DETAIL_MAX) it.take(DETAIL_MAX - 1) + "…" else it }
+        eventNotification(kind, machine, session, text, s.notifications, s.lockScreen, ref in s.mutedSessions, repo.visibleSession.value)
+            ?.let { post(Posted(eventKey(kind, ref), it)) }
+    }
+
+    /**
+     * Décision prise depuis la notification : même chemin que l'interface
+     * (unicité de la décision, F16-06), puis résultat effectif affiché.
+     */
+    suspend fun decide(machineId: String, approvalId: String, decision: ApprovalDecision): ApprovalReplyResult {
+        val key = approvalKey(machineId, approvalId)
+        // Processus relancé par l'action : la notification affichée n'est plus
+        // connue, elle est reconstituée pour y montrer le résultat.
+        val posted = shown[key] ?: repo.pendingApprovals.first().firstOrNull { it.machineId == machineId && it.id == approvalId }?.let { p ->
+            val ref = SessionRef(machineId, p.sessionId)
+            val ctx = context.value
+            val machine = ctx?.machines?.firstOrNull { it.id == machineId }?.localName.orEmpty()
+            val session = ctx?.sessions?.get(ref)?.displayName.orEmpty()
+            Posted(key, NotificationContent(NotificationKind.APPROVAL, ref, machine, session, "${p.toolName}  ${p.summary}", null, true, emptyList()), p)
+        }
+        decided += key
+        val result = repo.replyApproval(machineId, approvalId, decision)
+        // Non transmise : la demande reste à trancher, la notification aussi.
+        if (result is ApprovalReplyResult.Failed) decided -= key
+        posted?.let { sink.decided(it, decision, result) }
+        return result
+    }
+
+    // Notifications d'une session devenue visible : l'utilisateur la voit.
+    private fun cancelSession(ref: SessionRef) {
+        shown.values.filter { it.content.ref == ref }.forEach { cancel(it.key) }
+    }
+
+    private fun post(n: Posted) {
+        shown[n.key] = n
+        sink.post(n)
+    }
+
+    private fun cancel(key: String) {
+        shown.remove(key)
+        sink.cancel(key)
+    }
+}

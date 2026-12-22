@@ -1,5 +1,14 @@
 package org.teskatl.app.ui.settings
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +25,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -30,6 +41,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -39,6 +52,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.teskatl.app.R
+import org.teskatl.app.TeskatlApplication
+import org.teskatl.app.background.LinkService
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.defaultDeviceName
 import org.teskatl.app.model.DeviceIdentity
@@ -89,6 +104,16 @@ class SettingsViewModel(private val repo: TeskatlRepository) : ViewModel() {
     }
 }
 
+// État d'Android pour le suivi en arrière-plan, montré dans les réglages ;
+// null sans service (variante demo).
+data class BackgroundInfo(
+    val notificationsAllowed: Boolean,
+    val batteryOptimized: Boolean,
+    val bootRefused: Boolean,
+    val allowNotifications: () -> Unit = {},
+    val batterySettings: () -> Unit = {},
+)
+
 // Seuils proposés pour le téléchargement automatique (F15-08).
 val AUTO_DOWNLOAD_LIMITS = listOf(0L, 1_000_000L, 10_000_000L, 25_000_000L, 100_000_000L)
 
@@ -97,6 +122,7 @@ fun SettingsRoute(repo: TeskatlRepository, nav: Navigator) {
     val vm = viewModel { SettingsViewModel(repo) }
     val state by vm.state.collectAsStateWithLifecycle()
     if (!state.loaded) return
+    val background = backgroundInfo()
     SettingsScreen(
         state, vm.identity,
         onBack = { nav.pop() },
@@ -105,6 +131,7 @@ fun SettingsRoute(repo: TeskatlRepository, nav: Navigator) {
         onQueue = { nav.push(Screen.Queue) },
         onPurge = vm::purge,
         features = repo.features,
+        background = background,
     )
 }
 
@@ -119,6 +146,7 @@ fun SettingsScreen(
     onPurge: () -> Unit,
     initialDialog: String? = null,
     features: Features = Features(),
+    background: BackgroundInfo? = null,
     // Nom proposé quand aucun n'est choisi : le modèle du téléphone.
     defaultName: String = defaultDeviceName(),
 ) {
@@ -156,6 +184,29 @@ fun SettingsScreen(
                 ),
                 s.lockScreen, { l -> onUpdate { it.copy(lockScreen = l) } }, Modifier.padding(horizontal = 16.dp),
             )
+            if (background != null) {
+                if (!background.notificationsAllowed) {
+                    SettingRow(TkIcons.Warning, stringResource(R.string.notif_permission_title), stringResource(R.string.notif_permission_help), onClick = background.allowNotifications)
+                }
+                Header(R.string.settings_background)
+                SettingRow(
+                    null, stringResource(R.string.background_keep),
+                    stringResource(if (s.keepInBackground) R.string.background_keep_help else R.string.background_keep_off_help),
+                    toggle = s.keepInBackground to { v -> onUpdate { it.copy(keepInBackground = v) } },
+                )
+                if (s.keepInBackground) {
+                    SettingRow(
+                        null, stringResource(R.string.background_boot),
+                        stringResource(if (s.startAtBoot && background.bootRefused) R.string.background_boot_refused else R.string.background_boot_help),
+                        toggle = s.startAtBoot to { v -> onUpdate { it.copy(startAtBoot = v) } },
+                    )
+                    SettingRow(
+                        null, stringResource(R.string.battery_title),
+                        stringResource(if (background.batteryOptimized) R.string.battery_on else R.string.battery_off),
+                        onClick = background.batterySettings,
+                    )
+                }
+            }
             if (features.files) {
                 Header(R.string.settings_files)
                 SettingRow(
@@ -332,3 +383,45 @@ private fun LimitDialog(current: Long, onDismiss: () -> Unit, onPick: (Long) -> 
     )
 }
 
+
+// État d'Android relu à chaque retour sur l'écran : l'utilisateur a pu
+// changer une autorisation dans les réglages du système.
+@Composable
+private fun backgroundInfo(): BackgroundInfo? {
+    val context = LocalContext.current
+    val app = TeskatlApplication.from(context)
+    val store = app.store ?: return null
+    if (app.background == null) return null
+    var resumed by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        resumed++
+        onPauseOrDispose { }
+    }
+    val data by store.data.collectAsStateWithLifecycle(null)
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        resumed++
+        if (granted) LinkService.refresh(context)
+    }
+    val allowed = remember(resumed) {
+        Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    }
+    val optimized = remember(resumed) {
+        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == false
+    }
+    return BackgroundInfo(
+        notificationsAllowed = allowed,
+        batteryOptimized = optimized,
+        bootRefused = data?.bootStartRefused == true,
+        allowNotifications = {
+            // Après un refus, Android ne repose la question qu'une fois ;
+            // ensuite, les réglages de l'application dans Android.
+            val activity = context as? Activity
+            if (Build.VERSION.SDK_INT >= 33 && activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true) {
+                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                context.startActivity(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName))
+            }
+        },
+        batterySettings = { context.startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
+    )
+}

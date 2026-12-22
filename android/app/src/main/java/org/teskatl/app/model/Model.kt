@@ -517,6 +517,10 @@ data class Settings(
     // ceux des machines : nécessaires pour un appairage par code hors du
     // réseau local.
     val rendezvous: List<String> = emptyList(),
+    // Maintien du lien en arrière-plan par un service au premier plan
+    // (F16-12), et son démarrage avec le téléphone.
+    val keepInBackground: Boolean = true,
+    val startAtBoot: Boolean = true,
 )
 
 // État du suivi en direct d'une session ouverte à l'écran.

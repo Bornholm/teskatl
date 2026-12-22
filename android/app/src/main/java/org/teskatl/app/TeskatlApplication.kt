@@ -27,6 +27,14 @@ import org.teskatl.app.data.core.openCore
 import org.teskatl.app.data.FakeTeskatlRepository
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.NetworkState
+import org.teskatl.app.background.Background
+import org.teskatl.app.background.LinkService
+import org.teskatl.app.notifications.AndroidNotifications
+import org.teskatl.app.notifications.Notifier
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.launch
 
 // TeskatlApplication tient le dépôt : le cœur Go (façade gomobile), ou le
 // dépôt factice dans la variante demo. L'un et l'autre suivent l'état réel
@@ -37,9 +45,38 @@ open class TeskatlApplication : Application() {
     lateinit var repository: TeskatlRepository
         private set
 
+    // Données de l'application (réglages, brouillons), avec le cœur Go.
+    var store: AppStore? = null
+        private set
+
+    // Notifications et service d'arrière-plan, avec le cœur Go seulement :
+    // la variante demo et les tests n'en ont pas.
+    var notifier: Notifier? = null
+        private set
+    var background: Background? = null
+        private set
+
+    // Premier plan de l'application, partagé par le cœur et le service.
+    private val foreground: Flow<Boolean> by lazy { foregroundState().shareIn(scope, SharingStarted.Eagerly, replay = 1) }
+
     override fun onCreate() {
         super.onCreate()
         repository = createRepository()
+        if (repository is GoTeskatlRepository) startBackground()
+    }
+
+    private fun startBackground() {
+        notifier = Notifier(repository, scope, AndroidNotifications(this)).also { it.start() }
+        background = Background(this, repository, scope, foreground).also { it.start() }
+        // Une ouverture efface l'avis d'un arrêt imposé (le suivi reprend),
+        // et montre la notification permanente si l'autorisation de
+        // notifier a été donnée depuis les réglages d'Android.
+        scope.launch {
+            foreground.filter { it }.collect {
+                LinkService.clearStopped(this@TeskatlApplication)
+                LinkService.refresh(this@TeskatlApplication)
+            }
+        }
     }
 
     protected open fun createRepository(): TeskatlRepository =
@@ -50,7 +87,8 @@ open class TeskatlApplication : Application() {
 
     private fun coreRepository(): TeskatlRepository {
         val store = AppStore.create(File(filesDir, "app-data.json"), CoroutineScope(SupervisorJob() + Dispatchers.IO))
-        val foreground = foregroundState().onEach { multicast(it) }
+        this.store = store
+        val foreground = foreground.onEach { multicast(it) }
         return GoTeskatlRepository(
             scope, store, BuildConfig.VERSION_NAME, defaultDeviceName(),
             networkState(this), foreground, filesDir = filesDir,

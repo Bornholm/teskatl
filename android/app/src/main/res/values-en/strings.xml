@@ -458,4 +458,44 @@
     <string name="rendezvous_invalid">Invalid address: %1$s</string>
     <string name="file_no_app">No app opens this type of file: use Share.</string>
     <string name="file_removed">Deleted from this phone</string>
+    <!-- Notifications and background (F-16) -->
+    <string name="channel_approvals">Approval requests</string>
+    <string name="channel_turn_ended">Turn ends</string>
+    <string name="channel_turn_failed">Failed turns</string>
+    <string name="channel_files">Received files</string>
+    <string name="channel_link">Background link</string>
+    <string name="channel_service_stopped">Tracking stopped</string>
+    <string name="notif_destination">%1$s › %2$s</string>
+    <string name="notif_kind_approval">Approval request</string>
+    <string name="notif_kind_turn_ended">Turn ended</string>
+    <string name="notif_kind_turn_failed">Turn failed</string>
+    <string name="notif_kind_file">File received</string>
+    <string name="notif_kind_detail">%1$s: %2$s</string>
+    <string name="notif_decided_accepted">Accepted from this phone.</string>
+    <string name="notif_decided_refused">Refused from this phone.</string>
+    <string name="notif_decision_failed">Decision not sent: %1$s</string>
+    <string name="action_open_app">Open</string>
+    <string name="link_title">Teskatl is following your sessions</string>
+    <string name="link_starting">Connecting to machines…</string>
+    <string name="link_service_offline">Offline: resumes when the network is back</string>
+    <string name="link_none">No machine reachable for now</string>
+    <plurals name="link_connected">
+        <item quantity="one">%1$d of %2$d machines connected</item>
+        <item quantity="other">%1$d of %2$d machines connected</item>
+    </plurals>
+    <string name="link_stop">Stop</string>
+    <string name="link_stopped_title">Background tracking stopped</string>
+    <string name="link_stopped_text">Android ended background tracking. It resumes the next time you open Teskatl; until then, no notification arrives.</string>
+    <string name="settings_background">Background</string>
+    <string name="background_keep">Stay connected in the background</string>
+    <string name="background_keep_help">Notifies with the screen off. A persistent notification shows it.</string>
+    <string name="background_keep_off_help">Off: nothing arrives while the app is closed.</string>
+    <string name="background_boot">Start with the phone</string>
+    <string name="background_boot_help">Resumes tracking after a restart, if Android allows it.</string>
+    <string name="background_boot_refused">Refused by Android at the last start: tracking resumes when you open the app.</string>
+    <string name="notif_permission_title">Notifications blocked</string>
+    <string name="notif_permission_help">Android does not allow Teskatl to notify. Tap to allow it.</string>
+    <string name="battery_title">Battery optimization</string>
+    <string name="battery_on">On: some phones cut tracking with the screen off. Tap to change it.</string>
+    <string name="battery_off">Off for Teskatl.</string>
 </resources>

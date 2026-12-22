@@ -36,6 +36,11 @@ data class AppData(
     // puis identifiant du fichier sur la machine) : le cœur n'en garde
     // plus rien, le journal les montre supprimés.
     @SerialName("removed_files") val removedFiles: Map<String, Set<String>> = emptyMap(),
+    // L'autorisation de notifier a déjà été demandée (Android 13 et plus) :
+    // elle ne l'est plus d'elle-même, le réglage reste accessible.
+    @SerialName("notification_permission_asked") val notificationPermissionAsked: Boolean = false,
+    // Le dernier démarrage avec le téléphone a été refusé par Android.
+    @SerialName("boot_start_refused") val bootStartRefused: Boolean = false,
 )
 
 @Serializable
@@ -50,6 +55,8 @@ data class StoredSettings(
     @SerialName("muted_sessions") val mutedSessions: Set<String> = emptySet(),
     @SerialName("device_name") val deviceName: String = "",
     @SerialName("rendezvous") val rendezvous: List<String> = emptyList(),
+    @SerialName("keep_in_background") val keepInBackground: Boolean = true,
+    @SerialName("start_at_boot") val startAtBoot: Boolean = true,
 ) {
     fun toSettings() = Settings(
         theme = ThemeChoice.entries.firstOrNull { it.name == theme } ?: ThemeChoice.DARK,
@@ -59,6 +66,8 @@ data class StoredSettings(
         mutedSessions = mutedSessions.mapNotNull(::refOf).toSet(),
         deviceName = deviceName,
         rendezvous = rendezvous,
+        keepInBackground = keepInBackground,
+        startAtBoot = startAtBoot,
     )
 
     companion object {
@@ -73,6 +82,8 @@ data class StoredSettings(
             mutedSessions = s.mutedSessions.map(::key).toSet(),
             deviceName = s.deviceName.trim(),
             rendezvous = s.rendezvous.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+            keepInBackground = s.keepInBackground,
+            startAtBoot = s.startAtBoot,
         )
     }
 }
@@ -121,6 +132,10 @@ class AppStore(private val store: DataStore<AppData>) {
 
     suspend fun addRemovedFile(ref: SessionRef, fileId: String) {
         store.updateData { d -> d.copy(removedFiles = d.removedFiles + (key(ref) to d.removedFiles[key(ref)].orEmpty() + fileId)) }
+    }
+
+    suspend fun update(transform: (AppData) -> AppData) {
+        store.updateData(transform)
     }
 
     suspend fun updateSettings(transform: (Settings) -> Settings) {
