@@ -59,9 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.Duration
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.teskatl.app.R
 import org.teskatl.app.ui.failureText
 import org.teskatl.app.conversation.TimelineItem
@@ -86,6 +84,9 @@ import org.teskatl.app.ui.TextAction
 import org.teskatl.app.ui.TkIcons
 import org.teskatl.app.ui.agentDisplay
 import org.teskatl.app.ui.importAttachments
+import org.teskatl.app.data.deleteCopy
+import org.teskatl.app.data.outgoingDir
+import java.io.File
 import org.teskatl.app.ui.connectionChip
 import org.teskatl.app.ui.countdown
 import org.teskatl.app.ui.fileSize
@@ -130,12 +131,14 @@ fun ConversationRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, 
     val scope = rememberCoroutineScope()
     val settings by repo.settings.collectAsStateWithLifecycle(null)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
-        // Copie immédiate, pendant que l'autorisation du sélecteur vaut.
-        scope.launch {
-            val outcome = withContext(Dispatchers.IO) { importAttachments(context, uris) }
-            outcome.sources.forEach(vm::attach)
-            if (outcome.failed > 0) vm.show(UiMessage.ImportFailed(outcome.tooLarge, outcome.unreadable))
-        }
+        // Copie immédiate, pendant que l'autorisation du sélecteur vaut ;
+        // l'import est porté par le ViewModel, qui survit à la rotation.
+        val app = context.applicationContext
+        val outgoing = outgoingDir(app.filesDir)
+        vm.importFiles(
+            copy = { keepGoing -> importAttachments(app, uris, keepGoing) },
+            discard = { deleteCopy(File(it.path), outgoing) },
+        )
     }
     if (!state.loaded) return
     ConversationScreen(

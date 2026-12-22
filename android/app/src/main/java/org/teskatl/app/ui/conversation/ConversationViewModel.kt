@@ -3,7 +3,10 @@ package org.teskatl.app.ui.conversation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -16,6 +19,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.teskatl.app.conversation.Timeline
 import org.teskatl.app.conversation.TimelineBuilder
 import org.teskatl.app.data.TeskatlRepository
@@ -37,6 +41,7 @@ import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.SessionState
 import org.teskatl.app.model.Transfer
 import org.teskatl.app.model.TransferState
+import org.teskatl.app.ui.ImportOutcome
 
 // État du lien entre le téléphone et la session, du point de vue de la
 // saisie.
@@ -185,6 +190,7 @@ class ConversationViewModel(
     private val ref: SessionRef,
     initialAttachments: List<AttachmentSource> = emptyList(),
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     private val source = TimelineSource(repo, ref, viewModelScope)
     private val text = MutableStateFlow("")
@@ -262,6 +268,33 @@ class ConversationViewModel(
         viewModelScope.launch {
             val t = repo.attach(ref, source)
             attachmentIds.value = attachmentIds.value + t.id
+        }
+    }
+
+    // Copie les fichiers choisis puis les joint. L'import vit avec l'écran,
+    // pas avec la composition : une rotation ne l'interrompt pas. Si l'écran
+    // est quitté avant la fin, la copie s'arrête et ce qui a déjà été copié
+    // sans être confié au dépôt est supprimé par [discard].
+    fun importFiles(copy: (keepGoing: () -> Boolean) -> ImportOutcome, discard: (AttachmentSource) -> Unit) {
+        viewModelScope.launch {
+            var outcome: ImportOutcome? = null
+            val pending = mutableListOf<AttachmentSource>()
+            try {
+                withContext(io) {
+                    val active = coroutineContext
+                    outcome = copy { active[Job]?.isActive != false }
+                    pending += outcome!!.sources
+                }
+                val done = outcome!!
+                while (pending.isNotEmpty()) {
+                    val t = repo.attach(ref, pending.removeAt(0))
+                    attachmentIds.value = attachmentIds.value + t.id
+                }
+                if (done.failed > 0) show(UiMessage.ImportFailed(done.tooLarge, done.unreadable))
+            } catch (e: CancellationException) {
+                pending.forEach(discard)
+                throw e
+            }
         }
     }
 

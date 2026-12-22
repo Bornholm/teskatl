@@ -24,7 +24,13 @@ import org.junit.Before
 import org.junit.Test
 import org.teskatl.app.data.Demo
 import org.teskatl.app.data.FakeTeskatlRepository
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import org.teskatl.app.model.ApprovalDecision
+import org.teskatl.app.model.AttachmentSource
+import org.teskatl.app.ui.ImportOutcome
 import org.teskatl.app.model.ApprovalState
 import org.teskatl.app.model.CommandState
 import org.teskatl.app.model.DeliveryMode
@@ -211,5 +217,45 @@ class ViewModelTest {
         runCurrent()
         assertNull(reopened.state.value.timeline.currentTurn)
         assertFalse(reopened.state.value.interruptPending)
+    }
+
+    private fun source(name: String) = AttachmentSource("/copies/$name", name, 10, "text/plain")
+
+    // L'import choisi depuis la conversation est porté par le ViewModel :
+    // les fichiers copiés sont joints, les refus sont annoncés.
+    @Test
+    fun pickerImportAttachesAndReportsFailures() = runTest(dispatcher) {
+        val vm = ConversationViewModel(repo(), site, io = dispatcher)
+        collect(vm)
+        advanceUntilIdle()
+        val discarded = mutableListOf<AttachmentSource>()
+        vm.importFiles({ ImportOutcome(listOf(source("a.txt")), tooLarge = 1, unreadable = 0) }, { discarded += it })
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(listOf("a.txt"), vm.state.value.attachments.map { it.name })
+        assertEquals(UiMessage.ImportFailed(1, 0), vm.state.value.message)
+        assertTrue(discarded.isEmpty())
+    }
+
+    // L'écran quitté pendant la copie : la copie est priée de s'arrêter et ce
+    // qui a été copié sans être confié au dépôt est supprimé.
+    @Test
+    fun pickerImportAbandonedWithScreenDiscardsCopies() = runTest(dispatcher) {
+        val r = repo()
+        val store = ViewModelStore()
+        val vm = ViewModelProvider.create(store, viewModelFactory { initializer { ConversationViewModel(r, site, io = dispatcher) } })[ConversationViewModel::class]
+        advanceUntilIdle()
+        val discarded = mutableListOf<AttachmentSource>()
+        var stillWanted: Boolean? = null
+        vm.importFiles({ keepGoing ->
+            store.clear()
+            stillWanted = keepGoing()
+            ImportOutcome(listOf(source("a.txt"), source("b.txt")), 0, 0)
+        }, { discarded += it })
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(false, stillWanted)
+        assertEquals(listOf("a.txt", "b.txt"), discarded.map { it.name })
+        assertTrue(r.transfers(site).first().none { it.name == "a.txt" || it.name == "b.txt" })
     }
 }
