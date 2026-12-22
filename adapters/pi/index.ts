@@ -62,7 +62,7 @@ import { OfferManager, offeredText } from "./src/offers.ts";
 import { PromptHandler } from "./src/prompts.ts";
 import { followed } from "./src/modes.ts";
 import { ASK_TOOL, Channels, QuestionManager } from "./src/questions.ts";
-import { serviceHold } from "./src/service.ts";
+import { checksService, serviceHold } from "./src/service.ts";
 import { Serial } from "./src/serial.ts";
 import { parseTasks, tasksOf, TODO_TOOL } from "./src/tasks.ts";
 import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type ListModels, type ModelInfo, type Origin, type Reasoning, type SetModel, type SetReasoning, type TaskList } from "./src/protocol.ts";
@@ -170,9 +170,7 @@ class Runtime {
 		this.link = new DaemonLink({
 			socketPath,
 			daemonCommand: process.env.TESKATL_NO_SPAWN === "1" ? null : defaultDaemonCommand(socketPath, process.env, log),
-			// Le service n'écoute que sur le socket par défaut ; avec
-			// TESKATL_SPAWN, la personne a choisi.
-			hold: process.env.TESKATL_SPAWN || socketPath !== defaultSocketPath({ ...process.env, TESKATL_SOCKET: undefined }) ? undefined : () => serviceHold(),
+			hold: checksService(socketPath) ? () => serviceHold() : undefined,
 			daemonLog: join(dirname(socketPath), "daemon.log"),
 			hello: () => this.hello(),
 			onPrompt: (p) => this.prompts.handle(p),

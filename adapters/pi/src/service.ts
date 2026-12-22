@@ -15,8 +15,19 @@
 // Ce module ne dépend pas de Pi à l'exécution : il est testé seul.
 
 import { execFile } from "node:child_process";
+import { defaultSocketPath } from "./connection.ts";
 
 export const SERVICE = "teskatl.service";
+
+/**
+ * Dit s'il faut consulter le service avant de démarrer un démon. Il n'écoute
+ * que sur le socket par défaut, et avec TESKATL_SPAWN=systemd la personne a
+ * choisi de le démarrer. Une autre valeur ne choisit rien : elle ne lève pas
+ * cette précaution.
+ */
+export function checksService(socketPath: string, env: NodeJS.ProcessEnv = process.env): boolean {
+	return env.TESKATL_SPAWN !== "systemd" && socketPath === defaultSocketPath({ ...env, TESKATL_SOCKET: undefined });
+}
 
 /** Lance systemctl et rend sa sortie ; rejette s'il manque ou échoue. */
 export type Systemctl = (args: string[]) => Promise<string>;
