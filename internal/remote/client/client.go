@@ -30,6 +30,7 @@ import (
 	"github.com/bornholm/teskatl/internal/p2p/mdns"
 	"github.com/bornholm/teskatl/internal/p2p/transport"
 	"github.com/bornholm/teskatl/internal/pairing"
+	"github.com/bornholm/teskatl/internal/relayurl"
 )
 
 // Erreurs du client.
@@ -63,13 +64,17 @@ type Options struct {
 	// défaut).
 	ListenAddrs []string
 	// Rendezvous : serveurs de rendez-vous à interroger en plus de ceux des
-	// machines, pour trouver une machine à partir du seul code.
+	// machines, pour trouver une machine à partir du seul code. Une adresse
+	// https:// désigne un site qui les donne (relayurl).
 	Rendezvous []string
 	// Relays : relais Circuit v2 (multiaddrs terminées par /p2p/<id>) par
 	// lesquels joindre une machine, en plus des siens : pour un
 	// appairage par le seul code hors du réseau local, quand le
-	// rendez-vous ne donne pas de chemin joignable.
+	// rendez-vous ne donne pas de chemin joignable. Une adresse https://
+	// est acceptée aussi.
 	Relays []string
+	// Resolver lit les documents des sites (défaut : celui de relayurl).
+	Resolver *relayurl.Resolver
 	// MDNS cherche les machines sur le réseau local.
 	MDNS bool
 	// ForceRelay n'essaie que les circuits des relais des machines (essais
@@ -102,8 +107,14 @@ type Client struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu       sync.Mutex
-	machines map[string]Machine
+	// dir garde les réponses des sites ; relays et rendezvous sont les
+	// adresses données par l'utilisateur, sous leur forme canonique.
+	dir *relayurl.Directory
+
+	mu         sync.Mutex
+	machines   map[string]Machine
+	relays     []string
+	rendezvous []string
 }
 
 // New ouvre le répertoire d'état et démarre l'hôte du client.
@@ -117,13 +128,16 @@ func New(opts Options) (*Client, error) {
 	if opts.ClientName == "" {
 		opts.ClientName = "teskatl-remote"
 	}
-	if _, err := libp2p.PeerInfos(opts.Relays); err != nil {
-		return nil, fmt.Errorf("%w : relais : %v", ErrBadOption, err)
+	relays, rendezvous, err := parseRelays(opts.Relays, opts.Rendezvous)
+	if err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(opts.StateDir, 0o700); err != nil {
 		return nil, err
 	}
-	c := &Client{opts: opts, machines: map[string]Machine{}}
+	c := &Client{opts: opts, machines: map[string]Machine{}, relays: relays, rendezvous: rendezvous}
+	c.dir = relayurl.NewDirectory(filepath.Join(opts.StateDir, "relays.json"), opts.Resolver)
+	c.keepSites()
 	if err := c.load(); err != nil {
 		return nil, err
 	}
@@ -393,7 +407,8 @@ func (c *Client) addPeer(id string, addrs, relays []string) {
 	}
 	// Les relais de la machine d'abord, puis ceux du client.
 	seen := map[string]bool{}
-	for _, r := range append(append([]string{}, relays...), c.opts.Relays...) {
+	own, _ := c.ownRelays()
+	for _, r := range slices.Concat(relays, own) {
 		if !seen[r] {
 			seen[r] = true
 			list = append(list, circuits(id, []string{r})...)

@@ -62,6 +62,9 @@ for m in \
 	'void requestRevocation(java.lang.String) throws java.lang.Exception' \
 	'java.lang.String pair(java.lang.String) throws java.lang.Exception' \
 	'void cancelPairing()' \
+	'java.lang.String resolveRelay(java.lang.String) throws java.lang.Exception' \
+	'void setRelays(java.lang.String, java.lang.String) throws java.lang.Exception' \
+	'java.lang.String relays() throws java.lang.Exception' \
 	'java.lang.String sessions(java.lang.String) throws java.lang.Exception' \
 	'void refreshSessions(java.lang.String) throws java.lang.Exception' \
 	'java.lang.String pendingApprovals() throws java.lang.Exception' \
@@ -105,7 +108,7 @@ for m in \
 	'void onPairingStep(java.lang.String)'; do
 	grep -qF "$m;" "$work/api.txt" || fail "méthode absente : $m"
 done
-for k in SchemaVersion CodeMachineUnreachable CodeNotSupported CodeResultUnknown CommandQueued LinkRelayed TransferOffered TransferVerified DirectionToAgent CodeUnknownTransfer CodeAttachmentFailed; do
+for k in SchemaVersion CodeMachineUnreachable CodeNotSupported CodeResultUnknown CommandQueued LinkRelayed TransferOffered TransferVerified DirectionToAgent CodeUnknownTransfer CodeAttachmentFailed CodeRelayCertificate RelayURL; do
 	grep -q " $k[ ;]" "$work/api.txt" || fail "constante absente : $k"
 done
 echo "check-aar : $aar conforme (arm64-v8a, x86_64, API 26, pages de 16 Kio, $(grep -c '(' "$work/api.txt") méthodes)"

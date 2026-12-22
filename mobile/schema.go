@@ -373,16 +373,42 @@ type statusView struct {
 	Machines         int    `json:"machines"`
 }
 
+// Formes d'une adresse de relais.
+const (
+	// RelayURL : adresse d'un site, qui donne celles du relais.
+	RelayURL = "url"
+	// RelayMultiaddr : adresse libp2p du relais lui-même.
+	RelayMultiaddr = "multiaddr"
+)
+
+// relayView est ce que donne une adresse de relais saisie.
+type relayView struct {
+	// Address est la forme canonique de la saisie, ou la saisie elle-même
+	// si elle est refusée.
+	Address string `json:"address"`
+	Kind    string `json:"kind,omitempty"`
+	// Relays et Rendezvous : multiaddrs trouvées. Avec Failure, celles de
+	// la dernière bonne réponse, s'il y en a eu une.
+	Relays     []string `json:"relays"`
+	Rendezvous []string `json:"rendezvous"`
+	// FetchedAt : date de la dernière bonne réponse du site ; CheckedAt,
+	// du dernier essai.
+	FetchedAt *time.Time `json:"fetched_at,omitempty"`
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+	// Failure : échec du dernier essai.
+	Failure *failure `json:"failure,omitempty"`
+}
+
 // options est la configuration facultative passée à Open.
 type options struct {
 	// ListenAddrs : adresses d'écoute libp2p (défaut : QUIC et TCP, ports
 	// libres).
 	ListenAddrs []string `json:"listen_addrs,omitempty"`
 	// Rendezvous : serveurs de rendez-vous à interroger en plus de ceux
-	// des machines.
+	// des machines. Multiaddrs, ou adresses de site (https://).
 	Rendezvous []string `json:"rendezvous,omitempty"`
-	// Relays : relais Circuit v2 (multiaddrs terminées par /p2p/<id>) par
-	// lesquels joindre les machines, en plus des leurs. Utile pour un
+	// Relays : relais Circuit v2 (multiaddrs terminées par /p2p/<id>, ou
+	// adresses de site) par lesquels joindre les machines, en plus des leurs. Utile pour un
 	// appairage par le seul code hors du réseau local.
 	Relays []string `json:"relays,omitempty"`
 	// MDNS : chercher les machines sur le réseau local (défaut : vrai).

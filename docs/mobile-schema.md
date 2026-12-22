@@ -41,6 +41,12 @@ Codes from the daemon contract (`proto`, `Code*` constants) pass through unchang
 | `pairing_busy` | The machine already has a pairing in progress. |
 | `pairing_refused` | The machine refused the pairing. |
 | `pairing_failed` | Pairing exchange interrupted or invalid. |
+| `relay_bad_address` | Relay address malformed, or `http://` (HTTPS is required). |
+| `relay_name_not_found` | The relay site's name does not exist. |
+| `relay_no_answer` | No network, or the relay site is unreachable, too slow or failing. |
+| `relay_certificate` | The relay site's certificate was refused. |
+| `relay_no_document` | The site answers but has no relay document. |
+| `relay_invalid_document` | The site's relay document is unusable: malformed, too large, without a usable address. |
 | `unknown_transfer` | No transfer of this phone has this ID. |
 | `source_unavailable` | Local file to send is unreadable, missing or modified. |
 | `destination_refused` | Download destination impossible: existing file (nothing is overwritten), missing directory. |
@@ -73,6 +79,9 @@ The Java package is `org.teskatl.core.mobile`. Package functions are static meth
 | `(*Core) RequestRevocation(machineID string) error` | `requestRevocation(String)` | the machine revokes the phone, then the phone forgets it; needs a connected machine |
 | `(*Core) Pair(input string) (string, error)` | `pair(String)` | `pair_result` |
 | `(*Core) CancelPairing()` | `cancelPairing()` | |
+| `(*Core) ResolveRelay(address string) (string, error)` | `resolveRelay(String)` | `relay`; reads the site now, up to 10 seconds |
+| `(*Core) SetRelays(relaysJSON, rendezvousJSON string) error` | `setRelays(String, String)` | `bad_request` if an address is malformed |
+| `(*Core) Relays() (string, error)` | `relays()` | array of `relay`, without network |
 | `(*Core) Sessions(machineID string) (string, error)` | `sessions(String)` | array of `session` |
 | `(*Core) RefreshSessions(machineID string) error` | `refreshSessions(String)` | |
 | `(*Core) PendingApprovals() (string, error)` | `pendingApprovals()` | array of `pending_approval` |
@@ -112,6 +121,8 @@ Empty arguments default to: `commandID` (random), `delivery` (`standard`), `sess
 Notes on some methods:
 
 - `setDeviceName` changes the phone's name at once. Each machine gets it at its next connection (`client_hello.device_name`) and shows it in `teskatl devices list`, unless the machine's owner renamed the device. The core does not store it, so pass it again to `open`.
+- `resolveRelay` checks what the user typed: a site (`https://relay.example.org`, `relay.example.org`) or a multiaddr. It changes no setting. It only throws `closed`; every other problem is in `failure`, including a malformed address.
+- `setRelays` replaces the phone's own relays and rendezvous servers without reopening the core. Each argument is a JSON array of strings in the same forms as `relays` and `rendezvous` in `options`, or `""` for none. Give a site to both. The next search or connection uses the new lists, open connections stay as they are, and the core reads the sites in the background. The core does not store the lists, so pass them to `open` again next time.
 - `requestRevocation` sends `revoke_self` on the session stream. The machine revokes this phone only, confirms and closes its streams. The phone then forgets the machine as `forgetMachine` does and emits `onMachines`. Errors are `unknown_machine`, `machine_unreachable` (offline, nothing changes) and `result_unknown` (the answer was lost; call again after reconnecting). Other administration requests are refused to devices (`bad_request`).
 - `cancelPairing` makes `pair` return at once with outcome `cancelled`, even during the encrypted exchange. Pending `onPairingStep` calls of a cancelled pairing are dropped, and those of a previous pairing are not delivered once the next one has started.
 - `unfollow` unsubscribes the session on the machine.
@@ -164,7 +175,25 @@ After a purge, a followed session starts again from the beginning of the machine
  "session_poll_ms": 5000, "command_timeout_ms": 60000, "app_version": "0.1.0", "log_level": "warn"}
 ```
 
-Every field is optional, and an empty string means `{}`. `mdns` defaults to true. `rendezvous` is used to find a machine by its code alone; `relays` gives relays to reach it afterwards, on top of the ones it announces. To pair by code outside the local network, give both (a `teskatl-relay` serves both at the same address). An invalid relay address makes `open` fail (`bad_request`). The log goes to standard error, so to logcat.
+Every field is optional, and an empty string means `{}`. `mdns` defaults to true. `rendezvous` and `relays` take multiaddrs or relay sites (`https://relay.example.org`). `rendezvous` is used to find a machine by its code alone; `relays` gives relays to reach it afterwards, on top of the ones it announces. To pair by code outside the local network, give both (a `teskatl-relay` serves both at the same address). An invalid relay address makes `open` fail (`bad_request`). The log goes to standard error, so to logcat.
+
+### `relay`
+
+What a relay address gives. Examples: [`relay_resolved.json`](../mobile/testdata/relay_resolved.json) and [`relay_failed.json`](../mobile/testdata/relay_failed.json).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `address` | string | Canonical form of the input (`relay.example.org` becomes `https://relay.example.org`), to store in the settings. The input itself if it is malformed. |
+| `kind` | string | `url` for a site, `multiaddr` for a libp2p address. Missing if the address is malformed. |
+| `relays` | strings | Multiaddrs of the relays. |
+| `rendezvous` | strings | Multiaddrs of the rendezvous servers. |
+| `fetched_at` | date | When the site last gave a valid document. Missing for a multiaddr, or if it never did. |
+| `checked_at` | date | When the core last asked the site. |
+| `failure` | object | Why the last attempt failed. Missing if it succeeded. |
+
+`relays` and `rendezvous` always hold the last valid answer. With a `failure` and a `fetched_at`, the core keeps using that older answer; without `fetched_at` it has nothing to use. The app has no address to cache. The core stores the last valid answer of each site set through `open` or `setRelays`, and uses it offline. Other sites passed to `resolveRelay` are not written to disk.
+
+The core reads a site again when pairing by code (if its answer is older than 5 minutes) and when it searches for a machine that no longer answers (older than an hour). A paired machine sends resolved multiaddrs, so these addresses matter mostly for pairing by code outside the local network.
 
 ### `status`
 

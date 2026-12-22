@@ -65,6 +65,23 @@ func sampleSession() sessionView {
 	}}
 }
 
+func sampleRelay() relayView {
+	const relay = "/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"
+	return relayView{
+		Address: "https://relay.example.org", Kind: RelayURL,
+		Relays:     []string{"/dns4/relay.example.org/udp/4002/quic-v1" + relay, "/dns4/relay.example.org/tcp/4002" + relay},
+		Rendezvous: []string{"/dns4/relay.example.org/udp/4002/quic-v1" + relay},
+		FetchedAt:  &t0, CheckedAt: &t0,
+	}
+}
+
+func sampleRelayFailed() relayView {
+	return relayView{
+		Address: "https://relay.example.org", Kind: RelayURL, Relays: []string{}, Rendezvous: []string{}, CheckedAt: &t1,
+		Failure: &failure{Code: CodeRelayCertificate, Message: "certificat de relay.example.org refusé : x509: certificate has expired or is not yet valid"},
+	}
+}
+
 func sampleEvents() []eventView {
 	return []eventView{
 		{MachineID: machineID, SessionID: sessionID, Seq: 41, Time: t0, Event: proto.Event{
@@ -161,6 +178,8 @@ func TestSchema(t *testing.T) {
 		"pending_approvals": []pendingApproval{{MachineID: machineID, SessionID: sessionID, Cwd: "/home/dev/projet", CreatedAt: &t0, Approval: sampleApproval()}},
 		"storage":           storageView{HistoryBytes: 182044, Events: 950, DatabaseBytes: 524288},
 		"status":            statusView{SchemaVersion: SchemaVersion, Version: Version, DeviceID: "12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB", DeviceName: "Pixel", NetworkAvailable: true, Foreground: true, Machines: 1},
+		"relay_resolved":    sampleRelay(),
+		"relay_failed":      sampleRelayFailed(),
 		"failure":           failure{Code: CodeMachineUnreachable, Message: "lien non établi"},
 		"options":           options{Rendezvous: []string{"/dns4/rdv.example.org/tcp/4001/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"}, MDNS: func() *bool { b := true; return &b }(), SessionPollMillis: 5000, AppVersion: "0.1.0", LogLevel: "info"},
 		"command_deleted":   func() commandView { c := sampleCommand(CommandQueued, nil); c.Deleted = true; return c }(),

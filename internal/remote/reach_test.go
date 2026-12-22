@@ -2,14 +2,20 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bornholm/teskatl/internal/p2p/relayserver"
 	"github.com/bornholm/teskatl/internal/pairing"
+	"github.com/bornholm/teskatl/internal/relayurl"
 	"github.com/bornholm/teskatl/internal/remote/client"
 )
 
@@ -151,5 +157,49 @@ func TestPairByCodeThroughConfiguredRelay(t *testing.T) {
 	}
 	if err := try(hubAddr); err != nil {
 		t.Fatalf("appairage par le relais configuré : %v", err)
+	}
+}
+
+// Le même appairage avec l'adresse du site du relais, qui change ensuite de
+// relais : l'appareil suit sans nouveau réglage.
+func TestPairByCodeThroughRelaySite(t *testing.T) {
+	hubAddr := startRelay(t)
+	var body atomic.Value
+	publish := func(addrs []string) {
+		b, _ := json.Marshal(relayurl.Document{Version: relayurl.Version, Relays: addrs, Rendezvous: addrs})
+		body.Store(b)
+	}
+	publish(hubAddr)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(body.Load().([]byte)) }))
+	defer site.Close()
+	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, Relays: hubAddr, Rendezvous: hubAddr, ShareLocalAddrs: true})
+	c := newClient(t, "Pixel", client.Options{ForceRelay: true})
+	pair := func() error {
+		p, err := f.node.StartPairing(time.Minute, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Cancel()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, err = c.Pair(ctx, p.Offer().Code)
+		return err
+	}
+	if err := pair(); err == nil {
+		t.Fatal("appairage sans relais connu : le test ne prouve rien")
+	}
+	if err := c.SetRelays([]string{site.URL}, []string{site.URL}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pair(); err != nil {
+		t.Fatalf("appairage par le site du relais : %v", err)
+	}
+	// Site en panne : la dernière réponse sert encore.
+	site.Close()
+	if err := pair(); err != nil {
+		t.Fatalf("site en panne : %v", err)
+	}
+	if err := c.SetRelays([]string{"http://relay.example.org"}, nil); !errors.Is(err, client.ErrBadOption) {
+		t.Fatalf("http accepté : %v", err)
 	}
 }

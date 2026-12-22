@@ -9,8 +9,6 @@ import (
 
 	"github.com/bornholm/teskatl/internal/clientapi"
 	"github.com/bornholm/teskatl/internal/p2p/discovery"
-	"github.com/bornholm/teskatl/internal/p2p/libp2p"
-	"github.com/bornholm/teskatl/internal/p2p/rendezvous"
 	"github.com/bornholm/teskatl/internal/p2p/transport"
 	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/proto"
@@ -118,7 +116,7 @@ func (c *Client) Dial(ctx context.Context, ref string) (*Conn, error) {
 	c.addPeer(m.ID, m.Addrs, m.Relays)
 	id := transport.PeerID(m.ID)
 	start := time.Now()
-	canLookup := !c.opts.ForceRelay && (c.md != nil || len(m.Rendezvous)+len(c.opts.Rendezvous) > 0)
+	canLookup := !c.opts.ForceRelay && (c.md != nil || len(m.Rendezvous) > 0 || c.hasRendezvous())
 	first := ctx
 	if canLookup {
 		// Un premier essai court : au-delà, les adresses connues sont
@@ -192,12 +190,14 @@ func (c *Client) lookup(ctx context.Context, m Machine) bool {
 	for _, a := range m.Addrs {
 		tried[a] = true
 	}
-	servers, err := libp2p.PeerInfos(append(append([]string{}, m.Rendezvous...), c.opts.Rendezvous...))
-	if err == nil && len(servers) > 0 {
-		rc := &rendezvous.Client{Transport: c.tr, Addrs: c.tr, Servers: servers}
+	// Les sites de relais dont la réponse date sont relus pendant la
+	// recherche ; ce qu'on en sait déjà sert aussitôt.
+	refreshed := c.refreshSites(lookupSiteAge)
+	local := len(sources)
+	if rc := c.rendezvousClient(m.Rendezvous); rc != nil {
 		sources = append(sources, source{rc, pairing.MachineNamespace(m.ID)})
 	}
-	if len(sources) == 0 {
+	if len(sources) == 0 && refreshed == nil {
 		return false
 	}
 	tick := time.NewTicker(500 * time.Millisecond)
@@ -225,6 +225,17 @@ func (c *Client) lookup(ctx context.Context, m Machine) bool {
 		select {
 		case <-ctx.Done():
 			return false
+		case <-refreshed:
+			refreshed = nil
+			sources = sources[:local]
+			if rc := c.rendezvousClient(m.Rendezvous); rc != nil {
+				sources = append(sources, source{rc, pairing.MachineNamespace(m.ID)})
+			}
+			// Les circuits par un relais nouvellement connu, aussi.
+			c.addPeer(m.ID, m.Addrs, m.Relays)
+			if len(sources) == 0 {
+				return false
+			}
 		case <-tick.C:
 		}
 	}

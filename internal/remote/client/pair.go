@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/bornholm/teskatl/internal/p2p/discovery"
-	"github.com/bornholm/teskatl/internal/p2p/libp2p"
-	"github.com/bornholm/teskatl/internal/p2p/rendezvous"
 	"github.com/bornholm/teskatl/internal/p2p/transport"
 	"github.com/bornholm/teskatl/internal/pairing"
 )
@@ -153,7 +151,7 @@ func nextCandidate(err error) bool {
 
 // find cherche les machines qui s'annoncent sous ns : mDNS et rendez-vous.
 func (c *Client) find(ctx context.Context, ns discovery.Namespace) ([]transport.PeerInfo, error) {
-	ctx, cancel := context.WithTimeout(ctx, findTimeout)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var finders []discovery.Discovery
 	if c.md != nil {
@@ -161,11 +159,24 @@ func (c *Client) find(ctx context.Context, ns discovery.Namespace) ([]transport.
 			finders = append(finders, c.md)
 		}
 	}
-	if servers, err := libp2p.PeerInfos(c.opts.Rendezvous); err == nil && len(servers) > 0 {
-		finders = append(finders, &rendezvous.Client{Transport: c.tr, Addrs: c.tr, Servers: servers})
+	local := len(finders)
+	// Les sites de relais sont relus pendant la recherche : celle-ci dure
+	// findTimeout après leur réponse, bornée par relayurl.Timeout.
+	refreshed := c.refreshSites(pairSiteAge)
+	if rc := c.rendezvousClient(nil); rc != nil {
+		finders = append(finders, rc)
 	}
-	if len(finders) == 0 {
+	if len(finders) == 0 && refreshed == nil {
 		return nil, fmt.Errorf("%w : ni mDNS ni rendez-vous configuré", ErrNotFound)
+	}
+	deadline := time.NewTimer(findTimeout)
+	defer deadline.Stop()
+	expired := false
+	notFound := func() error {
+		if err := c.siteFailure(); err != nil {
+			return fmt.Errorf("%w : %v", ErrNotFound, err)
+		}
+		return ErrNotFound
 	}
 	seen := map[transport.PeerID]bool{}
 	var out []transport.PeerInfo
@@ -173,7 +184,9 @@ func (c *Client) find(ctx context.Context, ns discovery.Namespace) ([]transport.
 	defer tick.Stop()
 	for {
 		for _, f := range finders {
-			peers, _ := f.FindPeers(ctx, ns)
+			fctx, cancel := context.WithTimeout(ctx, findTimeout)
+			peers, _ := f.FindPeers(fctx, ns)
+			cancel()
 			for _, p := range peers {
 				if !seen[p.ID] && p.ID != c.tr.LocalPeer() {
 					seen[p.ID] = true
@@ -187,6 +200,22 @@ func (c *Client) find(ctx context.Context, ns discovery.Namespace) ([]transport.
 		select {
 		case <-ctx.Done():
 			return nil, ErrNotFound
+		case <-refreshed:
+			refreshed = nil
+			finders = finders[:local]
+			if rc := c.rendezvousClient(nil); rc != nil {
+				finders = append(finders, rc)
+			}
+			if len(finders) == 0 || expired && len(finders) == local {
+				return nil, notFound()
+			}
+			expired = false
+			deadline.Reset(findTimeout)
+		case <-deadline.C:
+			if refreshed == nil {
+				return nil, notFound()
+			}
+			expired = true
 		case <-tick.C:
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/bornholm/teskatl/internal/clientapi"
+	"github.com/bornholm/teskatl/internal/relayurl"
 	"github.com/bornholm/teskatl/internal/remote/client"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -66,6 +67,23 @@ const (
 	// CodePairingFailed : l'échange a échoué pour une autre raison
 	// (connexion perdue en route, réponse invalide).
 	CodePairingFailed = "pairing_failed"
+
+	// Codes de la résolution d'une adresse de relais (ResolveRelay,
+	// Relays).
+
+	// CodeRelayBadAddress : adresse mal formée, ou http:// hors de la
+	// boucle locale.
+	CodeRelayBadAddress = relayurl.CodeBadAddress
+	// CodeRelayNameNotFound : le nom du site n'existe pas.
+	CodeRelayNameNotFound = relayurl.CodeNameNotFound
+	// CodeRelayNoAnswer : pas de réseau, ou site injoignable ou en panne.
+	CodeRelayNoAnswer = relayurl.CodeNoAnswer
+	// CodeRelayCertificate : le certificat du site est refusé.
+	CodeRelayCertificate = relayurl.CodeCertificate
+	// CodeRelayNoDocument : le site répond, sans document de relais.
+	CodeRelayNoDocument = relayurl.CodeNoDocument
+	// CodeRelayInvalidDocument : le document du site est inutilisable.
+	CodeRelayInvalidDocument = relayurl.CodeInvalidDocument
 
 	// Codes des fichiers. Les refus de la machine (file_too_large,
 	// quota_exceeded, checksum_mismatch, unknown_file…) passent tels quels.
