@@ -296,6 +296,12 @@ type Offer struct {
 	remaining int
 	busy      bool
 	finished  bool
+	// committing : l'appareil est en cours d'enregistrement (Accept). Une
+	// expiration ou une annulation qui tombe alors est retenue dans late
+	// et ne s'applique que si l'enregistrement échoue : un appareil
+	// enregistré n'est jamais annoncé comme un échec.
+	committing bool
+	late       *Result
 }
 
 // Events livre la progression de l'offre. Le canal n'est jamais fermé ; un
@@ -326,13 +332,38 @@ func (o *Offer) emit(ev Event) {
 	}
 }
 
-// finish clôt l'offre. Il rend false si elle l'était déjà.
+// finish clôt l'offre. Il rend false si elle l'était déjà, ou si un
+// enregistrement est en cours (l'issue est alors retenue, voir commit).
 func (o *Offer) finish(r Result) bool {
 	o.s.mu.Lock()
 	if o.finished {
 		o.s.mu.Unlock()
 		return false
 	}
+	if o.committing {
+		if o.late == nil {
+			o.late = &r
+		}
+		o.s.mu.Unlock()
+		return false
+	}
+	return o.finishLocked(r)
+}
+
+// commit clôt l'offre sur l'appareil enregistré, en écartant une
+// expiration ou une annulation retenue pendant l'enregistrement.
+func (o *Offer) commit(r Result) {
+	o.s.mu.Lock()
+	o.committing, o.late = false, nil
+	if o.finished {
+		o.s.mu.Unlock()
+		return
+	}
+	o.finishLocked(r)
+}
+
+// finishLocked clôt l'offre, s.mu tenu ; il le rend.
+func (o *Offer) finishLocked(r Result) bool {
 	o.finished = true
 	o.timer.Stop()
 	if o.s.offer == o {
@@ -485,7 +516,7 @@ func (s *Service) handle(ctx context.Context, st transport.Stream) {
 	o.emit(Event{Kind: EventAttempt, Peer: peer})
 	info, err := o.serve(st, r, h)
 	if err == nil {
-		o.finish(Result{Peer: peer, Info: info})
+		o.commit(Result{Peer: peer, Info: info})
 		return
 	}
 	if errors.Is(err, errInvalidHello) || errors.Is(err, ErrAborted) {
@@ -552,10 +583,19 @@ func (o *Offer) serve(st transport.Stream, r *bufio.Reader, h hello) ([]byte, er
 		o.failure(st)
 		return nil, ErrWrongCode
 	}
+	// Scellée avant l'enregistrement : rien ne peut plus échouer après.
+	box, err := seal(k.inviterBox, th, o.opts.Payload)
+	if err != nil {
+		return nil, err
+	}
 	// L'offre a pu expirer ou être annulée pendant l'échange : rien n'est
-	// alors enregistré.
+	// alors enregistré. Sinon, l'enregistrement commence et l'emporte sur
+	// une expiration ou une annulation qui tomberait pendant Accept.
 	o.s.mu.Lock()
 	finished := o.finished
+	if !finished {
+		o.committing = true
+	}
 	o.s.mu.Unlock()
 	if finished {
 		_ = write(st, result{Refused: true})
@@ -563,14 +603,18 @@ func (o *Offer) serve(st transport.Stream, r *bufio.Reader, h hello) ([]byte, er
 	}
 	if o.opts.Accept != nil {
 		if err := o.opts.Accept(joiner, info); err != nil {
+			o.s.mu.Lock()
+			o.committing = false
+			late := o.late
+			o.s.mu.Unlock()
 			_ = write(st, result{Refused: true})
+			if late != nil {
+				o.finish(*late)
+			}
 			return nil, err
 		}
 	}
-	box, err := seal(k.inviterBox, th, o.opts.Payload)
-	if err != nil {
-		return nil, err
-	}
+	// committing reste vrai : handle clôt l'offre par commit.
 	// Une écriture perdue ici laisse l'appareil enregistré sans la
 	// description : il recommence avec un nouveau code, sans doublon côté
 	// machine. L'offre est consommée dans tous les cas.

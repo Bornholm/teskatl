@@ -308,3 +308,54 @@ func TestInvalidHellosCostNoAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Une annulation (ou une expiration) qui tombe pendant l'enregistrement de
+// l'appareil ne fait pas annoncer l'offre en échec alors que l'appareil est
+// enregistré : l'enregistrement commencé l'emporte.
+func TestCancelDuringAcceptKeepsSuccess(t *testing.T) {
+	machine, device, s := pair(t)
+	var o *Offer
+	accepted := make(chan struct{})
+	o, err := s.Offer(OfferOptions{Payload: []byte("machine"), TTL: 300 * time.Millisecond, Accept: func(transport.PeerID, []byte) error {
+		o.Cancel()
+		time.Sleep(400 * time.Millisecond) // l'expiration passe aussi
+		close(accepted)
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Claim(context.Background(), device, machine.LocalPeer(), o.Code, info("x")); err != nil {
+		t.Fatal(err)
+	}
+	<-accepted
+	<-o.Done()
+	if r := o.Result(); r.Err != nil || r.Peer != device.LocalPeer() {
+		t.Fatalf("issue : %+v, l'appareil est pourtant enregistré", r)
+	}
+}
+
+// Une annulation pendant un enregistrement refusé termine l'offre comme
+// annulée.
+func TestCancelDuringRefusedAccept(t *testing.T) {
+	machine, device, s := pair(t)
+	var o *Offer
+	o, err := s.Offer(OfferOptions{Payload: []byte("machine"), Accept: func(transport.PeerID, []byte) error {
+		o.Cancel()
+		return errors.New("refusé")
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Claim(context.Background(), device, machine.LocalPeer(), o.Code, info("x")); !errors.Is(err, ErrRefused) {
+		t.Fatalf("claim : %v", err)
+	}
+	select {
+	case <-o.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("offre jamais terminée")
+	}
+	if r := o.Result(); !errors.Is(r.Err, ErrCanceled) {
+		t.Fatalf("issue : %+v", r)
+	}
+}
