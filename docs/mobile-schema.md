@@ -188,7 +188,7 @@ On every connection the machine sends its current addresses, relays and rendezvo
 
 A session as described by the daemon contract (`proto.SessionInfo`, see `proto/doc.go`), flattened, with two more fields, `machine_id` and `gone` (the machine no longer lists the session; only the local history remains). The main fields are `id`, `agent` (`name`, `version`), `capabilities`, `cwd`, `model`, `title`, `state` (`idle`, `running`, `awaiting_approval`, `unavailable`, `ended`), `turn_id` (current turn, target of an interrupt), `link`, `end_reason`, `started_at`, `last_activity`, `first_seq`, `last_seq`, `approvals` (pending requests), `local_prompt`, `questions` (open questionnaires), `tasks` and `extra`. Examples: [`sessions.json`](../mobile/testdata/sessions.json), [`session_questions.json`](../mobile/testdata/session_questions.json).
 
-`local_prompt` is present while a dialog waits for an answer in the agent's terminal: `kind` (`confirm`, `select`, `input`, or `other` for a screen that may not need an answer), `title` (optional) and `opened_at`. The phone cannot answer it. `state` stays `running` during a turn, so check this field before showing the agent as working. An `awaiting_approval` state takes precedence, since the phone can act on it.
+`local_prompt` is present while a dialog waits for an answer in the agent's terminal: `kind` (`confirm`, `select`, `input`, or `other` for a screen that may not need an answer), `title` (optional) and `opened_at`. The phone cannot answer it. It stays set while the session is `unavailable`, because the dialog may still be open; do not ask for an answer then. The same goes for `questions`. `state` stays `running` during a turn, so check this field before showing the agent as working. An `awaiting_approval` state takes precedence, since the phone can act on it.
 
 `questions` lists the questionnaires that wait for an answer, oldest first. The phone can answer them with `answerQuestions` if `capabilities` contains `questions`. `state` stays `running`. A questionnaire has:
 
@@ -212,7 +212,16 @@ A session as described by the daemon contract (`proto.SessionInfo`, see `proto/d
 | `event` | object | Common model event (`proto.Event`): `kind` and the fields that kind uses. |
 | `gap` | object? | Gap noticed by the phone: `from_seq`, `to_seq`. |
 
-Event kinds (`event.kind`) are those of the contract: `state_changed`, `session_ended`, `session_linked`, `session_updated`, `turn_started`, `turn_ended`, `message_started`, `message_delta`, `message_ended`, `tool_call_started`, `tool_call_updated`, `tool_call_ended`, `approval_requested`, `approval_resolved`, `local_prompt_opened` (`local_prompt`, without `opened_at`; use the event's `time`), `local_prompt_closed`, `question_asked` and `question_closed` (`questionnaire`), `tasks_updated` (`tasks`, the whole list) and `history_gap`. An unknown kind is stored and ignored for display.
+Event kinds (`event.kind`) are those of the contract: `state_changed`, `session_ended`, `session_linked`, `session_updated`, `turn_started`, `turn_ended`, `message_started`, `message_delta`, `message_ended`, `tool_call_started`, `tool_call_updated`, `tool_call_ended`, `approval_requested`, `approval_resolved`, `local_prompt_opened` (`local_prompt`), `local_prompt_closed`, `question_asked` and `question_closed` (`questionnaire`), `tasks_updated` (`tasks`, the whole list) and `history_gap`. An unknown kind is stored and ignored for display.
+
+`local_prompt`, `questions` and `tasks` follow one rule: the session always holds what its log says. Every change has an event, and `opened_at` and `asked_at` are the same in both.
+
+- A new `local_prompt_opened` replaces the previous dialog, even without a `local_prompt_closed` between them.
+- When the agent's adapter connects with something already open or a task list already filled, the machine logs the matching events itself, with `origin.kind` = `daemon`.
+- When a session ends, the machine first logs `question_closed` (outcome `closed`) and `local_prompt_closed` for whatever was still open, then `session_ended`. The last task list stays.
+- After a disconnect the adapter resends what the machine missed, so the session may lag behind the agent for a moment.
+
+These values come from the agent's extensions. The machine removes control characters and cuts long texts: 1,000 characters for titles and labels, 8,000 for questions, descriptions and answers. It refuses a questionnaire with more than 32 questions or 64 options for one question, and keeps at most 500 tasks. An unknown dialog kind becomes `other` and an unknown task status becomes `pending`.
 
 A gap has two sources. The machine can log one itself, with `kind = history_gap` and no `gap`. The phone can notice one when the machine's log was purged past the last number it kept. Then `kind = history_gap`, `event.missing` is the number of lost events, `gap` holds the bounds, and `seq` is `gap.to_seq`, just before the first event kept. Examples: [`event_message.json`](../mobile/testdata/event_message.json), [`event_gap.json`](../mobile/testdata/event_gap.json).
 

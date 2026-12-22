@@ -52,6 +52,9 @@ type Options struct {
 	// QuestionPrompt fait poser une ou plusieurs questions par l'agent. Sans
 	// elle, les scénarios de questionnaires sont sautés.
 	QuestionPrompt string
+	// LocalPrompt ouvre un dialogue de l'interface locale, qui se ferme seul
+	// avant la fin du tour. Sans elle, le scénario est sauté.
+	LocalPrompt string
 	// CancelPrompt donne un tour assez long pour être interrompu. Sans
 	// elle, le scénario d'interruption est sauté.
 	CancelPrompt string
@@ -287,6 +290,11 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 	})
 
 	runApprovals(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
+	if opts.LocalPrompt != "" {
+		t.Run("local_prompt", func(t *testing.T) {
+			localPrompt(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
+		})
+	}
 	runQuestions(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
 	runFiles(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
 

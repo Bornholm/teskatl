@@ -83,6 +83,15 @@
 // revient sur un autre flux (nouvelle instance) ne les maintient plus : le
 // démon les clôt comme annulées, de même à la fin de la session.
 //
+// # État tenu par le journal
+//
+// Le dialogue local, les questionnaires ouverts et la liste de tâches d'une
+// session (SessionInfo) sont toujours ceux que donne la lecture de son
+// journal. "hello" les redit : le démon journalise l'écart (origine
+// "daemon"), sauf sur le même flux, où il attend le renvoi de l'adaptateur.
+// La fin de la session ferme ce qui est ouvert avant session_ended. Le démon
+// nettoie et borne ces données, qui viennent souvent d'extensions tierces.
+//
 // # Dialogue local
 //
 // L'agent, ou une de ses extensions, peut attendre une réponse dans un
