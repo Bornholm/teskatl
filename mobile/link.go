@@ -178,16 +178,21 @@ func (ml *machineLink) refreshSessions() error {
 	}
 	now := time.Now().UTC()
 	ml.mu.Lock()
+	first := ml.lastSync == nil
 	ml.lastSync = &now
 	ml.mu.Unlock()
-	ml.setSessions(merged)
+	if !ml.setSessions(merged) && first {
+		// Liste inchangée depuis celle gardée : la machine est tout de même
+		// publiée, avec sa première date de relève.
+		ml.c.emitMachines()
+	}
 	return nil
 }
 
 // setSessions remplace la liste en mémoire et la diffuse si elle a
-// changé. Une interruption demandée cesse quand son tour n'est plus en
-// cours.
-func (ml *machineLink) setSessions(list []sessionView) {
+// changé ; elle rend vrai dans ce cas. Une interruption demandée cesse
+// quand son tour n'est plus en cours.
+func (ml *machineLink) setSessions(list []sessionView) bool {
 	slices.SortFunc(list, func(a, b sessionView) int { return strings.Compare(a.ID, b.ID) })
 	js := mustJSON(list)
 	ml.mu.Lock()
@@ -219,6 +224,7 @@ func (ml *machineLink) setSessions(list []sessionView) {
 		ml.c.disp.post(func(l Listener) { l.OnSessions(id, js) })
 		ml.c.emitMachines()
 	}
+	return changed
 }
 
 // updateSession met à jour une session reçue à l'abonnement.
