@@ -276,6 +276,9 @@ type Approval struct {
 	// Deadline est l'échéance, si une expiration est configurée. À
 	// l'échéance, l'adaptateur refuse l'appel (RG-023).
 	Deadline *time.Time `json:"deadline,omitempty"`
+	// RequestedAt est la date de la demande, fixée par le démon quand il
+	// la journalise (celle de l'adaptateur est ignorée).
+	RequestedAt *time.Time `json:"requested_at,omitempty"`
 	// Resolution est l'issue de la demande, une fois tranchée.
 	Resolution *Resolution `json:"resolution,omitempty"`
 	Extra      Extra       `json:"extra,omitempty"`

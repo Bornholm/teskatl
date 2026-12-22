@@ -49,7 +49,7 @@ func sampleApproval() proto.Approval {
 	return proto.Approval{
 		ID: "ap-1", TurnID: "t-3", Source: proto.ApprovalSourcePolicy,
 		ToolCall: &proto.ToolCall{ID: "call-1", Name: "bash", Arguments: json.RawMessage(`{"command":"rm -rf build"}`), Status: proto.ToolPending},
-		Deadline: &t1,
+		Deadline: &t1, RequestedAt: &t0,
 	}
 }
 
@@ -132,7 +132,7 @@ func TestSchema(t *testing.T) {
 		"approval_rejected":   approvalResult{Outcome: ApprovalRejected, Resolution: &proto.Resolution{Outcome: proto.OutcomeDenied, DecidedBy: proto.Decider{Kind: proto.DeciderLocalUI}}},
 		"interrupt_refused":   interruptResult{Outcome: InterruptRefused, Failure: &failure{Code: proto.CodeTurnEnded}},
 		"interrupt_requested": interruptResult{Outcome: InterruptRequested},
-		"pending_approvals":   []pendingApproval{{MachineID: machineID, SessionID: sessionID, Cwd: "/home/dev/projet", Approval: sampleApproval()}},
+		"pending_approvals":   []pendingApproval{{MachineID: machineID, SessionID: sessionID, Cwd: "/home/dev/projet", CreatedAt: &t0, Approval: sampleApproval()}},
 		"storage":             storageView{HistoryBytes: 182044, Events: 950, DatabaseBytes: 524288},
 		"status":              statusView{SchemaVersion: SchemaVersion, Version: Version, DeviceID: "12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB", DeviceName: "Pixel", NetworkAvailable: true, Foreground: true, Machines: 1},
 		"failure":             failure{Code: CodeMachineUnreachable, Message: "lien non établi"},

@@ -29,6 +29,7 @@ JSON :
 
 - Nouvel objet `transfer` (voir plus bas), dans `onTransfer`, `transfers`, `transfer`, `sendFile`, `downloadFile`, `resumeTransfer`.
 - `command` : nouveau champ facultatif `attachments` (tableau d'identifiants de `transfer`).
+- `pending_approval` : nouveau champ facultatif `created_at`, date de la demande sur la machine. La demande du contrat (`approval`, aussi dans `session.approvals` et les événements `approval_requested`) gagne `requested_at`, la même date, fixée par le démon quand il journalise la demande. Absents d'une machine plus ancienne.
 - `storage.files_bytes` : n'est plus toujours 0.
 - `command.state` : `unknown` est désormais atteint aussi par une commande partie sans accusé final (3 envois, ou machine injoignable plus de deux délais d'accusé après l'envoi), avec `failure.code` = `result_unknown`. Une commande jamais partie retourne à `queued`.
 
@@ -331,7 +332,7 @@ Exemples : `testdata/pair_*.json`.
 
 ### `pending_approval`
 
-`machine_id`, `session_id`, `cwd`, `approval` (demande du contrat : `id`, `turn_id`, `tool_call`, `source`, `deadline`). Exemple : `testdata/pending_approvals.json`.
+`machine_id`, `session_id`, `cwd`, `created_at` (date de la demande sur la machine, facultatif), `approval` (demande du contrat : `id`, `turn_id`, `tool_call`, `source`, `deadline`, `requested_at`). Exemple : `testdata/pending_approvals.json`.
 
 ### `storage`
 

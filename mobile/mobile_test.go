@@ -561,7 +561,7 @@ func TestApprovalAndInterrupt(t *testing.T) {
 		return len(pending) == 1
 	})
 	ap := pending[0]
-	if ap.MachineID != m.ID || ap.SessionID != d.session || ap.Approval.ToolCall == nil {
+	if ap.MachineID != m.ID || ap.SessionID != d.session || ap.Approval.ToolCall == nil || ap.CreatedAt == nil || time.Since(*ap.CreatedAt) > time.Minute {
 		t.Fatalf("demande : %+v", ap)
 	}
 	r.wait(t, "compteur de la machine", func() bool { return len(r.machines) == 1 && r.machines[0].PendingApprovals == 1 })

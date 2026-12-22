@@ -291,9 +291,12 @@ type interruptResult struct {
 // pendingApproval est une demande d'approbation en attente, connue par la
 // dernière liste de sessions de sa machine.
 type pendingApproval struct {
-	MachineID string         `json:"machine_id"`
-	SessionID string         `json:"session_id"`
-	Cwd       string         `json:"cwd"`
+	MachineID string `json:"machine_id"`
+	SessionID string `json:"session_id"`
+	Cwd       string `json:"cwd"`
+	// CreatedAt : date de la demande sur la machine (approval.requested_at),
+	// absente d'une machine qui ne la donne pas.
+	CreatedAt *time.Time     `json:"created_at,omitempty"`
 	Approval  proto.Approval `json:"approval"`
 }
 

@@ -622,7 +622,7 @@ func (c *Core) PendingApprovals() (string, error) {
 					continue
 				}
 				for _, a := range s.Approvals {
-					out = append(out, pendingApproval{MachineID: ml.id, SessionID: s.ID, Cwd: s.Cwd, Approval: a})
+					out = append(out, pendingApproval{MachineID: ml.id, SessionID: s.ID, Cwd: s.Cwd, CreatedAt: a.RequestedAt, Approval: a})
 				}
 			}
 		}
