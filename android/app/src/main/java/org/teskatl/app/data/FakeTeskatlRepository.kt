@@ -80,7 +80,7 @@ class FakeTeskatlRepository(
     private val commandState = MutableStateFlow(world.commands)
     private val transferState = MutableStateFlow(world.transfers)
     private val draftState = MutableStateFlow(world.drafts)
-    private val settingsState = MutableStateFlow(Settings())
+    private val settingsState = MutableStateFlow(Settings(deviceName = "Pixel 8"))
     private val storageState = MutableStateFlow(StorageUsage(184L * 1024 * 1024, 96L * 1024 * 1024))
     private val networkState = MutableStateFlow(NetworkState.ONLINE)
     private val interruptingState = MutableStateFlow<Map<SessionRef, String>>(emptyMap())

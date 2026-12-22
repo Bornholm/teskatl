@@ -5,6 +5,12 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.Build
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,14 +18,19 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onEach
+import org.teskatl.app.data.AppStore
+import org.teskatl.app.data.GoTeskatlRepository
+import org.teskatl.app.data.core.WireOptions
+import org.teskatl.app.data.core.openCore
 import org.teskatl.app.data.FakeTeskatlRepository
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.NetworkState
 
-// TeskatlApplication tient le dépôt. Tant que la façade gomobile n'existe
-// pas, c'est le dépôt factice, branché sur l'état réel du réseau : le mode
-// avion fait passer l'application hors ligne.
-class TeskatlApplication : Application() {
+// TeskatlApplication tient le dépôt : le cœur Go (façade gomobile), ou le
+// dépôt factice dans la variante demo. L'un et l'autre suivent l'état réel
+// du réseau ; le cœur suit aussi le passage au premier plan.
+open class TeskatlApplication : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     lateinit var repository: TeskatlRepository
@@ -27,13 +38,69 @@ class TeskatlApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        repository = FakeTeskatlRepository(scope, filesDir = filesDir, network = networkState(this)).also { it.start() }
+        repository = createRepository()
+    }
+
+    protected open fun createRepository(): TeskatlRepository =
+        if (BuildConfig.DEMO) demoRepository() else coreRepository()
+
+    protected fun demoRepository(): TeskatlRepository =
+        FakeTeskatlRepository(scope, filesDir = filesDir, network = networkState(this)).also { it.start() }
+
+    private fun coreRepository(): TeskatlRepository {
+        val store = AppStore.create(File(filesDir, "app-data.json"), CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        val foreground = foregroundState().onEach { multicast(it) }
+        return GoTeskatlRepository(
+            scope, store, BuildConfig.VERSION_NAME, defaultDeviceName(),
+            networkState(this), foreground, filesDir = filesDir,
+        ) { name, listener ->
+            openCore(
+                File(filesDir, "core").absolutePath, name,
+                WireOptions(appVersion = BuildConfig.VERSION_NAME, logLevel = if (BuildConfig.DEBUG) "info" else "warn"),
+                listener,
+            )
+        }.also { it.start() }
+    }
+
+    // La découverte des machines sur le réseau local (mDNS) reçoit des
+    // paquets multicast, que le Wi-Fi filtre sans ce verrou. Il n'est tenu
+    // qu'au premier plan.
+    private var multicastLock: WifiManager.MulticastLock? = null
+
+    private fun multicast(foreground: Boolean) {
+        val lock = multicastLock ?: runCatching {
+            getSystemService(WifiManager::class.java)?.createMulticastLock("teskatl-mdns")?.apply { setReferenceCounted(false) }
+        }.getOrNull()?.also { multicastLock = it } ?: return
+        runCatching { if (foreground) lock.acquire() else lock.release() }
     }
 
     companion object {
         fun from(context: Context) = context.applicationContext as TeskatlApplication
     }
 }
+
+// Nom proposé par défaut aux machines : le modèle du téléphone.
+fun defaultDeviceName(): String = listOf(Build.MANUFACTURER, Build.MODEL)
+    .let { (maker, model) -> if (model.startsWith(maker, ignoreCase = true)) model else "$maker $model" }
+    .replaceFirstChar { it.uppercase() }
+    .trim()
+    .ifBlank { "Android" }
+
+// Premier plan de l'application, d'après le cycle de vie du processus.
+private fun foregroundState(): Flow<Boolean> = callbackFlow {
+    val lifecycle = ProcessLifecycleOwner.get().lifecycle
+    val observer = object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) {
+            trySend(true)
+        }
+
+        override fun onStop(owner: LifecycleOwner) {
+            trySend(false)
+        }
+    }
+    lifecycle.addObserver(observer)
+    awaitClose { lifecycle.removeObserver(observer) }
+}.distinctUntilChanged()
 
 private fun networkState(context: Context): Flow<NetworkState> = callbackFlow {
     val cm = context.getSystemService(ConnectivityManager::class.java)
