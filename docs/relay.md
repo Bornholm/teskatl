@@ -21,13 +21,17 @@ The firewall must let the port through in UDP (QUIC) and in TCP. The [informatio
 
 ## Pointing machines at it
 
-Open `http://<server>:4003/` and copy the `teskatl relay add` command to the machine. The relay also logs its full addresses at startup, ending in `/p2p/<identity>`. `relay add` uses the address as relay and rendezvous server:
+Give machines the HTTPS address of the relay's site:
 
 ```sh
-teskatl relay add /dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW...
+teskatl relay add https://relay.example.org
 systemctl --user restart teskatl
 teskatl doctor
 ```
+
+The machine reads the relay's addresses from that site and uses it as relay and rendezvous server. If the relay changes address or identity, the machine follows without any change on your side. The phone app takes the same address in its settings. This needs the page behind a TLS proxy, see [site address](#site-address).
+
+Without HTTPS, use a multiaddr. Open `http://<server>:4003/` and copy the `teskatl relay add` command. The relay also logs its full addresses at startup, ending in `/p2p/<identity>`.
 
 `teskatl doctor` should report a reserved circuit on the relay and a successful rendezvous registration.
 
@@ -50,18 +54,22 @@ The relay serves a page over HTTP with the commands to run on a machine, its add
 | Path | Content |
 |---|---|
 | `/` | the page |
-| `/info.json` | the same data for scripts |
+| `/.well-known/teskatl.json` | the relay's addresses, read by machines and phones |
 | `/healthz` | `ok` while the process answers |
 
 `--http` sets the listen address, `:4003` by default on every interface, and `--http none` turns the page off. If the port is taken, the relay logs an error and runs without the page.
 
-The page leaves out loopback addresses and virtual bridges such as Docker, and shows private addresses only if the relay has no public one. It refreshes its data every 30 seconds. In a script:
+The page and the document leave out loopback addresses and virtual bridges such as Docker, and show private addresses only if the relay has no public one. They refresh every 30 seconds.
+
+## Site address
+
+A machine or a phone only reads the document over HTTPS. The certificate is what proves that the relay is yours, so the relay needs a TLS proxy in front of its page. Listen on loopback and tell the relay its public address, so the page shows it:
 
 ```sh
-teskatl relay add "$(curl -fsS http://relay.example.org:4003/info.json | jq -r '.addresses[0]')"
+teskatl-relay --announce /dns4/relay.example.org --http 127.0.0.1:4003 --public-url https://relay.example.org
 ```
 
-Plain HTTP lets someone on the path swap the address for their own relay. Such a relay cannot read sessions, but it sees who connects and can refuse to relay. To serve the page over TLS, listen on loopback with `--http 127.0.0.1:4003` and put a proxy in front, here with Caddy:
+With Caddy:
 
 ```text
 relay.example.org {
@@ -71,7 +79,62 @@ relay.example.org {
 
 Proxy only this page. The relay's own port 4002 is not HTTP and must stay directly reachable.
 
+### On another site
+
+Any site can designate the relay. `teskatl relay add example.org` then works even if the relay runs elsewhere. Either proxy the one path:
+
+```text
+example.org {
+	handle /.well-known/teskatl.json {
+		reverse_proxy 127.0.0.1:4003
+	}
+	# the rest of the site
+}
+```
+
+or publish the document as a static file. Copy it from the relay, and again whenever its addresses change:
+
+```sh
+curl -fsS http://127.0.0.1:4003/.well-known/teskatl.json > /srv/www/.well-known/teskatl.json
+```
+
+### The document
+
+```json
+{
+  "version": 1,
+  "relays": ["/dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW..."],
+  "rendezvous": ["/dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW..."]
+}
+```
+
+- `version` is 1. Readers ignore fields they do not know, and refuse another version.
+- `relays` and `rendezvous` hold multiaddrs ending in `/p2p/<id>`, 16 at most each. One of the two can be empty.
+- The document is at most 64 KiB. The content type does not matter.
+- Readers follow up to 3 redirects, to HTTPS only.
+- Readers skip loopback, link-local and virtual bridge addresses.
+
+`https://example.org/some/path` looks for `/some/path/.well-known/teskatl.json`. A URL ending in `.json` names the document itself.
+
+`http://` works for loopback only, and there is no option to allow it elsewhere. On a private network without TLS, give the relay's multiaddr. It contains the relay's identity, so nobody on the way can swap it.
+
+### What the site learns
+
+The request goes to the site you typed and nowhere else. It carries `User-Agent: teskatl` and nothing about the machine or the phone. The site sees the IP address, like any web server. Teskatl has no default site.
+
 ## Replacing a relay
+
+### With a site address
+
+Change what the site publishes, and nothing on the machines. Each machine reads the site every 6 hours, and within minutes when it loses its connection to the relay.
+
+The machine uses the new relay as soon as it reads the document. It keeps the old one for 7 days, as long as it answers, without giving it to phones any more. A phone that only knows the old relay still finds the machine there, and gets the new one on that connection. Leave the old relay running for those days, at the address it had.
+
+This does not help if the new relay takes over the DNS name found in the old relay's own addresses, because the old one can no longer be reached. In that case keep the same identity: copy `identity.key` to the new server, and neither machines nor phones notice the change.
+
+If the site is down, or its document becomes empty or invalid, the machine keeps the last valid answer. It is stored in `relays.json` next to the state file, so the daemon also starts without network.
+
+### With a multiaddr
 
 A phone learns the machine's relays at pairing and each time it connects. A phone that only knows the old relay cannot find the machine from outside the local network once the machine has left that relay. Keep both for a while:
 
@@ -101,7 +164,7 @@ If you are only moving the relay to another server, there is nothing to change o
 sudo make install-relay            # /usr/local/bin/teskatl-relay and /etc/systemd/system/teskatl-relay.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now teskatl-relay
-journalctl -u teskatl-relay        # addresses to give to teskatl relay add
+journalctl -u teskatl-relay        # the relay's addresses
 ```
 
 `RELAY_BINDIR` changes the binary location and the unit's `ExecStart` follows. `make uninstall-relay` removes both files. The unit runs the relay as a dynamic user with its identity in `/var/lib/teskatl-relay`, and most of the filesystem read-only. To add an option such as `--announce`, run `sudo systemctl edit teskatl-relay` and replace the command:
@@ -109,7 +172,7 @@ journalctl -u teskatl-relay        # addresses to give to teskatl relay add
 ```ini
 [Service]
 ExecStart=
-ExecStart=/usr/local/bin/teskatl-relay --data ${STATE_DIRECTORY} --port 4002 --announce /dns4/relay.example.org
+ExecStart=/usr/local/bin/teskatl-relay --data ${STATE_DIRECTORY} --port 4002 --announce /dns4/relay.example.org --http 127.0.0.1:4003 --public-url https://relay.example.org
 ```
 
 ## Limits

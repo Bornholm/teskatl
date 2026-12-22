@@ -2,6 +2,7 @@ package relayhttp
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bornholm/teskatl/internal/relayurl"
 )
 
 const id = "/p2p/12D3KooWBysjcDyzknsx8AxBhxnngJCk5hPvSCMxnx7BKNbyevrK"
@@ -24,7 +27,7 @@ func get(t *testing.T, in Info, method, path string) *httptest.ResponseRecorder 
 }
 
 func TestInfoAddresses(t *testing.T) {
-	in := NewInfo("ID", "v1.2.3", nil,
+	in := NewInfo("ID", "v1.2.3", "", nil,
 		[]string{"/dns4/relay.example.org/tcp/4002" + id, "/dns4/relay.example.org/udp/4002/quic-v1" + id},
 		[]string{
 			"/dns4/relay.example.org/tcp/4002" + id,
@@ -42,11 +45,15 @@ func TestInfoAddresses(t *testing.T) {
 		t.Fatalf("réseau interne montré par un relais public : %v", in.PrivateAddresses)
 	}
 	lan := []string{"/ip4/192.168.1.5/tcp/4002" + id, "/ip4/192.168.1.5/udp/4002/quic-v1" + id}
-	if got := NewInfo("ID", "dev", nil, nil, lan).PrivateAddresses; !slices.Equal(got, []string{lan[1], lan[0]}) {
+	if got := NewInfo("ID", "dev", "", nil, nil, lan).PrivateAddresses; !slices.Equal(got, []string{lan[1], lan[0]}) {
 		t.Fatalf("privées : %v", got)
 	}
 	if want := "teskatl relay add " + in.Addresses[0]; in.Commands.RelayAdd != want {
 		t.Fatalf("%+v", in.Commands)
+	}
+	site := NewInfo("ID", "v1.2.3", "https://relay.example.org", nil, []string{in.Addresses[0]}, nil)
+	if c := site.Commands; c.RelayAdd != "teskatl relay add https://relay.example.org" || c.Init != "teskatl init --relay https://relay.example.org --rendezvous https://relay.example.org" {
+		t.Fatalf("%+v", c)
 	}
 	if in.Source != repository+"/tree/v1.2.3" {
 		t.Fatal(in.Source)
@@ -57,7 +64,7 @@ func TestInfoAddresses(t *testing.T) {
 }
 
 func TestPage(t *testing.T) {
-	in := NewInfo("PEER", "v1.2.3", []Service{{"Rendezvous", "/x/1"}}, []string{"/dns4/relay.example.org/tcp/4002" + id}, nil)
+	in := NewInfo("PEER", "v1.2.3", "", []Service{{"Rendezvous", "/x/1"}}, []string{"/dns4/relay.example.org/tcp/4002" + id}, nil)
 	w := get(t, in, "GET", "/")
 	body := w.Body.String()
 	for _, want := range []string{
@@ -83,11 +90,11 @@ func TestPage(t *testing.T) {
 		t.Error("avertissement inutile")
 	}
 
-	private := NewInfo("PEER", "dev", nil, nil, []string{"/ip4/192.168.1.5/tcp/4002" + id})
+	private := NewInfo("PEER", "dev", "", nil, nil, []string{"/ip4/192.168.1.5/tcp/4002" + id})
 	if b := get(t, private, "GET", "/").Body.String(); !strings.Contains(b, "knows no public address") || !strings.Contains(b, "relay add /ip4/192.168.1.5") {
 		t.Errorf("adresses privées seules :\n%s", b)
 	}
-	none := NewInfo("PEER", "dev", nil, nil, []string{"/ip4/127.0.0.1/tcp/4002" + id})
+	none := NewInfo("PEER", "dev", "", nil, nil, []string{"/ip4/127.0.0.1/tcp/4002" + id})
 	if b := get(t, none, "GET", "/").Body.String(); !strings.Contains(b, "knows no address") || strings.Contains(b, "relay add") || strings.Contains(b, "127.0.0.1") {
 		t.Errorf("sans adresse :\n%s", b)
 	}
@@ -154,21 +161,29 @@ func TestPageEscapes(t *testing.T) {
 }
 
 func TestRoutes(t *testing.T) {
-	in := NewInfo("PEER", "dev", nil, nil, nil)
-	var out map[string]any
-	w := get(t, in, "GET", "/info.json")
-	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Header().Get("Content-Type") != "application/json" {
+	in := NewInfo("PEER", "dev", "", nil, nil, nil)
+	if w := get(t, in, "GET", relayurl.WellKnownPath); w.Code != http.StatusNotFound {
+		t.Fatalf("document sans adresse : %d", w.Code)
+	}
+	var many []string
+	for i := range 20 {
+		many = append(many, fmt.Sprintf("/dns4/r%d.example.org/tcp/4002%s", i, id))
+	}
+	in = NewInfo("PEER", "dev", "", nil, many, nil)
+	var doc relayurl.Document
+	w := get(t, in, "GET", relayurl.WellKnownPath)
+	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil || w.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("%v %v", err, w.Header())
 	}
-	if out["peer_id"] != "PEER" || out["addresses"] == nil {
-		t.Fatalf("%v", out)
+	if doc.Version != 1 || !slices.Equal(doc.Relays, many[:relayurl.MaxAddrs]) || !slices.Equal(doc.Rendezvous, doc.Relays) {
+		t.Fatalf("%+v", doc)
 	}
 	for _, tc := range []struct {
 		method, path string
 		code         int
 	}{
-		{"GET", "/healthz", 200}, {"HEAD", "/", 200}, {"HEAD", "/info.json", 200}, {"GET", "/autre", 404},
-		{"POST", "/", http.StatusMethodNotAllowed}, {"DELETE", "/info.json", http.StatusMethodNotAllowed}, {"OPTIONS", "/healthz", http.StatusMethodNotAllowed},
+		{"GET", "/healthz", 200}, {"HEAD", "/", 200}, {"HEAD", relayurl.WellKnownPath, 200}, {"GET", "/autre", 404},
+		{"POST", "/", http.StatusMethodNotAllowed}, {"GET", "/info.json", 404}, {"DELETE", relayurl.WellKnownPath, http.StatusMethodNotAllowed}, {"OPTIONS", "/healthz", http.StatusMethodNotAllowed},
 	} {
 		w := get(t, in, tc.method, tc.path)
 		if w.Code != tc.code || w.Header().Get("X-Content-Type-Options") != "nosniff" {

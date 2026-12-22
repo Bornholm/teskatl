@@ -7,7 +7,7 @@
 // Teskatl.
 //
 //	teskatl-relay [--data DIR] [--port 4002] [--listen MULTIADDR]...
-//	              [--announce /dns4/NOM]... [--http :4003]
+//	              [--announce /dns4/NOM]... [--http :4003] [--public-url https://NOM]
 //	              [--limit-duration 0] [--limit-data 0] [--buffer 65536]
 //	              [--max-reservations 128] [--max-circuits 16]
 //
@@ -35,6 +35,7 @@ import (
 	"github.com/bornholm/teskatl/internal/p2p/relayserver"
 	"github.com/bornholm/teskatl/internal/p2p/rendezvous"
 	"github.com/bornholm/teskatl/internal/relayhttp"
+	"github.com/bornholm/teskatl/internal/relayurl"
 )
 
 // version est fixée à la compilation (-ldflags "-X main.version=...").
@@ -81,6 +82,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 	var announce listFlag
 	fs.Var(&announce, "announce", "adresse publique à annoncer et à afficher, si le relais ne peut pas la connaître (NAT, nom DNS) : /dns4/<nom>, ou /dns4/<nom>/udp/<port>/quic-v1 si le port diffère (répétable)")
 	httpAddr := fs.String("http", defaultHTTP, "adresse de la page d'information HTTP (\"none\" : désactivée)")
+	publicURL := fs.String("public-url", "", "adresse https:// à laquelle la page est servie, derrière un proxy TLS : la page la propose à la place des multiaddrs")
 	limits := relayserver.DefaultLimits()
 	fs.DurationVar(&limits.Duration, "limit-duration", 0, "durée maximale d'un circuit (0 : sans limite de durée ; une limite posée rend chaque circuit « limité » pour les clients)")
 	fs.Int64Var(&limits.Data, "limit-data", 0, "octets relayés par sens et par circuit (0 : sans limite de volume ; une limite posée rend chaque circuit « limité » pour les clients)")
@@ -115,6 +117,17 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 			return exitUsage
 		}
 	}
+	if *publicURL != "" {
+		u, err := relayurl.Parse(*publicURL)
+		if err == nil && !relayurl.IsURL(u) {
+			err = errors.New("attendu une adresse https://")
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "teskatl-relay : --public-url : %v\n", err)
+			return exitUsage
+		}
+		*publicURL = u
+	}
 	var lvl slog.Level
 	if err := lvl.UnmarshalText([]byte(*level)); err != nil {
 		fmt.Fprintf(stderr, "teskatl-relay : niveau inconnu : %s\n", *level)
@@ -143,7 +156,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 	}
 	if *httpAddr != "none" {
 		// La page aide à configurer ; le relais s'en passe.
-		page, addr, err := relayhttp.Listen(*httpAddr, relayhttp.Handler(func() relayhttp.Info { return pageInfo(srv) }, logger), logger)
+		page, addr, err := relayhttp.Listen(*httpAddr, relayhttp.Handler(func() relayhttp.Info { return pageInfo(srv, *publicURL) }, logger), logger)
 		if err != nil {
 			logger.Error("page d'information indisponible, le relais continue sans elle", "http", *httpAddr, "err", err)
 		} else {
@@ -163,8 +176,8 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 // qui suit celui de libp2p.
 const defaultHTTP = ":4003"
 
-func pageInfo(srv *relayserver.Server) relayhttp.Info {
-	return relayhttp.NewInfo(srv.ID(), version, []relayhttp.Service{
+func pageInfo(srv *relayserver.Server, publicURL string) relayhttp.Info {
+	return relayhttp.NewInfo(srv.ID(), version, publicURL, []relayhttp.Service{
 		{Name: "Circuit relay v2", Protocol: circuit.ProtoIDv2Hop},
 		{Name: "Rendezvous", Protocol: string(rendezvous.Protocol)},
 	}, srv.Announced(), srv.Addrs())

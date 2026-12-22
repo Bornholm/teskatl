@@ -3,10 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"io"
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +16,7 @@ import (
 	"github.com/bornholm/teskatl/internal/conformance"
 	"github.com/bornholm/teskatl/internal/p2p/relayserver"
 	"github.com/bornholm/teskatl/internal/pairing"
-	"github.com/bornholm/teskatl/internal/relayhttp"
+	"github.com/bornholm/teskatl/internal/relayurl"
 	"github.com/bornholm/teskatl/internal/remote"
 	"github.com/bornholm/teskatl/internal/remote/client"
 )
@@ -164,24 +165,28 @@ func pageURL(t *testing.T, logs *syncBuffer) string {
 }
 
 func TestInfoPage(t *testing.T) {
-	srv, logs, stop := startRelay(t, t.TempDir(), "--http", "127.0.0.1:0", "--announce", "/dns4/relay.example.org")
+	srv, logs, stop := startRelay(t, t.TempDir(), "--http", "127.0.0.1:0", "--announce", "/dns4/relay.example.org", "--public-url", "relay.example.org")
 	url := pageURL(t, logs)
-	resp, err := http.Get(url + "/info.json")
+	// Le document servi est celui que le démon et le téléphone lisent. La
+	// boucle locale, seule adresse d'écoute, n'y est pas.
+	doc, err := (&relayurl.Resolver{}).Fetch(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Relays) != 1 || !slices.Equal(doc.Relays, doc.Rendezvous) ||
+		!strings.HasPrefix(doc.Relays[0], "/dns4/relay.example.org/tcp/") || !strings.HasSuffix(doc.Relays[0], "/p2p/"+srv.ID()) {
+		t.Fatalf("%+v", doc)
+	}
+	resp, err := http.Get(url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	var in relayhttp.Info
-	if err := json.NewDecoder(resp.Body).Decode(&in); err != nil {
-		t.Fatal(err)
-	}
-	// La boucle locale, seule adresse d'écoute, n'est pas montrée.
-	if in.PeerID != srv.ID() || len(in.Addresses) != 1 || len(in.PrivateAddresses) != 0 ||
-		!strings.HasPrefix(in.Addresses[0], "/dns4/relay.example.org/tcp/") || !strings.HasSuffix(in.Addresses[0], "/p2p/"+srv.ID()) {
-		t.Fatalf("%+v", in)
-	}
-	if len(in.Services) != 2 || in.Services[0].Protocol != "/libp2p/circuit/relay/0.2.0/hop" || in.Services[1].Protocol != "/tianguis/rendezvous/1" {
-		t.Fatalf("%+v", in.Services)
+	page, _ := io.ReadAll(resp.Body)
+	for _, want := range []string{"teskatl relay add https://relay.example.org<", "/libp2p/circuit/relay/0.2.0/hop", "/tianguis/rendezvous/1", doc.Relays[0]} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("page sans %q", want)
+		}
 	}
 
 	// Port occupé : le second relais démarre quand même, et le dit.
@@ -213,6 +218,11 @@ func TestUsage(t *testing.T) {
 	}
 	if code := run(context.Background(), []string{"--http", "4003"}, &out, nil); code != exitUsage {
 		t.Fatalf("--http sans port : %d", code)
+	}
+	for _, u := range []string{"http://relay.example.org", "/dns4/relay.example.org/tcp/1/p2p/12D3KooWBysjcDyzknsx8AxBhxnngJCk5hPvSCMxnx7BKNbyevrK"} {
+		if code := run(context.Background(), []string{"--public-url", u}, &out, nil); code != exitUsage {
+			t.Fatalf("--public-url %s : %d", u, code)
+		}
 	}
 	var noData syncBuffer
 	if code := run(context.Background(), []string{"--data", ""}, &noData, nil); code != exitUsage || !strings.Contains(noData.String(), "--data") {

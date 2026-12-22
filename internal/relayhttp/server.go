@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/net/netutil"
+
+	"github.com/bornholm/teskatl/internal/relayurl"
 )
 
 var (
@@ -57,7 +59,7 @@ func cached(ttl time.Duration, f func() Info) func() Info {
 	}
 }
 
-// Handler sert /, /info.json et /healthz, en GET et HEAD. info est relue au
+// Handler sert /, /.well-known/teskatl.json et /healthz, en GET et HEAD. info est relue au
 // plus toutes les 30 secondes : les adresses changent peu. Rien ne vient de la requête, ni
 // l'en-tête Host ni l'adresse du visiteur.
 func Handler(info func() Info, logger *slog.Logger) http.Handler {
@@ -76,10 +78,15 @@ func Handler(info func() Info, logger *slog.Logger) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(b.Bytes())
 	})
-	mux.HandleFunc("GET /info.json", func(w http.ResponseWriter, _ *http.Request) {
-		b, err := json.MarshalIndent(info(), "", "  ")
+	mux.HandleFunc("GET "+relayurl.WellKnownPath, func(w http.ResponseWriter, _ *http.Request) {
+		doc, ok := info().Document()
+		if !ok {
+			http.Error(w, "this relay knows no address that another machine can reach", http.StatusNotFound)
+			return
+		}
+		b, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {
-			fail(w, "JSON", err)
+			fail(w, "document", err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

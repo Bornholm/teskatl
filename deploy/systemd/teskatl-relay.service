@@ -8,7 +8,8 @@
 #
 # Pare-feu : ouvrir 4002/udp (QUIC) et 4002/tcp, et 4003/tcp pour la page
 # d'information, sauf si un proxy TLS la sert (--http 127.0.0.1:4003).
-# Derrière un NAT, ajouter --announce /dns4/<nom>. Pour changer les options :
+# Derrière un NAT, ajouter --announce /dns4/<nom>. Derrière un
+# proxy TLS, --public-url https://<nom>. Pour changer les options :
 #   systemctl edit teskatl-relay   # ExecStart= vide, puis la nouvelle ligne
 [Unit]
 Description=Teskatl, relais et rendez-vous

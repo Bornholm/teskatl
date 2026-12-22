@@ -6,19 +6,19 @@
 
 ```sh
 teskatl init --yes --name workstation \
-  --relay /dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW... \
-  --rendezvous /dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW...
+  --relay https://relay.example.org \
+  --rendezvous https://relay.example.org
 ```
 
-`--yes` keeps the current value of anything not given. `--relay` and `--rendezvous` can be repeated or take a comma-separated list; `none` clears the list. Without `--name`, the machine uses its hostname. `--no-mdns` stops the local network announcement and `--listen` sets the libp2p listen addresses (QUIC and TCP on free ports by default).
+`--yes` keeps the current value of anything not given. `--relay` and `--rendezvous` take a [relay site](relay.md#site-address) or a multiaddr ending in `/p2p/<id>`. They can be repeated or take a comma-separated list; `none` clears the list. `init` reads each new site and refuses one without a valid document. If a site does not answer, it warns and writes the address anyway. Without `--name`, the machine uses its hostname. `--no-mdns` stops the local network announcement and `--listen` sets the libp2p listen addresses (QUIC and TCP on free ports by default).
 
 The command writes `config.json` next to the state file (see [install.md](install.md#default-paths)) and prints a summary, in French:
 
 ```text
 Configuration écrite : /home/user/.local/state/teskatl/config.json
   nom         : workstation
-  relais      : /dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW...
-  rendez-vous : /dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW...
+  relais      : https://relay.example.org
+  rendez-vous : https://relay.example.org
 ```
 
 The daemon reads the file at startup only. After a change, run `systemctl --user restart teskatl` (or restart `teskatl daemon`), then `teskatl doctor`.
@@ -38,6 +38,8 @@ The pairing QR code carries the machine's addresses, relays and rendezvous serve
 
 The daemon never hands a phone an address the phone cannot reach: loopback (unless the daemon listens nowhere else), link-local addresses, and virtual bridges such as Docker or libvirt. A relay configured at such an address is still used by the daemon, but it is left out of the QR code and `teskatl doctor` flags it. `teskatl init` prints a warning too.
 
+The configuration keeps the address of a relay site, not the addresses the site gave. The daemon reads the site at startup, every 6 hours, and sooner when it loses the relay. It starts with the last valid answer, kept in `relays.json` next to the state file. Phones receive the addresses, never the site. When a site changes relay, the daemon follows without a restart; see [replacing a relay](relay.md#replacing-a-relay).
+
 ## Configuration file
 
 `config.json` holds what `teskatl init` writes. Every field is optional.
@@ -46,7 +48,7 @@ The daemon never hands a phone an address the phone cannot reach: loopback (unle
 |---|---|---|
 | `name` | machine name proposed to phones | hostname |
 | `listen` | libp2p listen addresses | QUIC and TCP on free ports |
-| `relays` | Circuit v2 relays, multiaddrs ending in `/p2p/<id>` | none |
+| `relays` | Circuit v2 relays: sites (`https://...`) or multiaddrs ending in `/p2p/<id>` | none |
 | `rendezvous` | rendezvous servers, same form | none |
 | `mdns` | announce on the local network | `true` |
 | `remote` | remote access over libp2p | `true` |

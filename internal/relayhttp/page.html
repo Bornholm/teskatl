@@ -16,6 +16,7 @@
 <h2>Add this relay to a machine</h2>
 <div class="cmd"><code>{{.RelayAdd}}</code><button type="button" hidden>Copy</button></div>
 <div class="cmd"><code>systemctl --user restart teskatl</code><button type="button" hidden>Copy</button></div>
+{{if $.Info.PublicURL}}<p>The machine reads this site from time to time and follows the relay if its address changes. In the phone app, the relay setting takes the same address.</p>{{end}}
 <p>To make it the only relay instead, replacing any already configured:</p>
 <div class="cmd"><code>{{.Init}}</code><button type="button" hidden>Copy</button></div>
 {{else}}
@@ -23,7 +24,7 @@
 {{end}}
 {{with .Info.Addresses}}
 <h2>Addresses</h2>
-<p>One is enough. QUIC addresses use UDP. Take a TCP one if your network blocks UDP.</p>
+<p>{{if $.Info.PublicURL}}The address of this site gives them all. To enter one by hand, one is enough.{{else}}One is enough.{{end}} QUIC addresses use UDP. Take a TCP one if your network blocks UDP.</p>
 <ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul>
 {{end}}
 {{with .Info.PrivateAddresses}}
@@ -37,7 +38,7 @@
 <dt>Version</dt><dd>{{.Info.Version}}</dd>
 {{range .Info.Services}}<dt>{{.Name}}</dt><dd><code>{{.Protocol}}</code></dd>
 {{end}}</dl>
-<p>For scripts, the same data is in <a href="info.json">info.json</a>.</p>
+{{if .Info.Commands}}<p>Machines and phones read the addresses from <a href=".well-known/teskatl.json">.well-known/teskatl.json</a>.</p>{{end}}
 </main>
 <footer><a href="{{.Info.Documentation}}">Documentation</a> <a href="{{.Info.Source}}">Source code</a> <span>{{.Info.License}}</span></footer>
 <script>{{.Script}}</script>

@@ -7,8 +7,8 @@
 | `teskatl daemon` | runs the daemon in the foreground |
 | `teskatl init` | writes the configuration: name, relays, rendezvous (see [configuration.md](configuration.md)) |
 | `teskatl relay list` | configured relays and rendezvous servers, with their state in the daemon (`--json` available) |
-| `teskatl relay add <multiaddr>...` | adds relays, as rendezvous servers too |
-| `teskatl relay remove <multiaddr or peer ID>...` | removes relays, from both lists |
+| `teskatl relay add <address>...` | adds relays, as rendezvous servers too |
+| `teskatl relay remove <address or peer ID>...` | removes relays, from both lists |
 | `teskatl doctor` | checks the configuration, the daemon, listening, each relay and rendezvous server, and the devices, and says what to fix |
 | `teskatl status` | daemon state, remote access, relays, connected devices (`--json` available) |
 | `teskatl sessions` | running and recent sessions, with their agent and state (`--all` adds ended ones) |
@@ -30,16 +30,18 @@ Exit codes: 0 success, 1 failure, 2 usage error, 3 daemon unreachable, 4 another
 `teskatl relay` edits the relays in `config.json` one at a time, where `teskatl init --relay` replaces the whole list.
 
 ```sh
-teskatl relay add /dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW...
+teskatl relay add https://relay.example.org
 teskatl relay list
-teskatl relay remove 12D3KooW...
+teskatl relay remove https://relay.example.org
 ```
+
+An address is a [relay site](relay.md#site-address) (`https://relay.example.org`, or just `relay.example.org`) or a multiaddr ending in `/p2p/<id>`. `add` reads a new site, prints the addresses it gives, and refuses it if its certificate or its document is invalid. If the site does not answer, `add` warns and writes it anyway, since the machine may be offline.
 
 `add` and `remove` change the relays and the rendezvous servers, because `teskatl-relay` is both at one address. `--relay-only` and `--rendezvous-only` limit the change to one list. Adding an address already present changes nothing and succeeds.
 
-`remove` takes a full address, or a peer ID to remove every address of that peer. A prefix or suffix of the ID works, from 4 characters, if it matches one peer. Every ID starts with `12D3KooW`, so the last characters are easier to use. If one argument is invalid, unknown or ambiguous, the command writes nothing.
+`remove` takes a full address, or a peer ID to remove every multiaddr of that peer. Remove a relay given by a site with the address of the site. A prefix or suffix of the ID works, from 4 characters, if it matches one peer. Every ID starts with `12D3KooW`, so the last characters are easier to use. If one argument is invalid, unknown or ambiguous, the command writes nothing.
 
-The daemon reads the file at startup only. After `add` or `remove`, run `systemctl --user restart teskatl`. Until then, `list` marks each address the daemon does not use yet, or still uses after its removal. It also warns when the daemon was started with `--relay` or `--rendezvous`, which override the file. It reads the daemon's options from `/proc`, so this works on Linux only. On other systems `list` says it cannot tell.
+The daemon reads the file at startup only. After `add` or `remove`, run `systemctl --user restart teskatl`. For each site, `list` shows the addresses it gave, when the daemon read it, and the last error if there is one. Until the restart, `list` marks each address the daemon does not use yet, or still uses after its removal. It also warns when the daemon was started with `--relay` or `--rendezvous`, which override the file. It reads the daemon's options from `/proc`, so this works on Linux only. On other systems `list` says it cannot tell.
 
 Read [replacing a relay](relay.md#replacing-a-relay) before removing one that phones depend on.
 
