@@ -5,10 +5,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -29,6 +29,11 @@ type store struct {
 	// mu protège db : une compaction le remplace.
 	mu sync.RWMutex
 	db *bolt.DB
+	// broken : la base n'a pas pu être rouverte après une compaction ;
+	// tout accès rend cette erreur.
+	broken error
+	// writes compte les écritures, pour voir celles d'une copie en cours.
+	writes atomic.Uint64
 }
 
 var (
@@ -70,12 +75,18 @@ func openBolt(path string) (*bolt.DB, error) {
 func (s *store) close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil
+	}
 	return s.db.Close()
 }
 
 func (s *store) view(fn func(tx *bolt.Tx) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.db == nil {
+		return s.broken
+	}
 	if err := s.db.View(fn); err != nil {
 		return storageErr(err)
 	}
@@ -85,6 +96,10 @@ func (s *store) view(fn func(tx *bolt.Tx) error) error {
 func (s *store) update(fn func(tx *bolt.Tx) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.db == nil {
+		return s.broken
+	}
+	s.writes.Add(1)
 	if err := s.db.Update(fn); err != nil {
 		return storageErr(err)
 	}
@@ -561,13 +576,61 @@ func (s *store) usage() (storageView, error) {
 // compact recopie l'historique dans un fichier neuf pour rendre au
 // système la place libérée par une purge.
 func (s *store) compact() error {
+	// La copie se fait sous le verrou partagé : lectures et écritures
+	// continuent. Si une écriture passe pendant la copie, la copie est
+	// refaite sous le verrou exclusif, pour ne rien perdre ; sinon le
+	// verrou exclusif n'est pris que pour l'échange des fichiers.
+	tmp := s.path + ".compact"
+	s.mu.RLock()
+	if s.db == nil {
+		s.mu.RUnlock()
+		return s.broken
+	}
+	before := s.writes.Load()
+	err := s.copyTo(tmp)
+	s.mu.RUnlock()
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tmp := s.path + ".compact"
+	if s.db == nil {
+		os.Remove(tmp)
+		return s.broken
+	}
+	if s.writes.Load() != before {
+		if err := s.copyTo(tmp); err != nil {
+			return err
+		}
+	}
+	if err := s.db.Close(); err != nil {
+		// La base est peut-être encore ouverte : elle est rouverte.
+		os.Remove(tmp)
+		return s.reopenLocked(storageErr(err))
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		// Le fichier d'origine est intact : on le rouvre.
+		os.Remove(tmp)
+		return s.reopenLocked(storageErr(err))
+	}
+	return s.reopenLocked(nil)
+}
+
+// compactCopyHook est appelé pendant la copie d'une compaction (tests).
+var compactCopyHook func()
+
+// openDBHook remplace openBolt à la réouverture (tests).
+var openDBHook func(path string) (*bolt.DB, error)
+
+// copyTo copie la base compactée dans tmp.
+func (s *store) copyTo(tmp string) error {
 	_ = os.Remove(tmp)
 	dst, err := bolt.Open(tmp, 0o600, &bolt.Options{Timeout: 2 * time.Second})
 	if err != nil {
 		return storageErr(err)
+	}
+	if h := compactCopyHook; h != nil {
+		h()
 	}
 	if err := bolt.Compact(dst, s.db, 1<<20); err != nil {
 		dst.Close()
@@ -578,23 +641,29 @@ func (s *store) compact() error {
 		os.Remove(tmp)
 		return storageErr(err)
 	}
-	if err := s.db.Close(); err != nil {
-		return storageErr(err)
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		// Le fichier d'origine est intact : on le rouvre.
-		os.Remove(tmp)
-		db, oerr := openBolt(s.path)
-		if oerr != nil {
-			return oerr
-		}
-		s.db = db
-		return storageErr(err)
-	}
-	db, err := openBolt(s.path)
-	if err != nil {
-		return fmt.Errorf("réouverture après compaction : %w", err)
-	}
-	s.db = db
 	return nil
+}
+
+// reopenLocked rouvre la base après l'échange, sous le verrou exclusif,
+// en réessayant. Rend cause (nil si l'échange a réussi) une fois la base
+// rouverte. Si elle ne se rouvre pas, le magasin est marqué hors d'usage :
+// tout accès rend une erreur de stockage (CodeStorage), au lieu de viser
+// une base fermée ; le cœur est à fermer et à rouvrir.
+func (s *store) reopenLocked(cause error) error {
+	open := openBolt
+	if h := openDBHook; h != nil {
+		open = h
+	}
+	var err error
+	for i := 0; i < 3; i++ {
+		var db *bolt.DB
+		if db, err = open(s.path); err == nil {
+			s.db = db
+			return cause
+		}
+		time.Sleep(time.Duration(i+1) * 100 * time.Millisecond)
+	}
+	s.db = nil
+	s.broken = errorf(CodeStorage, "historique local inutilisable après compaction, rouvrir le cœur : %v", err)
+	return s.broken
 }
