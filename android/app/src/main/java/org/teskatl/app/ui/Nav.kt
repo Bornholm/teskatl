@@ -157,18 +157,22 @@ class Navigator private constructor(entries: List<Entry>, private var ids: Long)
     companion object {
         // Avec [outgoing], une copie disparue entre-temps (purge, envoi
         // vérifié) est retirée, et un écran de partage qui n'a plus rien à
-        // envoyer ni à signaler est retiré de la pile.
+        // envoyer ni à signaler est retiré de la pile. Une entrée illisible
+        // est seule écartée ; la liste des machines reste en bas de la pile.
         fun restore(b: Bundle?, outgoing: File? = null): Navigator? {
             b ?: return null
             val ids = b.getLongArray("ids") ?: return null
             val codec = ScreenCodec(outgoing)
-            val decoded = ids.toList().mapIndexed { i, id -> b.getStringArrayList("s$i")?.let(codec::decode)?.let { Entry(it, id) } }
-            if (decoded.any { it == null }) return null
-            val entries = decoded.filterNotNull().filterNot { e ->
-                e.screen is Screen.Share && e.screen.sources.isEmpty() && e.screen.tooLarge + e.screen.unreadable == 0
+            val decoded = ids.toList().mapIndexedNotNull { i, id ->
+                runCatching { b.getStringArrayList("s$i")?.let(codec::decode) }.getOrNull()?.let { Entry(it, id) }
             }
             if (entries.isEmpty()) return null
-            return Navigator(entries, b.getLong("next", (ids.maxOrNull() ?: 0) + 1))
+            val entries = decoded.filterNot { e ->
+                e.screen is Screen.Share && e.screen.sources.isEmpty() && e.screen.tooLarge + e.screen.unreadable == 0
+            }.toMutableList()
+            var next = maxOf(b.getLong("next", 0), (ids.maxOrNull() ?: 0) + 1)
+            if (entries.first().screen != Screen.Machines) entries.add(0, Entry(Screen.Machines, next++))
+            return Navigator(entries, next)
         }
     }
 }
