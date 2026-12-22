@@ -37,10 +37,8 @@ func TestPiConformance(t *testing.T) {
 			cmd := exec.Command("script", "-q", "-f", "-c",
 				"stty cols 120 rows 40; exec pi -ne -nc --tools bash,read,send_to_phone --session-dir "+sessions+" "+extra+" -e "+ext, filepath.Join(work, "tui.log"))
 			cmd.Dir = sessions
-			// Politique « toujours » : chaque appel de bash attend une
-			// décision, qui expire au bout de 25 s sans réponse.
 			cmd.Env = append(os.Environ(), "TESKATL_SOCKET="+socket, "TESKATL_NO_SPAWN=1",
-				"TESKATL_APPROVALS=always", "TESKATL_APPROVAL_TIMEOUT=25", "TESKATL_PI_LOG="+filepath.Join(work, "extension.log"))
+				"TESKATL_PI_LOG="+filepath.Join(work, "extension.log"))
 			// L'entrée reste ouverte : Pi attend au clavier.
 			in, keep, err := os.Pipe()
 			if err != nil {
@@ -68,15 +66,13 @@ func TestPiConformance(t *testing.T) {
 		}
 	}
 	launch := start("")
-	approval := "Utilise l'outil bash pour lancer exactement : echo teskatl. Ensuite réponds seulement : fait."
+	// Pas de scénario d'approbation : l'extension ne déclare pas la capacité.
 	conformance.Run(t, launch, conformance.Options{
-		Timeout:        90 * time.Second,
-		Prompt:         "Réponds seulement : bonjour",
-		Relaunch:       start("--continue"),
-		ApprovalPrompt: approval,
-		ExpiryPrompt:   approval,
-		CancelPrompt:   "Écris les nombres de 1 à 400 en toutes lettres, un par ligne, sans rien d'autre.",
-		ReadPrompt:     "Lis le fichier joint avec l'outil read, puis recopie exactement son contenu, sans rien d'autre.",
-		OfferPrompt:    "Envoie-moi le fichier %s avec l'outil send_to_phone, puis réponds seulement : envoyé.",
+		Timeout:      90 * time.Second,
+		Prompt:       "Réponds seulement : bonjour",
+		Relaunch:     start("--continue"),
+		CancelPrompt: "Écris les nombres de 1 à 400 en toutes lettres, un par ligne, sans rien d'autre.",
+		ReadPrompt:   "Lis le fichier joint avec l'outil read, puis recopie exactement son contenu, sans rien d'autre.",
+		OfferPrompt:  "Envoie-moi le fichier %s avec l'outil send_to_phone, puis réponds seulement : envoyé.",
 	})
 }

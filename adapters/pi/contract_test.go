@@ -55,10 +55,10 @@ func checkEvents(t *testing.T, file string) {
 	}
 }
 
-// Les messages d'approbation de l'extension se décodent strictement en
+// Les messages de fichiers de l'extension se décodent strictement en
 // messages du contrat.
-func TestAdapterApprovalMessagesMatchContract(t *testing.T) {
-	for _, f := range []string{"test/testdata/approvals.messages.json", "test/testdata/files.messages.json"} {
+func TestAdapterMessagesMatchContract(t *testing.T) {
+	for _, f := range []string{"test/testdata/files.messages.json"} {
 		t.Run(f, func(t *testing.T) { checkMessages(t, f) })
 	}
 }
@@ -79,10 +79,6 @@ func checkMessages(t *testing.T, file string) {
 		_ = json.Unmarshal(m, &head)
 		var target proto.Message
 		switch head.Type {
-		case proto.TypeApprovalRequest:
-			target = &proto.ApprovalRequest{}
-		case proto.TypeApprovalResult:
-			target = &proto.ApprovalResult{}
 		case proto.TypeCommandAck:
 			target = &proto.CommandAck{}
 		case proto.TypeFileOffer:

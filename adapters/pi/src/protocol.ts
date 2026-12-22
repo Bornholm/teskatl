@@ -64,31 +64,10 @@ export interface ToolCall {
 
 export type Extra = Record<string, unknown>;
 
-/** Qui a tranché une demande d'approbation. */
-export interface Decider {
-	kind: "local_ui" | "client" | "expiry" | "cancellation";
-	client?: string;
-	command_id?: string;
-}
-
-/** Issue d'une demande d'approbation : définitive. */
-export interface Resolution {
-	outcome: "accepted" | "denied" | "expired" | "cancelled";
-	decided_by: Decider;
-	reason?: string;
-}
-
-/** Demande d'approbation d'un appel d'outil. */
-export interface Approval {
-	id: string;
-	turn_id?: string;
-	tool_call?: ToolCall;
-	/** agent : mécanisme de l'agent ; policy : politique de l'adaptateur. */
-	source: "agent" | "policy";
-	/** Échéance, en RFC 3339. */
-	deadline?: string;
-	resolution?: Resolution;
-	extra?: Extra;
+/** Dialogue de l'interface locale que Teskatl ne sait pas trancher. */
+export interface LocalPrompt {
+	kind: "confirm" | "select" | "input" | "other";
+	title?: string;
 }
 
 export interface Event {
@@ -106,6 +85,8 @@ export interface Event {
 	model?: string;
 	title?: string;
 	missing?: number;
+	/** Dialogue ouvert, pour local_prompt_opened. */
+	local_prompt?: LocalPrompt;
 	/** Fichier reçu, pour file_received. */
 	file?: FileInfo;
 	/** Clé stable de l'entrée de conversation décrite (message, appel d'outil). */
@@ -122,7 +103,6 @@ export const Capabilities = {
 	steer: "steer",
 	followUp: "follow_up",
 	cancel: "cancel",
-	approvals: "approvals",
 	images: "images",
 	fileUpload: "file_upload",
 	fileOffer: "file_offer",
@@ -149,6 +129,8 @@ export interface Hello {
 	link?: Link;
 	/** Flux des messages numérotés de cette instance (reprise, ERR-01). */
 	stream?: string;
+	/** Dialogue local ouvert à l'instant de l'annonce. */
+	local_prompt?: LocalPrompt;
 	extra?: Extra;
 }
 
@@ -172,23 +154,6 @@ export interface CommandAck {
 	status: "accepted" | "rejected";
 	code?: string;
 	message?: string;
-	/** Issue effective d'une demande visée par une décision rejetée. */
-	resolution?: Resolution;
-}
-
-/** Demande d'approbation, numérotée dans le flux. */
-export interface ApprovalRequest {
-	type: "approval_request";
-	seq?: number;
-	approval: Approval;
-}
-
-/** Issue appliquée d'une demande, numérotée dans le flux. */
-export interface ApprovalResult {
-	type: "approval_result";
-	seq?: number;
-	approval_id: string;
-	resolution: Resolution;
 }
 
 export type ByeReason = "closed" | "new" | "resume" | "fork" | "reload";
@@ -212,7 +177,7 @@ export interface FileOffer {
 	sha256?: string;
 }
 
-export type Outgoing = Hello | EventMsg | History | CommandAck | Bye | ApprovalRequest | ApprovalResult | FileOffer;
+export type Outgoing = Hello | EventMsg | History | CommandAck | Bye | FileOffer;
 
 // Messages du démon vers l'adaptateur.
 
@@ -241,15 +206,6 @@ export interface Prompt {
 	extra?: Extra;
 }
 
-/** Décision d'un client sur une demande d'approbation. */
-export interface ApprovalReply {
-	type: "approval_reply";
-	command_id: string;
-	approval_id: string;
-	decision: "accept" | "deny";
-	origin?: Origin;
-}
-
 /** Interruption d'un tour précis. */
 export interface Cancel {
 	type: "cancel";
@@ -274,7 +230,7 @@ export interface DaemonError {
 	message: string;
 }
 
-export type Incoming = Welcome | Refused | Prompt | ApprovalReply | Cancel | FileOfferResult | DaemonError | { type: string };
+export type Incoming = Welcome | Refused | Prompt | Cancel | FileOfferResult | DaemonError | { type: string };
 
 // Codes de rejet utilisés par l'adaptateur.
 export const Codes = {
@@ -282,8 +238,6 @@ export const Codes = {
 	agentRejected: "agent_rejected",
 	notConfirmed: "not_confirmed",
 	unsupportedVersion: "unsupported_version",
-	approvalResolved: "approval_resolved",
-	unknownApproval: "unknown_approval",
 	turnEnded: "turn_ended",
 	fileTooLarge: "file_too_large",
 	pathRefused: "path_refused",

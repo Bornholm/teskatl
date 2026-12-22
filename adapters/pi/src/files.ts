@@ -4,7 +4,7 @@
 // commun et le système de fichiers.
 
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream, realpathSync } from "node:fs";
+import { createReadStream } from "node:fs";
 import { link, lstat, mkdir, open, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Codes, type FileInfo } from "./protocol.ts";
@@ -225,30 +225,6 @@ export interface CheckedOffer {
 	name: string;
 	size: number;
 	sha256: string;
-}
-
-/**
- * Dit si path (relatif à cwd ou absolu) sort de cwd, liens résolus autant
- * que possible : la partie existante du chemin est résolue, le reste est
- * pris tel quel. Sert à la décision d'approbation ; checkOffer refait le
- * contrôle au moment de lire le fichier.
- */
-export function escapesDir(cwd: string, path: string): boolean {
-	if (typeof path !== "string" || path === "") return false;
-	let root: string;
-	try {
-		root = realpathSync(cwd);
-	} catch {
-		root = resolve(cwd);
-	}
-	let target = resolve(root, path);
-	try {
-		target = realpathSync(target);
-	} catch {
-		// Fichier absent : checkOffer le refusera.
-	}
-	const rel = relative(root, target);
-	return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
 }
 
 /**
