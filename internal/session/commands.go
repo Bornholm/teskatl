@@ -22,6 +22,8 @@ type command struct {
 	draining bool
 	// approval est la demande visée par une décision d'approbation.
 	approval string
+	// release rend les pièces jointes à la conservation, à l'état final.
+	release func()
 }
 
 type delivery struct {
@@ -43,12 +45,13 @@ func (r *Registry) Submit(p proto.Prompt, origin proto.Origin, notify Notify) {
 	// Les pièces jointes sont complétées avant le verrou ; leur rejet passe
 	// après les contrôles de la session, comme tout rejet retenu pour
 	// l'idempotence.
-	content, fileCode, fileMsg := r.attachments(p.SessionID, p.Content)
+	content, fileCode, fileMsg, release := r.attachments(p.SessionID, p.Content)
 	out.Content = content
 	r.submit(submission{
 		sessionID: p.SessionID,
 		commandID: p.CommandID,
 		notify:    notify,
+		release:   release,
 		check: func(e *entry) (string, string, *proto.Resolution) {
 			code, msg := checkPrompt(e, p)
 			if code == "" && fileCode != "" {
@@ -72,10 +75,21 @@ type submission struct {
 	// si elle part tout de suite vers l'adaptateur.
 	admit func(e *entry, c *command) (forward bool)
 	out   proto.Message
+	// release, s'il est fourni, est appelé quand la commande atteint son
+	// état final, ou tout de suite si elle n'est pas reçue.
+	release func()
 }
 
 // submit enregistre une commande, l'accuse et la transmet à l'adaptateur.
 func (r *Registry) submit(s submission) {
+	kept := false
+	if s.release != nil {
+		defer func() {
+			if !kept {
+				s.release()
+			}
+		}()
+	}
 	ack := proto.CommandAck{CommandID: s.commandID, SessionID: s.sessionID}
 	reject := func(code, msg string) {
 		ack.Status, ack.Code, ack.Message = proto.AckRejected, code, msg
@@ -117,7 +131,8 @@ func (r *Registry) submit(s submission) {
 		return
 	}
 	ack.Status = proto.AckReceived
-	c := &command{ack: ack, notify: []Notify{s.notify}, queue: []delivery{{s.notify, ack}}}
+	c := &command{ack: ack, notify: []Notify{s.notify}, queue: []delivery{{s.notify, ack}}, release: s.release}
+	kept = true
 	sessionID, commandID := s.sessionID, s.commandID
 	c.timer = time.AfterFunc(r.opts.CommandTimeout, func() {
 		r.resolve(sessionID, commandID, proto.CommandAck{
@@ -352,6 +367,10 @@ func (r *Registry) finalize(c *command, ack proto.CommandAck) []*command {
 	if c.timer != nil {
 		c.timer.Stop()
 		c.timer = nil
+	}
+	if c.release != nil {
+		c.release()
+		c.release = nil
 	}
 	c.ack.Status, c.ack.Code, c.ack.Message, c.ack.Resolution = ack.Status, ack.Code, ack.Message, ack.Resolution
 	var cascade []*command

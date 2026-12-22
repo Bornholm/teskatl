@@ -1,6 +1,7 @@
 package session
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/bornholm/teskatl/proto"
@@ -129,5 +130,70 @@ func TestPublishFile(t *testing.T) {
 	last := recs[len(recs)-1].Event
 	if last.Kind != proto.EventFileOffered || last.TurnID != "t1" || last.Key != "f-9" || last.File.Path != "" || last.Origin.Kind != proto.OriginAgent {
 		t.Fatalf("événement %+v %+v", last, last.File)
+	}
+}
+
+// holdingFiles compte les pièces jointes tenues.
+type holdingFiles struct {
+	fakeFiles
+	mu   sync.Mutex
+	held map[string]int
+}
+
+func (f *holdingFiles) Hold(id string) func() {
+	f.mu.Lock()
+	f.held[id]++
+	f.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.mu.Lock()
+			f.held[id]--
+			f.mu.Unlock()
+		})
+	}
+}
+
+func (f *holdingFiles) count(id string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.held[id]
+}
+
+// Une pièce jointe reste tenue de l'acceptation de l'instruction à
+// l'accusé de l'adaptateur : elle ne peut pas expirer avant d'avoir été
+// copiée. Un rejet la rend tout de suite.
+func TestAttachmentHeldUntilAck(t *testing.T) {
+	files := &holdingFiles{fakeFiles: fakeFiles{}, held: map[string]int{}}
+	r := newRegistry(t, Options{Files: files})
+	a := &fakeAdapter{}
+	s, _, _ := r.Open(fileHello("x", proto.CapFileUpload), a)
+	files.fakeFiles["f-1"] = proto.FileInfo{ID: "f-1", State: proto.FileVerified, SessionID: s.ID}
+
+	r.Submit(filePrompt("c1", s.ID, "f-1", ""), proto.Origin{}, collect().notify)
+	if n := files.count("f-1"); n != 1 {
+		t.Fatalf("pièce jointe tenue %d fois après l'acceptation", n)
+	}
+	// La même commande renvoyée ne la tient pas une seconde fois.
+	r.Submit(filePrompt("c1", s.ID, "f-1", ""), proto.Origin{}, collect().notify)
+	if n := files.count("f-1"); n != 1 {
+		t.Fatalf("pièce jointe tenue %d fois après un renvoi", n)
+	}
+	must(t, r.Ack(s.ID, a, proto.CommandAck{CommandID: "c1", Status: proto.AckAccepted}))
+	if n := files.count("f-1"); n != 0 {
+		t.Fatalf("pièce jointe tenue %d fois après l'accusé", n)
+	}
+	// Rejet par la session (réorientation sans la capacité) : rendue.
+	p := filePrompt("c2", s.ID, "f-1", "")
+	p.Delivery = proto.DeliverySteer
+	r.Submit(p, proto.Origin{}, collect().notify)
+	if n := files.count("f-1"); n != 0 {
+		t.Fatalf("pièce jointe tenue %d fois après un rejet", n)
+	}
+	// Fin de la session : les commandes en attente rendent les leurs.
+	r.Submit(filePrompt("c3", s.ID, "f-1", ""), proto.Origin{}, collect().notify)
+	r.End(s.ID, a, proto.EndClosed)
+	if n := files.count("f-1"); n != 0 {
+		t.Fatalf("pièce jointe tenue %d fois après la fin de la session", n)
 	}
 }

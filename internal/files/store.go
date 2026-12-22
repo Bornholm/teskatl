@@ -102,6 +102,10 @@ type entry struct {
 	io      sync.Mutex
 	info    proto.FileInfo
 	touched time.Time
+	// held compte les instructions acceptées qui joignent ce fichier et
+	// n'ont pas encore été accusées par l'adaptateur : tant qu'il est
+	// positif, la conservation ne touche pas au fichier.
+	held int
 }
 
 // Open ouvre ou crée le stockage et recharge les fichiers qu'il contient.
@@ -604,6 +608,28 @@ func (s *Store) Remove(id string) {
 	}
 }
 
+// Hold protège un fichier de la conservation jusqu'à l'appel de la
+// fonction rendue : le registre le tient entre l'acceptation d'une
+// instruction qui le joint et l'accusé de l'adaptateur, qui a alors copié
+// le contenu. Un fichier inconnu n'est pas tenu.
+func (s *Store) Hold(id string) (release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.files[id]
+	if !ok {
+		return func() {}
+	}
+	e.held++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			e.held--
+			s.mu.Unlock()
+		})
+	}
+}
+
 func (s *Store) removeLocked(id string) {
 	if _, ok := s.files[id]; !ok {
 		return
@@ -635,6 +661,10 @@ func (s *Store) Cleanup(alive func(sessionID string) bool) {
 // suivante le verra.
 func (s *Store) expireLocked(now time.Time, alive func(string) bool) {
 	for id, e := range s.files {
+		if e.held > 0 {
+			// Joint à une instruction pas encore remise à l'agent.
+			continue
+		}
 		if !e.io.TryLock() {
 			// Une écriture est en cours : le fichier vit.
 			continue

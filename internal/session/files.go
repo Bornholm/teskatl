@@ -18,10 +18,38 @@ type FileSource interface {
 	Attachment(sessionID, fileID string) (proto.FileInfo, error)
 }
 
+// FileHolder, s'il est implémenté par la FileSource, protège une pièce
+// jointe de la conservation jusqu'à l'appel de release.
+type FileHolder interface {
+	Hold(fileID string) (release func())
+}
+
 // attachments complète les blocs "file" d'une instruction, hors du verrou :
 // le stockage des fichiers n'a pas à attendre le registre. Il rend le
-// contenu à transmettre, ou le code et le motif d'un rejet.
-func (r *Registry) attachments(sessionID string, content []proto.Content) ([]proto.Content, string, string) {
+// contenu à transmettre, ou le code et le motif d'un rejet, et la fonction
+// qui rend les pièces jointes à la conservation : chacune est tenue avant
+// d'être vérifiée, pour qu'elle ne puisse pas expirer entre l'acceptation
+// de l'instruction et sa copie par l'adaptateur.
+func (r *Registry) attachments(sessionID string, content []proto.Content) (out []proto.Content, code, msg string, release func()) {
+	var holds []func()
+	release = func() {
+		for _, h := range holds {
+			h()
+		}
+	}
+	out, code, msg = r.completeAttachments(sessionID, content, func(id string) {
+		if h, ok := r.opts.Files.(FileHolder); ok {
+			holds = append(holds, h.Hold(id))
+		}
+	})
+	if code != "" {
+		release()
+		return nil, code, msg, func() {}
+	}
+	return out, "", "", release
+}
+
+func (r *Registry) completeAttachments(sessionID string, content []proto.Content, hold func(id string)) ([]proto.Content, string, string) {
 	var out []proto.Content
 	for i, c := range content {
 		if c.Type != proto.ContentFile {
@@ -33,6 +61,7 @@ func (r *Registry) attachments(sessionID string, content []proto.Content) ([]pro
 		if r.opts.Files == nil {
 			return nil, proto.CodeCapabilityMissing, "le démon ne reçoit pas de fichiers"
 		}
+		hold(c.File.ID)
 		info, err := r.opts.Files.Attachment(sessionID, c.File.ID)
 		if err != nil {
 			return nil, codeOf(err, proto.CodeFileUnavailable), err.Error()

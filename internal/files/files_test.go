@@ -435,6 +435,33 @@ func TestRemoveDuringWrite(t *testing.T) {
 	}
 }
 
+// Un fichier tenu par une instruction pas encore remise n'expire pas ; il
+// expire une fois rendu.
+func TestHoldProtectsFromExpiry(t *testing.T) {
+	now := time.Now()
+	s := open(t, Options{TTL: time.Hour, Now: func() time.Time { return now }})
+	content := []byte("pièce jointe")
+	info, err := s.Create("s1", proto.FileInfo{Name: "a.txt", Size: int64(len(content)), SHA256: sum(content)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.WriteAt(info.ID, 0, content); err != nil || !ok {
+		t.Fatalf("écriture : %v", err)
+	}
+	release := s.Hold(info.ID)
+	now = now.Add(2 * time.Hour)
+	s.Cleanup(nil)
+	if _, err := s.Attachment("s1", info.ID); err != nil {
+		t.Fatalf("fichier tenu expiré : %v", err)
+	}
+	release()
+	release()
+	s.Cleanup(nil)
+	if got, _ := s.Get(info.ID); got.State != proto.FileExpired {
+		t.Fatalf("fichier rendu : %s", got.State)
+	}
+}
+
 // À l'ouverture, les contenus, fichiers partiels et descriptions
 // temporaires sans description valable sont effacés ; le reste demeure.
 func TestOpenSweepsOrphans(t *testing.T) {
