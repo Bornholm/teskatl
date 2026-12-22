@@ -16,6 +16,34 @@ if (!coreAar.isFile) {
     )
 }
 
+// Signature de la variante release, hors du dépôt : variables
+// d'environnement, ou propriétés Gradle (-P, ~/.gradle/gradle.properties).
+// Sans keystore, l'APK release est produit non signé
+// (app-release-unsigned.apk) : jamais signé avec la clé de debug.
+fun signingValue(env: String, prop: String): String? =
+    providers.environmentVariable(env).orNull?.takeIf { it.isNotBlank() }
+        ?: (findProperty(prop) as String?)?.takeIf { it.isNotBlank() }
+
+val releaseKeystore = signingValue("TESKATL_ANDROID_KEYSTORE", "teskatl.keystore")
+val releaseStorePassword = signingValue("TESKATL_ANDROID_KEYSTORE_PASSWORD", "teskatl.keystorePassword")
+val releaseKeyAlias = signingValue("TESKATL_ANDROID_KEY_ALIAS", "teskatl.keyAlias")
+// Un keystore PKCS12 (défaut de keytool) n'a qu'un mot de passe.
+val releaseKeyPassword = signingValue("TESKATL_ANDROID_KEY_PASSWORD", "teskatl.keyPassword") ?: releaseStorePassword
+
+if (releaseKeystore != null) {
+    if (!file(releaseKeystore).isFile) {
+        throw GradleException("Keystore de signature introuvable : $releaseKeystore (TESKATL_ANDROID_KEYSTORE).")
+    }
+    if (releaseStorePassword == null || releaseKeyAlias == null) {
+        throw GradleException(
+            "Signature release incomplète : TESKATL_ANDROID_KEYSTORE est donné, mais il manque " +
+                "TESKATL_ANDROID_KEYSTORE_PASSWORD ou TESKATL_ANDROID_KEY_ALIAS (voir android/README.md).",
+        )
+    }
+} else if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
+    logger.warn("Pas de keystore (TESKATL_ANDROID_KEYSTORE) : l'APK release sera non signé, voir android/README.md.")
+}
+
 android {
     namespace = "org.teskatl.app"
     compileSdk = 36
@@ -31,6 +59,17 @@ android {
         buildConfigField("boolean", "DEMO", "false")
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         // Démonstration et captures : données fictives, installable à côté
         // de la version réelle.
@@ -44,6 +83,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

@@ -10,5 +10,7 @@ node_modules/
 /android/app/build/
 /android/local.properties
 *.jks
+*.p12
+*.keystore
 /teskatl
 .teskatl/
