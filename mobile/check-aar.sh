@@ -18,8 +18,18 @@ for abi in arm64-v8a x86_64; do
 	so="$work/jni/$abi/libgojni.so"
 	[ -f "$so" ] || fail "bibliothèque absente pour $abi"
 	# Chaque segment LOAD doit être aligné sur 16 Kio (0x4000) au moins.
-	readelf -lW "$so" | awk '$1 == "LOAD" { n++; if (strtonum($NF) < 16384) bad++ } END { exit (n == 0 || bad > 0) }' ||
-		fail "segments de $abi non alignés sur 16 Kio"
+	# L'alignement est lu en hexadécimal par l'arithmétique du shell
+	# (POSIX) : awk n'a pas de conversion portable (strtonum est propre à
+	# gawk, absent de mawk et de busybox).
+	aligns=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }')
+	[ -n "$aligns" ] || fail "aucun segment LOAD pour $abi"
+	for a in $aligns; do
+		case $a in
+		0x[0-9a-fA-F]*) ;;
+		*) fail "alignement illisible pour $abi : $a" ;;
+		esac
+		[ $((a)) -ge 16384 ] || fail "segments de $abi non alignés sur 16 Kio ($a)"
+	done
 done
 
 grep -q 'android:minSdkVersion="26"' "$work/AndroidManifest.xml" || fail "minSdkVersion différent de 26"
