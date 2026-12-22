@@ -29,7 +29,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val repo = TeskatlApplication.from(this).repository
-        if (savedInstanceState == null) handle(intent)
+        // Toujours transmis : une activité recréée qui le reçoit de nouveau
+        // n'importe pas deux fois le même partage (NavViewModel).
+        handle(intent, launch = true)
         setContent {
             val settings by repo.settings.collectAsStateWithLifecycle(Settings())
             val dark = isDarkTheme(settings.theme)
@@ -46,11 +48,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handle(intent)
+        handle(intent, launch = false)
     }
 
     // Partage depuis une autre application : choix de la destination.
-    private fun handle(intent: Intent?) {
+    private fun handle(intent: Intent?, launch: Boolean) {
         val uris = when (intent?.action) {
             Intent.ACTION_SEND -> listOfNotNull(intent.parcelable(Intent.EXTRA_STREAM))
             Intent.ACTION_SEND_MULTIPLE -> intent.parcelableList(Intent.EXTRA_STREAM)
@@ -58,7 +60,7 @@ class MainActivity : ComponentActivity() {
         }
         // Copie immédiate, pendant que l'autorisation de l'expéditeur vaut ;
         // portée par NavViewModel pour survivre à une rotation.
-        navModel.importShared(uris)
+        navModel.importShared(uris, launch)
     }
 }
 

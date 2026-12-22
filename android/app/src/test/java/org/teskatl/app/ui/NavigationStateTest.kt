@@ -168,7 +168,7 @@ class NavigationStateTest {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val uri = Uri.parse("content://org.example.share/doc/8")
         shadowOf(context.contentResolver).registerInputStream(uri, ByteArrayInputStream("repris".toByteArray()))
-        val vm = NavViewModel(context, SavedStateHandle(mapOf(NavViewModel.PENDING to arrayListOf(uri.toString()))))
+        val vm = NavViewModel(context, SavedStateHandle(mapOf(NavViewModel.PENDING to Bundle().apply { putStringArrayList("lot", arrayListOf(uri.toString())) })))
         waitFor("reprise") { vm.nav.top.screen is Screen.Share }
         assertEquals("repris", java.io.File((vm.nav.top.screen as Screen.Share).sources.single().path).readText())
     }
@@ -198,6 +198,90 @@ class NavigationStateTest {
             assertEquals(listOf(Screen.Machines, Screen.Conversation(site, listOf(a))), back.stack.map { it.screen })
         } finally {
             base.deleteRecursively()
+        }
+    }
+
+    // Une entrée illisible est seule écartée ; la liste des machines reste
+    // en bas de la pile.
+    @Test
+    fun restoreDropsOnlyDamagedEntries() {
+        val nav = Navigator(Screen.Machines)
+        nav.push(Screen.Sessions(Demo.STATION))
+        nav.push(Screen.Conversation(site))
+        nav.push(Screen.Files(site))
+        val saved = throughParcel(nav.saveState())
+        saved.putStringArrayList("s2", arrayListOf("Inconnu", "x"))
+        assertEquals(listOf(Screen.Machines, Screen.Sessions(Demo.STATION), Screen.Files(site)), Navigator.restore(saved)!!.stack.map { it.screen })
+
+        saved.putStringArrayList("s0", arrayListOf("Conversation"))
+        val back = Navigator.restore(saved)!!
+        assertEquals(listOf(Screen.Machines, Screen.Sessions(Demo.STATION), Screen.Files(site)), back.stack.map { it.screen })
+        assertEquals(back.stack.size, back.stack.map { it.id }.toSet().size)
+    }
+
+    // Deux partages rapprochés : la fin de l'un ne fait pas oublier l'autre,
+    // encore en cours, et chacun ouvre son écran de partage.
+    @Test
+    fun closeSharesKeepTheirOwnPendingBatch() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val slowUri = Uri.parse("content://org.example.share/doc/20")
+        val fastUri = Uri.parse("content://org.example.share/doc/21")
+        val release = java.util.concurrent.CountDownLatch(1)
+        shadowOf(context.contentResolver).registerInputStream(slowUri, object : java.io.InputStream() {
+            val data = ByteArrayInputStream("lent".toByteArray())
+            override fun read(): Int {
+                release.await()
+                return data.read()
+            }
+        })
+        shadowOf(context.contentResolver).registerInputStream(fastUri, ByteArrayInputStream("rapide".toByteArray()))
+        val handle = SavedStateHandle()
+        val vm = NavViewModel(context, handle)
+        vm.importShared(listOf(slowUri))
+        vm.importShared(listOf(fastUri))
+        waitFor("partage rapide") { vm.nav.stack.any { it.screen is Screen.Share } }
+        val left = handle.get<Bundle>(NavViewModel.PENDING)!!
+        assertEquals(listOf(listOf(slowUri.toString())), left.keySet().map { left.getStringArrayList(it) })
+        release.countDown()
+        waitFor("partage lent") { vm.nav.stack.count { it.screen is Screen.Share } == 2 }
+        assertTrue(handle.get<Bundle>(NavViewModel.PENDING)!!.isEmpty)
+    }
+
+    // L'intent de lancement, transmis à chaque création de l'activité, n'est
+    // importé qu'une fois ; un autre partage de lancement l'est.
+    @Test
+    fun launchShareImportedOnce() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val a = Uri.parse("content://org.example.share/doc/30")
+        val b = Uri.parse("content://org.example.share/doc/31")
+        shadowOf(context.contentResolver).registerInputStream(a, ByteArrayInputStream("a".toByteArray()))
+        shadowOf(context.contentResolver).registerInputStream(b, ByteArrayInputStream("b".toByteArray()))
+        val vm = NavViewModel(context, SavedStateHandle())
+        vm.importShared(listOf(a), launch = true)
+        waitFor("premier partage") { vm.nav.stack.count { it.screen is Screen.Share } == 1 }
+        vm.importShared(listOf(a), launch = true)
+        vm.importShared(listOf(b), launch = true)
+        waitFor("second partage") { vm.nav.stack.count { it.screen is Screen.Share } == 2 }
+        Thread.sleep(100)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, vm.nav.stack.count { it.screen is Screen.Share })
+    }
+
+    // Recréée après un partage abouti, l'activité ne le réimporte pas.
+    @Test
+    fun recreatedActivityDoesNotImportLaunchShareAgain() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val uri = Uri.parse("content://org.example.share/doc/32")
+        shadowOf(context.contentResolver).registerInputStream(uri, ByteArrayInputStream("une fois".toByteArray()))
+        ActivityScenario.launch<MainActivity>(shareIntent(uri)).use { s ->
+            var nav: Navigator? = null
+            s.onActivity { nav = it.navigator }
+            waitFor("écran de partage") { nav!!.stack.any { it.screen is Screen.Share } }
+            s.recreate()
+            s.onActivity { nav = it.navigator }
+            Thread.sleep(100)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, nav!!.stack.count { it.screen is Screen.Share })
         }
     }
 }

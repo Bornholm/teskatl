@@ -28,6 +28,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import java.io.File
+import java.util.UUID
 import java.time.Instant
 import kotlinx.coroutines.delay
 import org.teskatl.app.data.TeskatlRepository
@@ -166,10 +167,10 @@ class Navigator private constructor(entries: List<Entry>, private var ids: Long)
             val decoded = ids.toList().mapIndexedNotNull { i, id ->
                 runCatching { b.getStringArrayList("s$i")?.let(codec::decode) }.getOrNull()?.let { Entry(it, id) }
             }
-            if (entries.isEmpty()) return null
             val entries = decoded.filterNot { e ->
                 e.screen is Screen.Share && e.screen.sources.isEmpty() && e.screen.tooLarge + e.screen.unreadable == 0
             }.toMutableList()
+            if (entries.isEmpty()) return null
             var next = maxOf(b.getLong("next", 0), (ids.maxOrNull() ?: 0) + 1)
             if (entries.first().screen != Screen.Machines) entries.add(0, Entry(Screen.Machines, next++))
             return Navigator(entries, next)
@@ -191,22 +192,40 @@ class NavViewModel(application: Application, private val handle: SavedStateHandl
     init {
         handle.setSavedStateProvider(KEY) { nav.saveState(outgoing) }
         nav.onDiscard = { l -> l.forEach { deleteCopy(File(it.path), outgoing) } }
-        handle.get<ArrayList<String>>(PENDING)?.let { import(it.map(Uri::parse)) }
+        val pending = pending()
+        pending.keySet().forEach { batch -> pending.getStringArrayList(batch)?.let { import(batch, it.map(Uri::parse)) } }
+    }
+
+    // Imports en attente, un lot par partage reçu : chaque lot est retiré
+    // à sa propre fin, sans toucher aux autres.
+    private fun pending(): Bundle = handle.get<Bundle>(PENDING) ?: Bundle()
+
+    private fun updatePending(change: Bundle.() -> Unit) {
+        handle[PENDING] = Bundle(pending()).apply(change)
     }
 
     // Copie les contenus partagés, puis ouvre l'écran de partage. Une copie
     // interrompue par la fin de l'activité ne laisse rien (keepGoing).
-    fun importShared(uris: List<Uri>) {
+    //
+    // [launch] : partage porté par l'intent de lancement de l'activité. Une
+    // activité recréée le reçoit de nouveau ; il n'est importé qu'une fois.
+    fun importShared(uris: List<Uri>, launch: Boolean = false) {
         if (uris.isEmpty()) return
-        handle[PENDING] = ArrayList(uris.map(Uri::toString))
-        import(uris)
+        if (launch) {
+            val key = uris.joinToString("\n")
+            if (handle.get<String>(LAUNCHED) == key) return
+            handle[LAUNCHED] = key
+        }
+        val batch = UUID.randomUUID().toString()
+        updatePending { putStringArrayList(batch, ArrayList(uris.map(Uri::toString))) }
+        import(batch, uris)
     }
 
-    private fun import(uris: List<Uri>) {
+    private fun import(batch: String, uris: List<Uri>) {
         viewModelScope.launch {
             val job = coroutineContext[Job]
             val outcome = withContext(Dispatchers.IO) { importAttachments(getApplication(), uris) { job?.isActive != false } }
-            handle.remove<ArrayList<String>>(PENDING)
+            updatePending { remove(batch) }
             // Même sans aucun fichier copié, l'écran de partage dit ce qui a échoué.
             nav.push(Screen.Share(outcome.sources, outcome.tooLarge, outcome.unreadable))
         }
@@ -222,6 +241,7 @@ class NavViewModel(application: Application, private val handle: SavedStateHandl
     companion object {
         const val KEY = "teskatl.nav"
         const val PENDING = "teskatl.share.pending"
+        const val LAUNCHED = "teskatl.share.launched"
     }
 }
 
