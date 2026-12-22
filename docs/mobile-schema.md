@@ -200,7 +200,7 @@ A session as described by the daemon contract (`proto.SessionInfo`, see `proto/d
 
 `local_prompt` is present while a dialog waits for an answer in the agent's terminal: `kind` (`confirm`, `select`, `input`, or `other` for a screen that may not need an answer), `title` (optional) and `opened_at`. The phone cannot answer it. It stays set while the session is `unavailable`, because the dialog may still be open; do not ask for an answer then. The same goes for `questions`. `state` stays `running` during a turn, so check this field before showing the agent as working. An `awaiting_approval` state takes precedence, since the phone can act on it.
 
-`questions` lists the questionnaires that wait for an answer, oldest first. The phone can answer them with `answerQuestions` if `capabilities` contains `questions`. `state` stays `running`. A questionnaire has:
+`questions` lists the questionnaires that wait for an answer, oldest first. The phone can answer them with `answerQuestions` if `capabilities` contains `questions`. `state` stays `running`. An open questionnaire never changes: the agent closes it and asks again under another ID. A questionnaire has:
 
 | Field | Meaning |
 |---|---|

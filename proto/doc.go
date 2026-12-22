@@ -13,6 +13,15 @@
 // "type". Un champ inconnu est ignoré ; un type inconnu est décodé en
 // Unknown, que le lecteur ignore et signale dans ses journaux.
 //
+// # Identifiants
+//
+// Un identifiant de tour, de message, d'appel d'outil, de demande
+// d'approbation ou de questionnaire est unique dans la session, et non dans
+// une connexion : une autre instance de l'adaptateur peut reprendre la même
+// session, et un client prendrait un identifiant réutilisé pour l'entrée
+// d'origine, dont il remplacerait le texte. Un adaptateur qui numérote ses
+// entrées y met donc un préfixe propre à son instance.
+//
 // # Ouverture
 //
 // Le premier message d'une connexion fixe son rôle :
@@ -106,7 +115,9 @@
 // Une session qui déclare la capacité "questions" peut poser des questions :
 // question_asked ouvre un questionnaire (une ou plusieurs questions, choix
 // simple ou multiple, réponse libre), que le démon garde dans
-// SessionInfo.Questions jusqu'à question_closed. Un client répond par
+// SessionInfo.Questions jusqu'à question_closed. Un questionnaire ouvert est
+// immuable : le reposer sous le même identifiant est ignoré, il faut le clore
+// et en ouvrir un autre. Un client répond par
 // "question_reply" ; le démon vérifie que la réponse convient
 // (bad_request) et que le questionnaire est ouvert (question_closed,
 // unknown_question), puis la transmet. L'adaptateur arbitre seul avec
