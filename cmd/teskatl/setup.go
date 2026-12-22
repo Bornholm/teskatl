@@ -370,7 +370,7 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 	cl, err := dial(socket)
 	if err != nil {
 		fix := "démarrer le démon : teskatl daemon"
-		if fileExists(userUnitPath()) {
+		if slices.ContainsFunc(userUnitPaths(), fileExists) {
 			fix = "démarrer le service : systemctl --user start teskatl ; journal : journalctl --user -u teskatl"
 		} else {
 			fix += ", ou l'installer en service : make install install-service"
@@ -522,14 +522,18 @@ func abs(p string) string {
 	return p
 }
 
-// userUnitPath rend le chemin de l'unité systemd utilisateur.
-func userUnitPath() string {
+// userUnitPaths rend les chemins possibles de l'unité systemd utilisateur :
+// celle de make install-service, puis celle des paquets.
+func userUnitPaths() []string {
 	dir := os.Getenv("XDG_CONFIG_HOME")
 	if dir == "" {
 		home, _ := os.UserHomeDir()
 		dir = filepath.Join(home, ".config")
 	}
-	return filepath.Join(dir, "systemd", "user", "teskatl.service")
+	return []string{
+		filepath.Join(dir, "systemd", "user", "teskatl.service"),
+		"/usr/lib/systemd/user/teskatl.service",
+	}
 }
 
 func relayAddrs(l []proto.RelayStatus) []string {
