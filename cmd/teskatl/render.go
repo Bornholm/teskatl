@@ -324,6 +324,22 @@ func (r *renderer) delta(ev proto.Event) {
 	r.streamed[ev.MessageID] = shown
 }
 
+// remaining rend ce qui suit shown dans text. Les sauts de ligne qui séparent
+// les blocs du contenu final manquent aux fragments : ils sont sautés.
+func remaining(text, shown string) (string, bool) {
+	for shown != "" {
+		switch {
+		case text != "" && text[0] == shown[0]:
+			text, shown = text[1:], shown[1:]
+		case strings.HasPrefix(text, "\n"):
+			text = text[1:]
+		default:
+			return "", false
+		}
+	}
+	return text, true
+}
+
 func (r *renderer) messageEnded(ev proto.Event) {
 	if ev.Role == proto.RoleUser {
 		return
@@ -331,10 +347,10 @@ func (r *renderer) messageEnded(ev proto.Event) {
 	shown, streamed := r.streamed[ev.MessageID]
 	partial := r.partial[ev.MessageID]
 	if text := contentText(ev.Content, false); partial && text != "" {
-		if rest, ok := strings.CutPrefix(text, shown); ok {
+		if rest, ok := remaining(text, shown); ok {
 			r.delta(proto.Event{MessageID: ev.MessageID, Text: rest})
 		} else {
-			streamed = false
+			r.line(ansiDim, "  (suite non affichée : elle ne prolonge pas ce qui précède)")
 		}
 	}
 	delete(r.streamed, ev.MessageID)
