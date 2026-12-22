@@ -70,7 +70,7 @@ keytool -list -v -keystore teskatl-release.p12 -alias teskatl \
 ./gradlew recordRoborazziDebug        # regenerates the screenshots in src/test/screenshots
 ```
 
-JVM tests do not load the native library. The test application (`src/test/resources/robolectric.properties`) uses the fake repository, and `GoTeskatlRepository` is tested against a simulated core. The schema's JSON examples (`mobile/testdata/`) are copied into `src/test/resources/facade/` and decoded by `WireTest`. Copy them again when the schema changes. `go test ./mobile -update` writes both copies of `history_cuts.json`.
+JVM tests do not load the native library. The test application (`src/test/resources/robolectric.properties`) uses the fake repository, and `GoTeskatlRepository` is tested against a simulated core. The schema's JSON examples (`mobile/testdata/`) are copied into `src/test/resources/facade/` and decoded by `WireTest`. Copy them again when the schema changes; `TestAndroidCopies` fails if a copy differs. `go test ./mobile -update` writes both copies of `history_cuts.json` and `history_packed.json`.
 
 ## Conversations
 

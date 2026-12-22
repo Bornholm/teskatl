@@ -87,13 +87,13 @@ Every 10 minutes the daemon applies the limits:
 - An ended session goes after `--ended-retention`. If the logs together exceed `--retention-total`, the oldest ended sessions go before that delay.
 - If the remaining sessions still exceed the total, each one is cut to an equal share of it. A session that has not ended is never deleted.
 
-The phone has its own limits, which are not configurable: 32 MiB per session and 128 MiB in all, counted the same way. Over the total, it erases the history of the sessions that have been inactive the longest, except the ones on screen. Opening such a session downloads it again if the machine still has it. A session the machine no longer lists disappears from the phone 30 days after its last activity.
+The phone has its own limits, which are not configurable: 32 MiB per session and 128 MiB in all, counted the same way. Over the total, it erases the history of the sessions that have been inactive the longest, except the ones on screen. It waits one minute after the app opens before erasing anything. Opening such a session downloads it again if the machine still has it. A session the machine no longer lists disappears from the phone 30 days after its last activity.
 
 ### Upgrading an older file
 
 The daemon converts an existing `state.db` when it starts, then copies it into a smaller file if at least half of it is empty. This took 0.7 seconds for a 100 MB file. The copy needs free disk space for the new file, about a tenth of the old size. If the daemon is killed during the conversion, the next start continues it. If the disk is full, the daemon logs a warning, keeps using the original file and tries again at the next start. The phone converts its history the same way, in the background, when the app opens.
 
-You can go back to an older daemon. It keeps the pairings, the sessions and the numbering, but shows only the events that were not in blocks yet, as if the rest had been purged. The full history is back when you return to the newer version.
+Going back to a development build from before v0.1.0 is not supported. Such a build opens the file and keeps the pairings and sessions, but shows only the events that were not in blocks yet.
 
 ## Environment variables
 
