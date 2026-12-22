@@ -2,16 +2,20 @@ package mobile
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/bornholm/teskatl/proto"
 )
 
 // store est l'historique local du téléphone, dans un fichier bbolt :
@@ -271,6 +275,172 @@ func (s *store) historyBefore(machine, session string, before uint64, limit int)
 		return nil
 	})
 	return page, err
+}
+
+// kindOf rend le type d'un événement gardé sans le décoder : une remontée
+// du journal passe sur des milliers de fragments. La marque ne peut pas
+// venir d'un texte, dont les guillemets sont échappés.
+func kindOf(v []byte) string {
+	_, rest, ok := bytes.Cut(v, []byte(`"event":{"kind":"`))
+	if !ok {
+		return ""
+	}
+	kind, _, _ := bytes.Cut(rest, []byte(`"`))
+	return string(kind)
+}
+
+// contextScan borne la remontée hors de tout tour, dans un historique
+// importé par exemple : ce qui y est ouvert l'est à quelques événements de
+// là. Dans un tour, la remontée va jusqu'à son début.
+const contextScan = 500
+
+// openBefore rend ce qui est ouvert juste avant l'événement before : le
+// début du tour en cours, les demandes d'approbation sans issue, les appels
+// d'outils sans fin et les messages sans fin, avec leurs mises à jour. Une
+// page lue à partir de before se replie alors comme le journal entier.
+// Les fragments d'un message ouvert sont réunis en un seul par partie, au
+// numéro du dernier ; seules les dernières mises à jour d'un appel sont
+// rendues. Les numéros sont croissants et inférieurs à before.
+func (s *store) openBefore(machine, session string, before uint64) (historyPage, error) {
+	page := historyPage{Events: []eventView{}}
+	if before == 0 {
+		return page, nil
+	}
+	err := s.view(func(tx *bolt.Tx) error {
+		b, _ := sessionBucket(tx, machine, session, false)
+		if b == nil {
+			return nil
+		}
+		c := b.Cursor()
+		previous := func() (k, v []byte) {
+			if k, _ := c.Seek(seqKey(before)); k == nil {
+				return c.Last()
+			}
+			return c.Prev()
+		}
+		// D'abord la limite du tour, sans rien décoder.
+		var from []byte
+		inTurn := false
+		for k, v := previous(); k != nil; k, v = c.Prev() {
+			if kind := kindOf(v); kind == proto.EventTurnStarted || kind == proto.EventTurnEnded {
+				from, inTurn = slices.Clone(k), kind == proto.EventTurnStarted
+				break
+			}
+		}
+		o := openScan{closed: map[string]bool{}, fragments: map[string]*fragment{}}
+		n := 0
+		for k, v := previous(); k != nil && bytes.Compare(k, from) >= 0; k, v = c.Prev() {
+			if n++; !inTurn && n > contextScan {
+				break
+			}
+			if !contextKinds[kindOf(v)] {
+				continue
+			}
+			ev, err := decodeEvent(machine, session, v)
+			if err != nil {
+				return err
+			}
+			o.visit(ev)
+		}
+		page.Events = append(page.Events, o.events()...)
+		return nil
+	})
+	return page, err
+}
+
+var contextKinds = map[string]bool{
+	proto.EventTurnStarted: true, proto.EventApprovalRequested: true, proto.EventApprovalResolved: true,
+	proto.EventToolCallStarted: true, proto.EventToolCallUpdated: true, proto.EventToolCallEnded: true,
+	proto.EventMessageStarted: true, proto.EventMessageDelta: true, proto.EventMessageEnded: true,
+}
+
+// openScan retient, en remontant le journal, ce qu'aucun événement plus
+// récent n'a fermé.
+type openScan struct {
+	open []eventView
+	// closed marque ce dont la fin ou le début a été vu.
+	closed    map[string]bool
+	fragments map[string]*fragment
+}
+
+// first dit si la marque est nouvelle, et la pose.
+func (o *openScan) first(mark, id string) bool {
+	k := mark + id
+	if o.closed[k] {
+		return false
+	}
+	o.closed[k] = true
+	return true
+}
+
+func (o *openScan) visit(ev eventView) {
+	e := &ev.Event
+	keep := false
+	switch e.Kind {
+	case proto.EventTurnStarted:
+		keep = true
+	case proto.EventApprovalRequested, proto.EventApprovalResolved:
+		keep = e.Approval != nil && o.first("a:", e.Approval.ID) && e.Kind == proto.EventApprovalRequested
+	case proto.EventToolCallStarted, proto.EventToolCallEnded:
+		keep = e.ToolCall != nil && o.first("t:", e.ToolCall.ID) && e.Kind == proto.EventToolCallStarted
+	case proto.EventToolCallUpdated:
+		if e.ToolCall == nil || o.closed["t:"+e.ToolCall.ID] {
+			return
+		}
+		// La dernière sortie et le dernier état suffisent.
+		output := e.ToolCall.Output != "" && o.first("o:", e.ToolCall.ID)
+		status := e.ToolCall.Status != "" && o.first("s:", e.ToolCall.ID)
+		keep = output || status
+	case proto.EventMessageStarted, proto.EventMessageEnded:
+		keep = o.first("m:", e.MessageID) && e.Kind == proto.EventMessageStarted
+	case proto.EventMessageDelta:
+		if o.closed["m:"+e.MessageID] {
+			return
+		}
+		id := e.MessageID + "\x00" + e.Part
+		f := o.fragments[id]
+		if f == nil {
+			f = &fragment{ev: ev}
+			o.fragments[id] = f
+		}
+		f.parts = append(f.parts, e.Text)
+	}
+	if keep {
+		o.open = append(o.open, ev)
+	}
+}
+
+// events rend les événements retenus, dans l'ordre du journal. Un fragment
+// ou une mise à jour dont le début n'a pas été trouvé est écarté.
+func (o *openScan) events() []eventView {
+	started := map[string]bool{}
+	for _, ev := range o.open {
+		switch ev.Event.Kind {
+		case proto.EventMessageStarted:
+			started["m:"+ev.Event.MessageID] = true
+		case proto.EventToolCallStarted:
+			started["t:"+ev.Event.ToolCall.ID] = true
+		}
+	}
+	out := slices.DeleteFunc(o.open, func(ev eventView) bool {
+		return ev.Event.Kind == proto.EventToolCallUpdated && !started["t:"+ev.Event.ToolCall.ID]
+	})
+	for _, f := range o.fragments {
+		if started["m:"+f.ev.Event.MessageID] {
+			slices.Reverse(f.parts)
+			f.ev.Event.Text = strings.Join(f.parts, "")
+			out = append(out, f.ev)
+		}
+	}
+	slices.SortFunc(out, func(a, b eventView) int { return cmp.Compare(a.Seq, b.Seq) })
+	return out
+}
+
+// fragment réunit les fragments d'une partie d'un message ouvert, du plus
+// récent au plus ancien.
+type fragment struct {
+	ev    eventView
+	parts []string
 }
 
 // saveSessions remplace la liste des sessions d'une machine. Une session

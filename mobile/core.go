@@ -711,6 +711,23 @@ func (c *Core) HistoryBefore(machineID, sessionID string, beforeSeq, limit int64
 	return mustJSON(page), nil
 }
 
+// HistoryContext rend ce qui est encore ouvert juste avant l'événement
+// beforeSeq (history_page, More toujours faux) : début du tour en cours,
+// demandes d'approbation sans issue, appels d'outils et messages sans fin.
+// Replié avant une page de HistoryBefore qui commence à beforeSeq, il donne
+// le même état que le journal entier, sans le lire. Ces événements restent
+// dans leur page d'origine : lue ensuite, elle les remplace.
+func (c *Core) HistoryContext(machineID, sessionID string, beforeSeq int64) (string, error) {
+	if err := c.checkOpen(); err != nil {
+		return "", err
+	}
+	page, err := c.st.openBefore(machineID, sessionID, uint64(max(beforeSeq, 0)))
+	if err != nil {
+		return "", err
+	}
+	return mustJSON(page), nil
+}
+
 // LastSeq rend le dernier numéro gardé pour une session, 0 sinon.
 func (c *Core) LastSeq(machineID, sessionID string) (int64, error) {
 	if err := c.checkOpen(); err != nil {
