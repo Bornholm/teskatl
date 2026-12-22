@@ -47,7 +47,7 @@ class FileActions(
 
 @Composable
 fun FilesRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef) {
-    val files by remember(repo, ref) { repo.transfers(ref).map { l -> l.filter { it.direction == TransferDirection.TO_DEVICE } } }
+    val files by remember(repo, ref) { repo.transfers(ref).map { l -> l.filter { it.direction == TransferDirection.TO_DEVICE && !it.removed } } }
         .collectAsStateWithLifecycle(emptyList())
     val machine by repo.machine(ref.machineId).collectAsStateWithLifecycle(null)
     val session by repo.session(ref).collectAsStateWithLifecycle(null)

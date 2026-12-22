@@ -614,6 +614,15 @@ class GoRepositoryTest {
 
             s.repo.deleteReceivedFile("t-small")
             assertTrue("remove:t-small:true" in s.core.calls)
+            // Le cœur n'a plus d'enregistrement : le fichier est marqué
+            // supprimé, sans téléchargement proposé, jusqu'à une nouvelle offre.
+            val gone = s.repo.transfers(ref).first().single { it.fileId == "f-1" }
+            assertTrue(gone.removed)
+            s.core.listener.onTransfer(transferJson("t-again", "to_client", "offered", size = 50, fileId = "f-1"))
+            runCurrent()
+            val now = s.repo.transfers(ref).first()
+            assertTrue(now.none { it.removed })
+            assertTrue(now.any { it.id == "t-again" })
         } finally {
             dir.deleteRecursively()
         }

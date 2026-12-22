@@ -390,9 +390,12 @@ class GoTeskatlRepository(
             val before = transferWire.value[t.id]
             transferWire.update { it - t.id }
             if ((before ?: t).direction == "to_agent") dropCopy(before?.sourcePath ?: t.sourcePath)
+            before?.let(::markRemoved)
             return@safely
         }
         transferWire.update { it + (t.id to t) }
+        // Fichier de nouveau offert par le cœur : il redevient récupérable.
+        if (t.fileId != null) localTransfers.update { l -> l.filterNot { it.removed && it.fileId == t.fileId && it.machineId == t.machineId } }
         // Une pièce jointe vérifiée par la machine n'a plus besoin de sa copie.
         if (t.direction == "to_agent" && t.state == "verified") dropCopy(t.sourcePath)
         maybeAutoDownload(t)
@@ -787,9 +790,19 @@ class GoTeskatlRepository(
                 removedTransfers += transferId
                 transferWire.update { it - transferId }
                 if (before?.direction == "to_agent") withContext(io) { dropCopy(before.sourcePath) }
+                before?.let(::markRemoved)
             }
             .onFailure { warn("retrait du transfert", it) }
             .isSuccess
+    }
+
+    // Un fichier reçu supprimé n'a plus d'enregistrement dans le cœur : le
+    // fichier offert du journal ne se récupère plus. Une trace le dit, au
+    // lieu d'un téléchargement qui n'aboutirait pas.
+    private fun markRemoved(w: WireTransfer) {
+        if (w.direction != "to_client" || w.fileId == null) return
+        val gone = w.toTransfer().copy(removed = true, progress = 0f, awaitingUser = false)
+        localTransfers.update { l -> l.filterNot { it.id == w.id } + gone }
     }
 
     override suspend fun removeAttachment(transferId: String) {

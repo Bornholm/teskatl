@@ -447,6 +447,8 @@ data class Transfer(
     val fileId: String? = null,
     // Un envoi en échec peut être relancé là où il en était.
     val resumable: Boolean = false,
+    // Fichier reçu supprimé de ce téléphone : il ne se récupère plus.
+    val removed: Boolean = false,
 )
 
 // Taille maximale d'une pièce jointe copiée par le téléphone. Une machine

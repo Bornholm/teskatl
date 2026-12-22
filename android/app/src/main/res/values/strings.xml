@@ -462,4 +462,5 @@
     <string name="rendezvous_help">Adresses des serveurs de rendez-vous (une par ligne, multiadresse terminée par /p2p/…). Utiles pour un appairage par code hors du réseau local ; le QR code transporte déjà celles de la machine.</string>
     <string name="rendezvous_invalid">Adresse invalide : %1$s</string>
     <string name="file_no_app">Aucune application n\'ouvre ce type de fichier : utilisez Partager.</string>
+    <string name="file_removed">Supprimé de ce téléphone</string>
 </resources>

@@ -429,6 +429,7 @@ fun FileEntry(
         }
         if (inCard && t.caption != null) Text(t.caption, style = Teskatl.type.body, color = c.onSurface)
         val status: Look? = when {
+            t.removed -> Look(stringResource(R.string.file_removed), TkIcons.Trash, c.onSurfaceVariant)
             t.state == TransferState.VERIFIED -> if (inCard) null else Look(stringResource(R.string.file_verified_offline), TkIcons.Check, c.primary)
             t.state == TransferState.IN_PROGRESS -> Look(stringResource(R.string.file_downloading, (t.progress * 100).toInt()), TkIcons.Spinner, c.onSurfaceVariant)
             t.state == TransferState.SUSPENDED -> Look(stringResource(R.string.file_suspended), TkIcons.Hourglass, c.onSurfaceVariant)
@@ -445,7 +446,7 @@ fun FileEntry(
             }
         }
         if (t.state == TransferState.IN_PROGRESS) ProgressBar(t.progress)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!t.removed) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             when (t.state) {
                 TransferState.VERIFIED -> {
                     TextAction(stringResource(R.string.action_open), onOpen, TkIcons.File)
