@@ -765,3 +765,25 @@ func TestFollowStopUnsubscribes(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// L'annonce d'appairage cesse dès la fin de l'offre, même si personne ne
+// lit plus la progression et que son envoi bloque.
+func TestPairingAdvertStopsWithStalledReader(t *testing.T) {
+	f := newFixture(t, Options{})
+	lp, err := f.node.StartPairing(200*time.Millisecond, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := lp.(*procedure)
+	// La file est pleine : l'état final ne peut pas partir.
+	for len(p.updates) < cap(p.updates) {
+		p.updates <- proto.PairUpdate{State: proto.PairInProgress}
+	}
+	select {
+	case <-p.ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("annonce d'appairage toujours active après la fin de l'offre")
+	}
+	for range p.updates {
+	}
+}

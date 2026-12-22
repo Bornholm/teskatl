@@ -145,8 +145,10 @@ type procedure struct {
 	offer   *pairing.Offer
 	desc    pairing.Descriptor
 	updates chan proto.PairUpdate
-	cancel  context.CancelFunc
-	device  chan pairing.Device
+	// ctx borne les annonces de l'offre (mDNS, rendez-vous).
+	ctx    context.Context
+	cancel context.CancelFunc
+	device chan pairing.Device
 }
 
 // StartPairing implémente local.Admin.
@@ -183,7 +185,7 @@ func (n *Node) StartPairing(ttl time.Duration, attempts int) (local.Pairing, err
 	}
 	p.offer = offer
 	ctx, cancel := context.WithCancel(n.ctx)
-	p.cancel = cancel
+	p.ctx, p.cancel = ctx, cancel
 	// La machine s'annonce sous le canal du code, pour un appareil qui n'a
 	// que le code (saisie manuelle).
 	ns := offer.Code.Namespace()
@@ -200,6 +202,15 @@ func (n *Node) StartPairing(ttl time.Duration, attempts int) (local.Pairing, err
 		}()
 	}
 	n.opts.Logger.Info("appairage ouvert", "channel", offer.Code.Channel, "expires", offer.Expires, "attempts", offer.Attempts)
+	// Les annonces cessent avec l'offre, sans attendre que la progression
+	// soit lue : un lecteur lent ne les laisse pas actives.
+	go func() {
+		select {
+		case <-offer.Done():
+		case <-ctx.Done():
+		}
+		cancel()
+	}()
 	go p.run()
 	return p, nil
 }
