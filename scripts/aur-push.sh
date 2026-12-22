@@ -44,6 +44,8 @@ git -c init.defaultBranch=master clone --quiet "$url" "$tmp/repo" || fail "clone
 cd "$tmp/repo"
 if [[ -f .SRCINFO ]]; then
 	current=$(pkgver .)
+	[[ $current =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+		fail "pkgver illisible dans le .SRCINFO de l'AUR (« $current ») : impossible de comparer les versions, vérifier le dépôt $url"
 	if [[ $(printf '%s\n' "$current" "$version" | sort -V | tail -n 1) != "$version" ]]; then
 		fail "l'AUR a déjà $current, plus récent que $version"
 	fi
