@@ -77,6 +77,38 @@ func TestDeleteReceivedLocallyGuardsFirst(t *testing.T) {
 	}
 }
 
+// Un effacement qui échoue rend au transfert son état vérifié et son
+// chemin : le fichier est toujours sur le téléphone.
+func TestDeleteReceivedLocallyRestoresOnFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root efface malgré les droits")
+	}
+	c := openCore(t, t.TempDir(), newRecorder())
+	dir := filepath.Join(t.TempDir(), "recus")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "rapport.md")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Répertoire en lecture seule : l'effacement échoue.
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	tv := &transferView{ID: "tr-4", MachineID: "m", SessionID: "s", Direction: DirectionToClient, State: TransferVerified, LocalPath: file, Size: 1}
+	if err := c.st.putTransfer(tv); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.deleteReceivedLocally(tv); codeOf(err) != CodeDestinationRefused {
+		t.Fatalf("effacement impossible : %v", err)
+	}
+	if got, _ := c.st.transfer("tr-4"); got.State != TransferVerified || got.LocalPath != file {
+		t.Fatalf("état non rétabli : %+v", got)
+	}
+}
+
 // Un transfert démarré pendant la fermeture n'est pas enregistré après
 // que Close a relevé les transferts à arrêter.
 func TestStartTransferDuringClose(t *testing.T) {

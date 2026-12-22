@@ -432,6 +432,15 @@ func (c *Core) deleteReceivedLocally(t *transferView) error {
 	}
 	if path != "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			// Le fichier est toujours là : le transfert redevient vérifié,
+			// avec son chemin, s'il n'a pas changé entre-temps.
+			c.setTransfer(t.ID, func(x *transferView) bool {
+				if x.State != TransferDeletedLocally || x.LocalPath != "" {
+					return false
+				}
+				x.State, x.LocalPath = TransferVerified, path
+				return true
+			})
 			return errorf(CodeDestinationRefused, "fichier récupéré non effacé : %v", err)
 		}
 	}
