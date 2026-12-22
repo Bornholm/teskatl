@@ -188,9 +188,12 @@ type RelaySite struct {
 	// ServedBy : URL qui a servi cette réponse, si le site a redirigé vers
 	// un autre hôte.
 	ServedBy string `json:"served_by,omitempty"`
-	// Retired : adresses que le site ne donne plus, encore utilisées
-	// quelques jours pour les appareils qui ne connaissent qu'elles.
-	Retired []string `json:"retired,omitempty"`
+	// RetiredRelays et RetiredRendezvous : adresses que le site ne donne
+	// plus, encore utilisées quelques jours pour les appareils qui ne
+	// connaissent qu'elles. Vide pour un rôle que la configuration ne
+	// demande pas au site.
+	RetiredRelays     []string `json:"retired_relays,omitempty"`
+	RetiredRendezvous []string `json:"retired_rendezvous,omitempty"`
 	// FetchedAt : date de la dernière bonne réponse ; CheckedAt, du dernier
 	// essai.
 	FetchedAt *time.Time `json:"fetched_at,omitempty"`

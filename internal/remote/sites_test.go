@@ -126,7 +126,7 @@ func TestRelaySiteChanges(t *testing.T) {
 
 	site.publish(newRelay)
 	st := waitStatus(t, f.node, "nouveau relais non suivi", using(newRelay[0]))
-	if s := st.RelaySites; len(s) != 1 || !slices.Equal(s[0].Retired, oldRelay) || s[0].FetchedAt == nil {
+	if s := st.RelaySites; len(s) != 1 || !slices.Equal(s[0].RetiredRelays, oldRelay) || s[0].FetchedAt == nil {
 		t.Fatalf("%+v", s)
 	}
 	if l := logs.String(); !strings.Contains(l, "le site désigne un autre relais") {
@@ -208,7 +208,7 @@ func TestRelaySiteRetentionEnds(t *testing.T) {
 	}
 	offset.Store(int64(relayurl.Retention))
 	waitStatus(t, f.node, "ancien relais jamais quitté", func(st *proto.RemoteStatus) bool {
-		return len(st.RelaySites[0].Retired) == 0 && !f.node.connectedTo(oldID)
+		return len(st.RelaySites[0].RetiredRelays) == 0 && !f.node.connectedTo(oldID)
 	})
 	if st := f.node.RemoteStatus(); !using(newRelay[0])(st) {
 		t.Fatalf("%+v", st)
@@ -386,6 +386,45 @@ func TestFallbackPastDeadRelays(t *testing.T) {
 	})
 	if got := f.node.deviceRelays(); len(got) != 4 || got[0] != alive {
 		t.Fatalf("%v", got)
+	}
+}
+
+// Un changement se dit pour le rôle touché, et seulement si la machine se sert
+// du site pour ce rôle.
+func TestPeerChangeByRole(t *testing.T) {
+	addr := func(i int) []string { return []string{"/dns4/r.example.org/tcp/1/p2p/" + testPeerID(t, i)} }
+	entry := func(relay, rendezvous int) relayurl.Entry {
+		return relayurl.Entry{URL: "https://relay.example.org", Relays: addr(relay), Rendezvous: addr(rendezvous)}
+	}
+	site := []string{"https://relay.example.org"}
+	for name, tc := range map[string]struct {
+		opts   Options
+		before relayurl.Entry
+		after  relayurl.Entry
+		want   string
+	}{
+		"rien":                      {Options{Relays: site, Rendezvous: site}, entry(0, 0), entry(0, 0), ""},
+		"relais":                    {Options{Relays: site, Rendezvous: site}, entry(0, 0), entry(1, 0), "un autre relais"},
+		"rendez-vous":               {Options{Relays: site, Rendezvous: site}, entry(0, 0), entry(0, 1), "un autre rendez-vous"},
+		"rendez-vous non configuré": {Options{Relays: site}, entry(0, 0), entry(0, 1), ""},
+		"relais non configuré":      {Options{Rendezvous: site}, entry(0, 0), entry(1, 0), ""},
+		"première réponse":          {Options{Relays: site}, relayurl.Entry{}, entry(0, 0), ""},
+	} {
+		var logs lockedBuffer
+		tc.opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		n := New(tc.opts)
+		n.logPeerChange(tc.before, tc.after)
+		n.Close()
+		if l := logs.String(); (tc.want == "") != (l == "") || !strings.Contains(l, tc.want) || strings.Count(l, "\n") > 1 {
+			t.Errorf("%s : %q, attendu %q", name, l, tc.want)
+		}
+	}
+	e := entry(0, 0)
+	e.RetiredRelays, e.RetiredRendezvous = []relayurl.Retired{{Addr: "a"}}, []relayurl.Retired{{Addr: "b"}}
+	n := New(Options{Relays: site})
+	defer n.Close()
+	if s := n.usedSite(e); len(s.RetiredRelays) != 1 || len(s.RetiredRendezvous) != 0 {
+		t.Fatalf("%+v", s)
 	}
 }
 

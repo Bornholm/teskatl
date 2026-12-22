@@ -309,12 +309,19 @@ func (n *Node) siteRead(s *siteWatch, r siteResult) {
 	s.next = time.Now().Add(w.refresh - rand.N(w.refresh/5+1))
 }
 
-// logPeerChange signale un site qui désigne d'autres pairs qu'avant : rien
-// ne prouve que le nouveau relais appartient à la même personne.
+// logPeerChange signale un site qui désigne d'autres pairs qu'avant, pour les
+// rôles que la machine lui demande : rien ne prouve que le nouveau relais
+// appartient à la même personne.
 func (n *Node) logPeerChange(before, after relayurl.Entry) {
-	was, is := peerSet(slices.Concat(before.Relays, before.Rendezvous)), peerSet(slices.Concat(after.Relays, after.Rendezvous))
-	if len(was) > 0 && !maps.Equal(was, is) {
-		n.opts.Logger.Warn("le site désigne un autre relais", "site", after.URL, "before", slices.Sorted(maps.Keys(was)), "after", slices.Sorted(maps.Keys(is)), "served_by", after.ServedBy)
+	for _, r := range []struct {
+		what       string
+		configured []string
+		was, is    []string
+	}{{"relais", n.opts.Relays, before.Relays, after.Relays}, {"rendez-vous", n.opts.Rendezvous, before.Rendezvous, after.Rendezvous}} {
+		was, is := peerSet(r.was), peerSet(r.is)
+		if len(was) > 0 && slices.Contains(r.configured, after.URL) && !maps.Equal(was, is) {
+			n.opts.Logger.Warn("le site désigne un autre "+r.what, "site", after.URL, "before", slices.Sorted(maps.Keys(was)), "after", slices.Sorted(maps.Keys(is)), "served_by", after.ServedBy)
+		}
 	}
 }
 
@@ -348,9 +355,22 @@ func (n *Node) siteStatus() []proto.RelaySite {
 	}
 	var out []proto.RelaySite
 	for _, u := range n.siteURLs() {
-		out = append(out, SiteStatus(n.sites.Get(u)))
+		out = append(out, n.usedSite(n.sites.Get(u)))
 	}
 	return out
+}
+
+// usedSite est SiteStatus sans les adresses retirées d'un rôle que la
+// configuration ne demande pas au site.
+func (n *Node) usedSite(e relayurl.Entry) proto.RelaySite {
+	s := SiteStatus(e)
+	if !slices.Contains(n.opts.Relays, e.URL) {
+		s.RetiredRelays = nil
+	}
+	if !slices.Contains(n.opts.Rendezvous, e.URL) {
+		s.RetiredRendezvous = nil
+	}
+	return s
 }
 
 // SiteStatus décrit ce qu'on sait d'un site, sous la forme du contrat.
@@ -362,10 +382,11 @@ func SiteStatus(e relayurl.Entry) proto.RelaySite {
 	if !e.CheckedAt.IsZero() {
 		s.CheckedAt = &e.CheckedAt
 	}
-	for _, r := range slices.Concat(e.RetiredRelays, e.RetiredRendezvous) {
-		if !slices.Contains(s.Retired, r.Addr) {
-			s.Retired = append(s.Retired, r.Addr)
-		}
+	for _, r := range e.RetiredRelays {
+		s.RetiredRelays = append(s.RetiredRelays, r.Addr)
+	}
+	for _, r := range e.RetiredRendezvous {
+		s.RetiredRendezvous = append(s.RetiredRendezvous, r.Addr)
 	}
 	return s
 }

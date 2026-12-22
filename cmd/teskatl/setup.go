@@ -528,25 +528,33 @@ func doctorSite(c *checkup, s proto.RelaySite) {
 	default:
 		c.fail("vérifier l'adresse ; le site doit servir "+relayurl.WellKnownPath+" avec un certificat valable (docs/relay.md)", "site %s : %s", s.URL, siteState(s))
 	}
-	if former, current := sitePeers(s); len(former) > 0 {
-		c.warn("si ce changement n'est pas voulu, retirer le site : teskatl relay remove "+s.URL,
-			"site %s : désigne depuis moins de %d jours un autre relais, %s au lieu de %s", s.URL, int(relayurl.Retention.Hours()/24), strings.Join(current, ", "), strings.Join(former, ", "))
+	// Le relais et le rendez-vous changent le plus souvent ensemble : une
+	// ligne suffit alors.
+	relay := formerPeers(s.RetiredRelays, s.Relays)
+	rendezvous := formerPeers(s.RetiredRendezvous, s.Rendezvous)
+	if len(relay) > 0 {
+		doctorNewPeer(c, s.URL, "relais", relay, s.Relays)
+	}
+	if len(rendezvous) > 0 && !slices.Equal(relay, rendezvous) {
+		doctorNewPeer(c, s.URL, "rendez-vous", rendezvous, s.Rendezvous)
 	}
 }
 
-// sitePeers rend les pairs qu'un site ne désigne plus, et ceux qu'il désigne.
-func sitePeers(s proto.RelaySite) (former, current []string) {
-	for _, a := range slices.Concat(s.Relays, s.Rendezvous) {
-		if id := addrPeer(a); !slices.Contains(current, id) {
-			current = append(current, id)
+func doctorNewPeer(c *checkup, url, what string, former, addrs []string) {
+	c.warn("si ce changement n'est pas voulu, retirer le site : teskatl relay remove "+url,
+		"site %s : désigne depuis moins de %d jours un autre %s, %s au lieu de %s", url, int(relayurl.Retention.Hours()/24), what, strings.Join(formerPeers(addrs, nil), ", "), strings.Join(former, ", "))
+}
+
+// formerPeers rend les pairs de retired absents de current, sans doublon.
+func formerPeers(retired, current []string) []string {
+	var out []string
+	for _, a := range retired {
+		id := addrPeer(a)
+		if !slices.Contains(out, id) && !slices.ContainsFunc(current, func(b string) bool { return addrPeer(b) == id }) {
+			out = append(out, id)
 		}
 	}
-	for _, a := range s.Retired {
-		if id := addrPeer(a); !slices.Contains(current, id) && !slices.Contains(former, id) {
-			former = append(former, id)
-		}
-	}
-	return former, current
+	return out
 }
 
 func fileExists(p string) bool {

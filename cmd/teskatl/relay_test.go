@@ -474,9 +474,13 @@ func TestDoctorSites(t *testing.T) {
 		return s
 	}
 	changed := site("", true)
-	changed.Retired = []string{addrB}
+	changed.RetiredRelays = []string{addrB}
 	moved := site("", true)
-	moved.Retired = []string{tcpA}
+	moved.RetiredRelays = []string{tcpA}
+	both := changed
+	both.Rendezvous, both.RetiredRendezvous = both.Relays, both.RetiredRelays
+	rendezvous := site("", true)
+	rendezvous.Rendezvous, rendezvous.RetiredRendezvous = []string{addrA}, []string{addrB}
 	for name, tc := range map[string]struct {
 		s                  proto.RelaySite
 		problems, warnings int
@@ -490,6 +494,8 @@ func TestDoctorSites(t *testing.T) {
 		"document absent":            {site(relayurl.CodeNoDocument, true), 1, 0},
 		"document invalide":          {site(relayurl.CodeInvalidDocument, false), 1, 0},
 		"autre relais":               {changed, 0, 1},
+		"autre rendez-vous":          {rendezvous, 0, 1},
+		"les deux":                   {both, 0, 1},
 		"même relais, autre adresse": {moved, 0, 0},
 	} {
 		var b strings.Builder
@@ -497,6 +503,9 @@ func TestDoctorSites(t *testing.T) {
 		doctorSite(c, tc.s)
 		if c.problems != tc.problems || c.warnings != tc.warnings {
 			t.Errorf("%s : %d échec(s), %d avertissement(s)\n%s", name, c.problems, c.warnings, b.String())
+		}
+		if said := strings.Contains(b.String(), "un autre rendez-vous"); said != (name == "autre rendez-vous") {
+			t.Errorf("%s : %s", name, b.String())
 		}
 		if name == "autre relais" && (!strings.Contains(b.String(), peerA) || !strings.Contains(b.String(), peerB)) {
 			t.Errorf("identités non nommées : %s", b.String())
