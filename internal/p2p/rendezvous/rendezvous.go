@@ -1,7 +1,8 @@
 // Copié de github.com/bornholm/tianguis/adapters/discovery/rendezvous
 // (v0.6.2, 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs,
 // échange requête-réponse (internal/protocol/rpc) réécrit sur place,
-// SetServers ajouté. Le
+// SetServers
+// ajouté, AddServers retiré. Le
 // protocole et son identifiant ne changent pas : le client parle au
 // rendez-vous d'un relais Tianguis.
 
@@ -196,13 +197,12 @@ type AddrSource interface {
 type Client struct {
 	Transport transport.Transport
 	Addrs     AddrSource
-	// Servers : serveurs connus au démarrage ; AddServers en ajoute.
+	// Servers : serveurs au démarrage ; SetServers les remplace ensuite.
 	Servers []transport.PeerInfo
 	// Refresh est l'intervalle de réinscription (TTL / 2 par défaut).
 	Refresh time.Duration
 
-	mu    sync.Mutex
-	extra []transport.PeerInfo
+	mu sync.Mutex
 	// regs : issue de la dernière inscription auprès de chaque serveur.
 	regs map[transport.PeerID]Registration
 }
@@ -229,32 +229,19 @@ func (c *Client) Registrations() map[transport.PeerID]Registration {
 	return out
 }
 
-// AddServers ajoute des serveurs de rendez-vous (après le démarrage) ; ils servent dès la prochaine inscription ou recherche.
-func (c *Client) AddServers(servers ...transport.PeerInfo) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, s := range servers {
-		known := slices.ContainsFunc(c.Servers, func(p transport.PeerInfo) bool { return p.ID == s.ID }) ||
-			slices.ContainsFunc(c.extra, func(p transport.PeerInfo) bool { return p.ID == s.ID })
-		if !known {
-			c.extra = append(c.extra, s)
-		}
-	}
-}
-
 // SetServers remplace les serveurs de rendez-vous. Advertise s'inscrit
 // aussitôt auprès des nouveaux ; l'inscription chez un serveur retiré
 // expire d'elle-même.
 func (c *Client) SetServers(servers ...transport.PeerInfo) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.Servers, c.extra = slices.Clone(servers), nil
+	c.Servers = slices.Clone(servers)
 }
 
 func (c *Client) servers() []transport.PeerInfo {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return slices.Concat(c.Servers, c.extra)
+	return slices.Clone(c.Servers)
 }
 
 var _ discovery.Discovery = (*Client)(nil)
