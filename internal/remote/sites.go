@@ -76,15 +76,38 @@ func (n *Node) siteURLs() []string {
 }
 
 // currentRelays rend les multiaddrs actuelles des relais et des rendez-vous
-// configurés : ce qui est donné aux appareils.
+// configurés : ce qui est donné aux appareils. Au-delà des relais où la
+// machine réserve, une adresse de circuit ne mènerait nulle part : les
+// premiers de la configuration l'emportent.
 func (n *Node) currentRelays() (relays, rendezvous []string) {
 	if n.sites == nil {
 		return n.opts.Relays, n.opts.Rendezvous
 	}
-	return n.sites.Expand(n.opts.Relays, n.opts.Rendezvous)
+	relays, rendezvous = n.sites.Expand(n.opts.Relays, n.opts.Rendezvous)
+	return firstPeers(relays, libp2p.MaxReservations), rendezvous
 }
 
-// wantedRelays ajoute aux adresses actuelles celles retirées depuis peu.
+// firstPeers garde les adresses des max premiers pairs.
+func firstPeers(addrs []string, max int) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, a := range addrs {
+		infos, err := libp2p.PeerInfos([]string{a})
+		if err != nil {
+			continue
+		}
+		id := string(infos[0].ID)
+		if !seen[id] && len(seen) == max {
+			continue
+		}
+		seen[id] = true
+		out = append(out, a)
+	}
+	return out
+}
+
+// wantedRelays ajoute aux adresses actuelles celles retirées depuis peu, dans
+// les places que les relais actuels laissent.
 func (n *Node) wantedRelays() relayLists {
 	var l relayLists
 	l.relays, l.rendezvous = n.currentRelays()
@@ -104,6 +127,7 @@ func (n *Node) wantedRelays() relayLists {
 			add(&l.rendezvous, e.RetiredRendezvous)
 		}
 	}
+	l.relays = firstPeers(l.relays, libp2p.MaxReservations)
 	return l
 }
 
@@ -227,11 +251,13 @@ func (n *Node) logPeerChange(before, after relayurl.Entry) {
 	}
 }
 
-// siteDown dit si la machine n'est reliée à aucun relais ni rendez-vous du
-// site.
+// siteDown dit si la machine n'est reliée à aucun des relais et rendez-vous
+// du site dont elle se sert.
 func (n *Node) siteDown(site string) bool {
 	e := n.sites.Get(site)
+	used := peerSet(slices.Concat(n.applied.relays, n.applied.rendezvous))
 	ids := peerSet(slices.Concat(e.Relays, e.Rendezvous))
+	maps.DeleteFunc(ids, func(id string, _ bool) bool { return !used[id] })
 	if len(ids) == 0 || n.opts.PublicReachable {
 		return false
 	}

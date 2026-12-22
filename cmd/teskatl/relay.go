@@ -15,6 +15,7 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 
 	"github.com/bornholm/teskatl/internal/local"
+	"github.com/bornholm/teskatl/internal/p2p/libp2p"
 	"github.com/bornholm/teskatl/internal/relayurl"
 	"github.com/bornholm/teskatl/internal/remote"
 	"github.com/bornholm/teskatl/internal/store"
@@ -491,8 +492,10 @@ type relayEntry struct {
 	Registration *proto.RendezvousStatus `json:"registration,omitempty"`
 	// Site : ce qu'un site a donné, et quand ; Resolved, l'état de chaque
 	// adresse qu'il a donnée pour cette liste.
-	Site     *proto.RelaySite `json:"site,omitempty"`
-	Resolved []relayEntry     `json:"resolved,omitempty"`
+	Site *proto.RelaySite `json:"site,omitempty"`
+	// Unused : relais au-delà de ceux où le démon réserve.
+	Unused   bool         `json:"unused,omitempty"`
+	Resolved []relayEntry `json:"resolved,omitempty"`
 }
 
 func newRelayListing(path string, relays, rendezvous []string, v daemonView, cached map[string]relayurl.Entry) relayListing {
@@ -531,10 +534,20 @@ func newRelayListing(path string, relays, rendezvous []string, v daemonView, cac
 	for _, rs := range v.remote.Relays {
 		forAddr(l.Relays, rs.Addr, func(e *relayEntry) { e.Relay = &rs })
 	}
+	markUnused(l.Relays)
 	for _, rs := range v.remote.RendezvousStatus {
 		forAddr(l.Rendezvous, rs.Addr, func(e *relayEntry) { e.Registration = &rs })
 	}
 	return l
+}
+
+// markUnused marque les relais actifs dont le démon ne dit rien.
+func markUnused(list []relayEntry) {
+	for i := range list {
+		e := &list[i]
+		e.Unused = e.Active && e.Relay == nil && e.Site == nil && !relayurl.IsURL(e.Addr)
+		markUnused(e.Resolved)
+	}
 }
 
 // fromSite rattache à une entrée ce que son site a donné.
@@ -598,6 +611,8 @@ func (e relayEntry) state(running bool) string {
 		return "démon arrêté"
 	case !e.Active:
 		return "pas encore appliqué par le démon"
+	case e.Unused:
+		state = fmt.Sprintf("non utilisé : le démon réserve chez %d relais au plus, les premiers de la liste", libp2p.MaxReservations)
 	case e.Relay != nil:
 		state = relayState(*e.Relay)
 	case e.Registration != nil:

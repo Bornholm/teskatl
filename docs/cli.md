@@ -37,7 +37,7 @@ teskatl relay remove https://relay.example.org
 
 An address is a [relay site](relay.md#site-address) (`https://relay.example.org`, or just `relay.example.org`) or a multiaddr ending in `/p2p/<id>`. `add` reads a new site, prints the addresses it gives, and refuses it if its certificate or its document is invalid. If the site does not answer, `add` warns and writes it anyway, since the machine may be offline.
 
-`add` and `remove` change the relays and the rendezvous servers, because `teskatl-relay` is both at one address. `--relay-only` and `--rendezvous-only` limit the change to one list. Adding an address already present changes nothing and succeeds.
+`add` and `remove` change the relays and the rendezvous servers, because `teskatl-relay` is both at one address. `--relay-only` and `--rendezvous-only` limit the change to one list. A site given to one list only feeds that list: with `--relay-only`, its rendezvous servers are not used. Adding an address already present changes nothing and succeeds.
 
 `remove` takes a full address, or a peer ID to remove every multiaddr of that peer. Remove a relay given by a site with the address of the site. A prefix or suffix of the ID works, from 4 characters, if it matches one peer. Every ID starts with `12D3KooW`, so the last characters are easier to use. If one argument is invalid, unknown or ambiguous, the command writes nothing.
 

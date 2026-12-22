@@ -255,6 +255,14 @@ func TestRelayAddBrokenFileAsksNoSite(t *testing.T) {
 	}
 }
 
+func TestUnusedRelaysAreNamed(t *testing.T) {
+	r := &proto.RemoteStatus{ConfiguredRelays: []string{addrA, addrB}, Relays: []proto.RelayStatus{{Addr: addrA, Connected: true}}}
+	l := newRelayListing("config.json", []string{addrA, addrB}, nil, daemonView{running: true, remote: r}, nil)
+	if l.Pending || l.Relays[0].Unused || !l.Relays[1].Unused || !strings.Contains(l.Relays[1].state(true), "non utilisé") {
+		t.Fatalf("%+v", l)
+	}
+}
+
 func TestOverridesUnknown(t *testing.T) {
 	if _, unknown := daemonOverrides(-1); !unknown {
 		t.Fatal("ligne de commande illisible non signalée")

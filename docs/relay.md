@@ -113,7 +113,7 @@ curl -fsS http://127.0.0.1:4003/.well-known/teskatl.json > /srv/www/.well-known/
 ```
 
 - `version` is 1. Readers ignore fields they do not know, and refuse another version.
-- `relays` and `rendezvous` hold multiaddrs ending in `/p2p/<id>`, 16 at most each. One of the two can be empty.
+- `relays` and `rendezvous` hold multiaddrs ending in `/p2p/<id>`, 16 at most each. One of the two can be empty. A machine uses 4 relays at most, counting every relay in its configuration and a former one it is leaving. It takes them in order, so name the preferred relays first. Several addresses of one relay count once.
 - The document is at most 64 KiB. The content type does not matter.
 - Readers follow up to 3 redirects, to HTTPS only, and check the certificate of every host on the way. A redirect to another host hands it the choice of the relay, just as publishing its addresses would. `teskatl relay list` then shows the URL that answered.
 - Readers skip loopback, link-local and virtual bridge addresses.

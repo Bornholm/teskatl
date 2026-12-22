@@ -1,7 +1,8 @@
 // Copié de github.com/bornholm/tianguis/adapters/libp2p/relay.go (v0.6.2,
 // 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs ; hole
 // punching désactivable (NoHolePunching), métriques Prometheus retirées,
-// limite non donnée réellement sans effet (relayLimit), SetRelays ajouté.
+// limite non donnée réellement sans effet (relayLimit), SetRelays et
+// RelayAddrs ajoutés, AddRelays retiré.
 
 package libp2p
 
@@ -23,7 +24,7 @@ import (
 )
 
 // relaySet est l'ensemble des relais connus : ceux du démarrage, puis ceux
-// des groupes rejoints ensuite (AddRelays), sans redémarrer l'hôte.
+// donnés ensuite (SetRelays), sans redémarrer l'hôte.
 type relaySet struct {
 	mu    sync.Mutex
 	infos []peer.AddrInfo
@@ -116,7 +117,7 @@ func relayOptions(opts Options, set *relaySet) ([]libp2p.Option, error) {
 	}
 	out = append(out,
 		libp2p.EnableAutoRelayWithPeerSource(set.source,
-			autorelay.WithNumRelays(maxReservations),
+			autorelay.WithNumRelays(MaxReservations),
 			autorelay.WithBootDelay(0),
 			autorelay.WithMinInterval(10*time.Second),
 		),
@@ -125,10 +126,10 @@ func relayOptions(opts Options, set *relaySet) ([]libp2p.Option, error) {
 	return out, nil
 }
 
-// maxReservations borne les relais où l'hôte réserve un circuit à la fois :
+// MaxReservations borne les relais où l'hôte réserve un circuit à la fois :
 // assez pour garder l'ancien le temps que les appareils apprennent le
 // nouveau.
-const maxReservations = 4
+const MaxReservations = 4
 
 // SetRelays remplace les relais, sans redémarrer l'hôte. AutoRelay essaie
 // les nouveaux à sa prochaine recherche (10 s). La connexion à un relais
@@ -141,10 +142,17 @@ func (t *Transport) SetRelays(addrs []string) error {
 	return err
 }
 
-// AddRelays ajoute des relais (groupe rejoint après le démarrage) : AutoRelay
-// les essaie à sa prochaine recherche, sans redémarrer l'hôte.
-func (t *Transport) AddRelays(addrs []string) error {
-	return t.relays.add(addrs)
+// RelayAddrs rend les relais utilisés.
+func (t *Transport) RelayAddrs() []string {
+	t.relays.mu.Lock()
+	defer t.relays.mu.Unlock()
+	var out []string
+	for _, i := range t.relays.infos {
+		for _, a := range i.Addrs {
+			out = append(out, a.String()+"/p2p/"+i.ID.String())
+		}
+	}
+	return out
 }
 
 // RelayLimits règle le service de relais.

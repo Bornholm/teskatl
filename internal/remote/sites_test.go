@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/bornholm/teskatl/internal/p2p/libp2p"
 	"github.com/bornholm/teskatl/internal/relayurl"
@@ -286,5 +290,82 @@ func TestPairSearchIsBounded(t *testing.T) {
 	_, err = c.Pair(t.Context(), p.Offer().Code)
 	if d := time.Since(start); !errors.Is(err, client.ErrNotFound) || d > 11*time.Second {
 		t.Fatalf("%v en %s", err, d)
+	}
+}
+
+// Les appareils ne reçoivent que les relais où la machine réserve : quatre
+// pairs au plus, les actuels d'abord, dans l'ordre de la configuration ; les
+// retirés prennent les places qui restent.
+func TestRelaysAreLimitedToReservations(t *testing.T) {
+	addr := func(i int, port int) string {
+		return fmt.Sprintf("/dns4/r%d.example.org/tcp/%d/p2p/%s", i, port, testPeerID(t, i))
+	}
+	site := newRelaySite(t, []string{addr(1, 1), addr(2, 1), addr(3, 1)})
+	n := New(Options{Relays: []string{addr(0, 1), addr(0, 2), site.URL}, Rendezvous: []string{site.URL}})
+	defer n.Close()
+	if err := n.openSites(); err != nil {
+		t.Fatal(err)
+	}
+	refresh := func() {
+		t.Helper()
+		if _, err := n.sites.Refresh(t.Context(), site.URL); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh()
+	want := []string{addr(0, 1), addr(0, 2), addr(1, 1), addr(2, 1), addr(3, 1)}
+	if relays, _ := n.currentRelays(); !slices.Equal(relays, want) {
+		t.Fatalf("%v", relays)
+	}
+	// 4, 5 : un seul retiré tient encore.
+	site.publish([]string{addr(4, 1), addr(5, 1)})
+	refresh()
+	current := []string{addr(0, 1), addr(0, 2), addr(4, 1), addr(5, 1)}
+	if relays, _ := n.currentRelays(); !slices.Equal(relays, current) {
+		t.Fatalf("%v", relays)
+	}
+	if l := n.wantedRelays().relays; !slices.Equal(l, append(slices.Clone(current), addr(1, 1))) {
+		t.Fatalf("%v", l)
+	}
+	// Trop de relais actuels : les premiers, et aucun retiré.
+	site.publish([]string{addr(1, 1), addr(2, 1), addr(3, 1), addr(4, 1), addr(5, 1)})
+	refresh()
+	if relays, _ := n.currentRelays(); !slices.Equal(relays, want) || !slices.Equal(n.wantedRelays().relays, want) {
+		t.Fatalf("%v", relays)
+	}
+}
+
+func testPeerID(t *testing.T, i int) string {
+	t.Helper()
+	seed := make([]byte, 32)
+	seed[0] = byte(i + 1)
+	key, _, err := crypto.GenerateEd25519Key(bytes.NewReader(seed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := peer.IDFromPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id.String()
+}
+
+// Chaque liste de la configuration ne prend d'un site que ce qui la concerne :
+// un site donné comme relais seulement n'ajoute pas de rendez-vous.
+func TestSiteFeedsOnlyItsList(t *testing.T) {
+	site := newRelaySite(t, []string{"/dns4/r.example.org/tcp/1/p2p/" + testPeerID(t, 0)})
+	for _, opts := range []Options{{Relays: []string{site.URL}}, {Rendezvous: []string{site.URL}}} {
+		n := New(opts)
+		if err := n.openSites(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := n.sites.Refresh(t.Context(), site.URL); err != nil {
+			t.Fatal(err)
+		}
+		relays, rendezvous := n.currentRelays()
+		if len(relays) != len(opts.Relays) || len(rendezvous) != len(opts.Rendezvous) {
+			t.Errorf("%v : %v %v", opts, relays, rendezvous)
+		}
+		n.Close()
 	}
 }
