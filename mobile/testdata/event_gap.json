@@ -1,0 +1,14 @@
+{
+  "machine_id": "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+  "session_id": "s-7f3a",
+  "seq": 9,
+  "time": "2026-12-21T09:31:30Z",
+  "event": {
+    "kind": "history_gap",
+    "missing": 6
+  },
+  "gap": {
+    "from_seq": 4,
+    "to_seq": 9
+  }
+}

@@ -10,10 +10,33 @@ export interface Agent {
 }
 
 export interface Content {
-	type: "text" | "image" | "thought" | (string & {});
+	type: "text" | "image" | "thought" | "file" | (string & {});
 	text?: string;
 	data?: string;
 	mime_type?: string;
+	/** Pièce jointe, pour le type file : le démon y met le chemin local du fichier vérifié. */
+	file?: FileInfo;
+}
+
+/** Fichier transféré entre un client et la session. */
+export interface FileInfo {
+	id?: string;
+	/** Nom de base, assaini par le démon. */
+	name?: string;
+	size?: number;
+	mime_type?: string;
+	/** Empreinte SHA-256 en hexadécimal minuscule. */
+	sha256?: string;
+	direction?: "to_agent" | "to_client";
+	state?: "announced" | "in_progress" | "verified" | "refused" | "failed" | "expired";
+	received?: number;
+	caption?: string;
+	session_id?: string;
+	/** Chemin local : fichier vérifié du démon, ou chemin relatif au répertoire de travail dans file_received. */
+	path?: string;
+	code?: string;
+	error?: string;
+	created_at?: string;
 }
 
 export interface Origin {
@@ -33,12 +56,40 @@ export interface ToolCall {
 	name?: string;
 	title?: string;
 	arguments?: unknown;
-	status?: "pending" | "in_progress" | "completed" | "failed";
+	/** pending : en attente d'approbation ; refused : non exécuté faute d'approbation. */
+	status?: "pending" | "in_progress" | "completed" | "failed" | "refused";
 	output?: string;
 	truncated?: boolean;
 }
 
 export type Extra = Record<string, unknown>;
+
+/** Qui a tranché une demande d'approbation. */
+export interface Decider {
+	kind: "local_ui" | "client" | "expiry" | "cancellation";
+	client?: string;
+	command_id?: string;
+}
+
+/** Issue d'une demande d'approbation : définitive. */
+export interface Resolution {
+	outcome: "accepted" | "denied" | "expired" | "cancelled";
+	decided_by: Decider;
+	reason?: string;
+}
+
+/** Demande d'approbation d'un appel d'outil. */
+export interface Approval {
+	id: string;
+	turn_id?: string;
+	tool_call?: ToolCall;
+	/** agent : mécanisme de l'agent ; policy : politique de l'adaptateur. */
+	source: "agent" | "policy";
+	/** Échéance, en RFC 3339. */
+	deadline?: string;
+	resolution?: Resolution;
+	extra?: Extra;
+}
 
 export interface Event {
 	kind: string;
@@ -55,6 +106,10 @@ export interface Event {
 	model?: string;
 	title?: string;
 	missing?: number;
+	/** Fichier reçu, pour file_received. */
+	file?: FileInfo;
+	/** Clé stable de l'entrée de conversation décrite (message, appel d'outil). */
+	key?: string;
 	origin?: Origin;
 	extra?: Extra;
 }
@@ -87,13 +142,26 @@ export interface Hello {
 	model?: string;
 	title?: string;
 	state?: "running";
+	/** Tour en cours, quand state vaut running. */
+	turn_id?: string;
 	link?: Link;
+	/** Flux des messages numérotés de cette instance (reprise, ERR-01). */
+	stream?: string;
 	extra?: Extra;
 }
 
 export interface EventMsg {
 	type: "event";
+	/** Numéro dans le flux de l'adaptateur, à partir de 1. */
+	seq?: number;
 	event: Event;
+}
+
+/** Entrées de la conversation antérieures au raccordement. */
+export interface History {
+	type: "history";
+	seq?: number;
+	events: Event[];
 }
 
 export interface CommandAck {
@@ -102,6 +170,23 @@ export interface CommandAck {
 	status: "accepted" | "rejected";
 	code?: string;
 	message?: string;
+	/** Issue effective d'une demande visée par une décision rejetée. */
+	resolution?: Resolution;
+}
+
+/** Demande d'approbation, numérotée dans le flux. */
+export interface ApprovalRequest {
+	type: "approval_request";
+	seq?: number;
+	approval: Approval;
+}
+
+/** Issue appliquée d'une demande, numérotée dans le flux. */
+export interface ApprovalResult {
+	type: "approval_result";
+	seq?: number;
+	approval_id: string;
+	resolution: Resolution;
 }
 
 export type ByeReason = "closed" | "new" | "resume" | "fork" | "reload";
@@ -112,7 +197,20 @@ export interface Bye {
 	reason: ByeReason;
 }
 
-export type Outgoing = Hello | EventMsg | CommandAck | Bye;
+/** Offre d'un fichier de l'agent aux clients ; le démon répond par file_offer_result. */
+export interface FileOffer {
+	type: "file_offer";
+	offer_id: string;
+	/** Chemin absolu, liens résolus, d'un fichier ordinaire contrôlé par l'adaptateur. */
+	path: string;
+	name?: string;
+	caption?: string;
+	mime_type?: string;
+	size: number;
+	sha256?: string;
+}
+
+export type Outgoing = Hello | EventMsg | History | CommandAck | Bye | ApprovalRequest | ApprovalResult | FileOffer;
 
 // Messages du démon vers l'adaptateur.
 
@@ -121,6 +219,8 @@ export interface Welcome {
 	version: number;
 	session_id?: string;
 	resumed?: boolean;
+	/** Dernier numéro du flux annoncé que le démon a journalisé. */
+	received?: number;
 }
 
 export interface Refused {
@@ -139,13 +239,40 @@ export interface Prompt {
 	extra?: Extra;
 }
 
+/** Décision d'un client sur une demande d'approbation. */
+export interface ApprovalReply {
+	type: "approval_reply";
+	command_id: string;
+	approval_id: string;
+	decision: "accept" | "deny";
+	origin?: Origin;
+}
+
+/** Interruption d'un tour précis. */
+export interface Cancel {
+	type: "cancel";
+	command_id: string;
+	turn_id: string;
+	origin?: Origin;
+}
+
+/** Résultat d'une offre de fichier. */
+export interface FileOfferResult {
+	type: "file_offer_result";
+	offer_id: string;
+	status: "accepted" | "rejected";
+	code?: string;
+	message?: string;
+	file?: FileInfo;
+}
+
 export interface DaemonError {
 	type: "error";
 	code: string;
 	message: string;
 }
 
-export type Incoming = Welcome | Refused | Prompt | DaemonError | { type: string };
+export type Incoming = Welcome | Refused | Prompt | ApprovalReply | Cancel | FileOfferResult | DaemonError | { type: string };
 
 // Codes de rejet utilisés par l'adaptateur.
 export const Codes = {
@@ -153,6 +280,15 @@ export const Codes = {
 	agentRejected: "agent_rejected",
 	notConfirmed: "not_confirmed",
 	unsupportedVersion: "unsupported_version",
+	approvalResolved: "approval_resolved",
+	unknownApproval: "unknown_approval",
+	turnEnded: "turn_ended",
+	fileTooLarge: "file_too_large",
+	pathRefused: "path_refused",
+	notRegularFile: "not_regular_file",
+	unknownFile: "unknown_file",
+	checksumMismatch: "checksum_mismatch",
+	sessionUnavailable: "session_unavailable",
 } as const;
 
 /** Texte d'un contenu, blocs de texte seuls. */

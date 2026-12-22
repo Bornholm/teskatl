@@ -1,0 +1,48 @@
+[
+  {
+    "machine_id": "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+    "id": "s-7f3a",
+    "agent": {
+      "name": "test-agent",
+      "version": "1.2.0"
+    },
+    "capabilities": [
+      "streaming",
+      "steer",
+      "follow_up",
+      "cancel",
+      "approvals"
+    ],
+    "cwd": "/home/dev/projet",
+    "agent_session_id": "a-19",
+    "model": "modele-x",
+    "title": "Refonte",
+    "state": "awaiting_approval",
+    "turn_id": "t-3",
+    "started_at": "2026-12-21T09:30:00Z",
+    "last_activity": "2026-12-21T09:31:30Z",
+    "first_seq": 1,
+    "last_seq": 42,
+    "approvals": [
+      {
+        "id": "ap-1",
+        "turn_id": "t-3",
+        "tool_call": {
+          "id": "call-1",
+          "name": "bash",
+          "arguments": {
+            "command": "rm -rf build"
+          },
+          "status": "pending"
+        },
+        "source": "policy",
+        "deadline": "2026-12-21T09:31:30Z"
+      }
+    ],
+    "extra": {
+      "test-agent": {
+        "thinking": "high"
+      }
+    }
+  }
+]

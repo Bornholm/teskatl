@@ -1,0 +1,25 @@
+{
+  "outcome": "succeeded",
+  "machine": {
+    "id": "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+    "name": "Bureau",
+    "proposed_name": "poste",
+    "addrs": [
+      "/ip4/192.168.1.19/udp/4001/quic-v1/p2p/12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u"
+    ],
+    "relays": [
+      "/dns4/relay.example.org/tcp/4001/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"
+    ],
+    "rendezvous": [],
+    "paired_at": "2026-12-21T09:30:00Z",
+    "last_seen": "2026-12-21T09:31:30Z",
+    "last_sync": "2026-12-21T09:31:30Z",
+    "link": {
+      "state": "relayed",
+      "since": "2026-12-21T09:31:30Z"
+    },
+    "known_sessions": 2,
+    "active_sessions": 1,
+    "pending_approvals": 1
+  }
+}

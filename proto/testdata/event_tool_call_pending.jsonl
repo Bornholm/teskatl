@@ -1,0 +1,1 @@
+{"type":"event","event":{"kind":"tool_call_started","turn_id":"t1","tool_call":{"id":"call-2","name":"bash","arguments":{"command":"ls"},"status":"pending"},"key":"call-2"}}

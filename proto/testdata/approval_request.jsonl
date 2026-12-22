@@ -1,0 +1,1 @@
+{"type":"approval_request","seq":19,"approval":{"id":"ap-7f3a","turn_id":"t1","tool_call":{"id":"call-2","name":"bash","arguments":{"command":"rm -r build"}},"source":"policy","deadline":"2026-12-21T10:05:00Z"}}

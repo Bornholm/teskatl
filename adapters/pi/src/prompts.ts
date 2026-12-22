@@ -14,7 +14,9 @@
 // tranché, mais relie le message à sa commande pour que le client
 // réconcilie.
 
-import { Codes, type CommandAck, type Prompt } from "./protocol.ts";
+import { rm } from "node:fs/promises";
+import { formatSize, inlineImage, type Placed } from "./files.ts";
+import { Codes, type CommandAck, type FileInfo, type Prompt } from "./protocol.ts";
 import type { Translator } from "./translate.ts";
 
 export type PiDeliverAs = "steer" | "followUp";
@@ -24,6 +26,27 @@ export type PiUserContent = string | ({ type: "text"; text: string } | { type: "
 /** Ce que l'adaptateur demande à l'agent. */
 export interface AgentControls {
 	sendUserMessage(content: PiUserContent, options: { deliverAs: PiDeliverAs }): void;
+}
+
+/**
+ * Ce que l'adaptateur fait des pièces jointes : les déposer à portée de
+ * l'agent, dire si l'agent lit les images, les lire, annoncer le dépôt.
+ */
+export interface AttachmentHandler {
+	place(f: FileInfo): Promise<Placed>;
+	/** L'agent lit-il une image passée dans l'instruction ? */
+	imagesAllowed(): boolean;
+	/** Contenu d'un fichier déposé, en base64. */
+	readBase64(abs: string): Promise<string>;
+	/** Annonce un fichier déposé (événement file_received). */
+	received(f: FileInfo): void;
+}
+
+/** Ligne qui cite un fichier déposé dans l'instruction. */
+export function attachmentLine(p: Placed, inline: boolean): string {
+	const what = inline ? "Image jointe" : "Fichier joint";
+	const details = [p.file.mime_type, typeof p.file.size === "number" ? formatSize(p.file.size) : undefined].filter(Boolean).join(", ");
+	return `[${what} : ${p.rel}${details ? ` (${details})` : ""}]`;
 }
 
 interface Pending {
@@ -69,6 +92,7 @@ export class PromptHandler {
 	private readonly translator: Translator;
 	private readonly timeoutMs: number;
 	private readonly log?: (msg: string) => void;
+	private readonly files?: AttachmentHandler;
 
 	constructor(opts: {
 		sendAck: (ack: CommandAck) => void;
@@ -76,24 +100,101 @@ export class PromptHandler {
 		translator: Translator;
 		timeoutMs?: number;
 		log?: (msg: string) => void;
+		files?: AttachmentHandler;
 	}) {
 		this.sendAck = opts.sendAck;
 		this.agent = opts.agent;
 		this.translator = opts.translator;
 		this.timeoutMs = opts.timeoutMs ?? 10_000;
 		this.log = opts.log;
+		this.files = opts.files;
 	}
 
-	/** Injecte une instruction. Ne lève jamais. */
+	/**
+	 * Injecte une instruction. Ne lève jamais. Une instruction qui joint des
+	 * fichiers n'est injectée qu'une fois tous ses fichiers déposés et
+	 * vérifiés (F14-11) : l'injection est alors différée.
+	 */
 	handle(p: Prompt): void {
 		if (!p || typeof p.command_id !== "string" || p.command_id === "") return;
-		const reject = (code: string, message: string) =>
-			this.sendAck({ type: "command_ack", command_id: p.command_id, status: "rejected", code, message });
-		const prepared = toPiContent(p);
-		if (!prepared) {
-			reject(Codes.badRequest, "instruction vide");
+		if ((p.content ?? []).some((c) => c.type === "file")) {
+			void this.handleWithFiles(p);
 			return;
 		}
+		const prepared = toPiContent(p);
+		if (!prepared) {
+			this.reject(p.command_id, Codes.badRequest, "instruction vide");
+			return;
+		}
+		this.inject(p, prepared);
+	}
+
+	private reject(commandId: string, code: string, message: string): void {
+		this.sendAck({ type: "command_ack", command_id: commandId, status: "rejected", code, message });
+	}
+
+	/**
+	 * Dépose les pièces jointes, puis injecte l'instruction qui les cite.
+	 * Une instruction rejetée ne laisse aucune de ses pièces dans la boîte
+	 * de réception : celles déjà déposées sont retirées, l'agent ne doit
+	 * pas tomber sur des fichiers d'une instruction qu'il n'a jamais reçue.
+	 */
+	private async handleWithFiles(p: Prompt): Promise<void> {
+		const placed: Placed[] = [];
+		const discard = async () => {
+			await Promise.all(placed.map((got) => rm(got.abs, { force: true }).catch(() => {})));
+		};
+		try {
+			const files = this.files;
+			if (!files) {
+				this.reject(p.command_id, Codes.agentRejected, "l'adaptateur ne reçoit pas de fichiers");
+				return;
+			}
+			const texts: string[] = [];
+			const lines: string[] = [];
+			const images: { type: "image"; data: string; mimeType: string }[] = [];
+			for (const c of p.content ?? []) {
+				if (c.type === "text" && typeof c.text === "string") {
+					if (c.text.trim() !== "") texts.push(c.text);
+				} else if (c.type === "image" && c.data && c.mime_type) {
+					images.push({ type: "image", data: c.data, mimeType: c.mime_type });
+				} else if (c.type === "file" && c.file) {
+					let got: Placed;
+					try {
+						got = await files.place(c.file);
+					} catch (err) {
+						await discard();
+						this.reject(p.command_id, Codes.agentRejected, `pièce jointe ${c.file.name ?? c.file.id ?? ""} non déposée : ${err instanceof Error ? err.message : String(err)}`);
+						return;
+					}
+					placed.push(got);
+					const inline = inlineImage(got.file) && files.imagesAllowed();
+					if (inline) images.push({ type: "image", data: await files.readBase64(got.abs), mimeType: got.file.mime_type as string });
+					lines.push(attachmentLine(got, inline));
+				}
+			}
+			for (const got of placed) {
+				files.received({
+					id: got.file.id,
+					name: got.file.name,
+					size: got.file.size,
+					mime_type: got.file.mime_type,
+					sha256: got.file.sha256,
+					path: got.rel,
+				});
+			}
+			const text = [...texts, ...lines].join("\n");
+			const content: PiUserContent = images.length > 0 ? [{ type: "text", text }, ...images] : text;
+			this.inject(p, { content, text });
+		} catch (err) {
+			this.log?.(`instruction ${p.command_id} : ${String(err)}`);
+			await discard();
+			this.reject(p.command_id, Codes.agentRejected, err instanceof Error ? err.message : String(err));
+		}
+	}
+
+	private inject(p: Prompt, prepared: { content: PiUserContent; text: string }): void {
+		const reject = (code: string, message: string) => this.reject(p.command_id, code, message);
 		this.translator.expect(p.command_id, prepared.text);
 		const timer = setTimeout(() => this.expire(p.command_id), this.timeoutMs);
 		timer.unref?.();

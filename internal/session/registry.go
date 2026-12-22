@@ -10,6 +10,7 @@ package session
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -27,6 +28,18 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Message }
+
+// ErrorCode rend le code du contrat.
+func (e *Error) ErrorCode() string { return e.Code }
+
+// codeOf rend le code du contrat d'une erreur qui en porte un.
+func codeOf(err error, fallback string) string {
+	var c interface{ ErrorCode() string }
+	if errors.As(err, &c) {
+		return c.ErrorCode()
+	}
+	return fallback
+}
 
 func errorf(code, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
@@ -61,9 +74,18 @@ type Options struct {
 	// MaxTombstones borne le nombre d'identifiants finalisés gardés après
 	// éviction. Par défaut 16 fois MaxCommands.
 	MaxTombstones int
-	Now           func() time.Time
-	NewID         func() string
-	Logger        *slog.Logger
+	// Retention borne la conservation des journaux et des sessions
+	// terminées. Les valeurs nulles prennent les valeurs par défaut.
+	Retention Retention
+	// ReplayPage est le nombre d'événements lus à la fois pendant un rejeu.
+	// Par défaut 256.
+	ReplayPage int
+	// Files donne les pièces jointes des instructions. Sans lui, une
+	// instruction qui joint un fichier est rejetée.
+	Files  FileSource
+	Now    func() time.Time
+	NewID  func() string
+	Logger *slog.Logger
 }
 
 // Registry est le registre des sessions. Il est sûr en accès concurrent.
@@ -76,13 +98,19 @@ type Registry struct {
 	// Teskatl non terminée correspondante.
 	active map[agentKey]string
 	closed bool
+	stop   chan struct{}
+	// purging évite deux purges simultanées.
+	purging sync.Mutex
 }
 
 type agentKey struct{ agent, agentSessionID string }
 
 type entry struct {
-	info     proto.SessionInfo
-	adapter  Adapter
+	info    proto.SessionInfo
+	adapter Adapter
+	// source est la position du flux de l'adaptateur courant : le dernier
+	// message numéroté journalisé.
+	source   Source
 	commands map[string]*command
 	order    []string
 	// tombs garde l'accusé final des commandes évincées, pour l'idempotence.
@@ -91,6 +119,19 @@ type entry struct {
 	subs      map[*Subscription]struct{}
 	timer     *time.Timer
 	timerGen  int
+
+	// running : un tour est en cours, d'après les événements de
+	// l'adaptateur. turn est ce tour ; turnKnown dit si le démon le connaît
+	// (pas après un redémarrage, tant que l'adaptateur ne l'a pas dit).
+	running   bool
+	turn      string
+	turnKnown bool
+	// approvals sont les demandes en attente, dans l'ordre approvalOrder.
+	approvals     map[string]*pendingApproval
+	approvalOrder []string
+	// resolved garde les dernières issues, pour les décisions tardives.
+	resolved      map[string]proto.Resolution
+	resolvedOrder []string
 }
 
 // New crée un registre et y recharge les sessions du stockage. Une session
@@ -124,27 +165,62 @@ func New(opts Options) (*Registry, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	r := &Registry{opts: opts, sessions: map[string]*entry{}, active: map[agentKey]string{}}
-	infos, err := opts.Store.LoadSessions()
+	if opts.ReplayPage <= 0 {
+		opts.ReplayPage = 256
+	}
+	opts.Retention.defaults()
+	r := &Registry{opts: opts, sessions: map[string]*entry{}, active: map[agentKey]string{}, stop: make(chan struct{})}
+	stored, err := opts.Store.LoadSessions()
 	if err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, info := range infos {
-		e := newEntry(info)
-		r.sessions[info.ID] = e
-		if info.State != proto.StateEnded {
-			r.active[agentKey{info.Agent.Name, info.AgentSessionID}] = info.ID
+	for _, st := range stored {
+		e := newEntry(st.Info)
+		e.source = st.Source
+		r.sessions[st.Info.ID] = e
+		r.loadCommands(e, st.Commands)
+		if st.Info.State != proto.StateEnded {
+			// La session survit au redémarrage, indisponible jusqu'au retour
+			// de son adaptateur (F01-08, F06-09).
+			r.active[agentKey{st.Info.Agent.Name, st.Info.AgentSessionID}] = st.Info.ID
 			r.setState(e, proto.StateUnavailable)
 			r.armTimer(e)
 		}
+	}
+	if opts.Retention.Interval > 0 {
+		go r.retentionLoop()
 	}
 	return r, nil
 }
 
 func newEntry(info proto.SessionInfo) *entry {
-	return &entry{info: info, commands: map[string]*command{}, tombs: map[string]proto.CommandAck{}, subs: map[*Subscription]struct{}{}}
+	e := &entry{
+		info: info, commands: map[string]*command{}, tombs: map[string]proto.CommandAck{}, subs: map[*Subscription]struct{}{},
+		approvals: map[string]*pendingApproval{}, resolved: map[string]proto.Resolution{},
+	}
+	// Les demandes en attente survivent au redémarrage du démon : leur
+	// adaptateur les maintient et revient sur le même flux.
+	for _, ap := range info.Approvals {
+		if _, dup := e.approvals[ap.ID]; dup || ap.ID == "" {
+			continue
+		}
+		e.approvals[ap.ID] = &pendingApproval{approval: ap}
+		e.approvalOrder = append(e.approvalOrder, ap.ID)
+	}
+	e.syncApprovals()
+	return e
+}
+
+// setTurn note le tour en cours. Un tour en cours sans identifiant reste
+// inconnu du démon : l'adaptateur tranche alors les interruptions.
+func (e *entry) setTurn(running bool, turn string) {
+	if !running {
+		turn = ""
+	}
+	e.running, e.turn, e.turnKnown = running, turn, !running || turn != ""
+	e.info.TurnID = turn
 }
 
 func newID() string {
@@ -153,10 +229,13 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// Close arrête les minuteries et coupe les abonnés.
+// Close arrête les minuteries, la purge et les abonnés. Le stockage reste
+// ouvert : il appartient à l'appelant.
 func (r *Registry) Close() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	if !r.closed {
+		close(r.stop)
+	}
 	r.closed = true
 	for _, e := range r.sessions {
 		if e.timer != nil {
@@ -166,20 +245,41 @@ func (r *Registry) Close() {
 			r.dropSub(e, s, nil)
 		}
 	}
+	r.mu.Unlock()
+	// Une purge en cours se termine avant que l'appelant ferme le stockage.
+	r.purging.Lock()
+	r.purging.Unlock()
+}
+
+// Opened décrit le raccordement d'un adaptateur à sa session.
+type Opened struct {
+	Info proto.SessionInfo
+	// Resumed : la session existait déjà et l'adaptateur s'y rattache.
+	Resumed bool
+	// Received est le dernier numéro journalisé du flux annoncé, 0 si le
+	// démon ne connaît pas ce flux.
+	Received uint64
 }
 
 // Open enregistre la session annoncée par un adaptateur, ou l'y rattache si
 // elle existe et n'est pas terminée (reconnexion, rechargement). Resumed
 // vaut alors vrai.
 func (r *Registry) Open(h proto.Hello, a Adapter) (info proto.SessionInfo, resumed bool, err error) {
+	o, err := r.Attach(h, a)
+	return o.Info, o.Resumed, err
+}
+
+// Attach est Open, avec la position du flux de l'adaptateur.
+func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
+	var info proto.SessionInfo
 	if strings.TrimSpace(h.Agent.Name) == "" {
-		return info, false, errorf(proto.CodeBadRequest, "annonce sans nom d'agent")
+		return o, errorf(proto.CodeBadRequest, "annonce sans nom d'agent")
 	}
 	if strings.TrimSpace(h.AgentSessionID) == "" {
-		return info, false, errorf(proto.CodeBadRequest, "annonce sans identifiant de session de l'agent")
+		return o, errorf(proto.CodeBadRequest, "annonce sans identifiant de session de l'agent")
 	}
 	if strings.TrimSpace(h.Cwd) == "" {
-		return info, false, errorf(proto.CodeBadRequest, "annonce sans répertoire de travail")
+		return o, errorf(proto.CodeBadRequest, "annonce sans répertoire de travail")
 	}
 	initial := proto.StateIdle
 	if h.State == proto.StateRunning {
@@ -192,7 +292,7 @@ func (r *Registry) Open(h proto.Hello, a Adapter) (info proto.SessionInfo, resum
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
-		return info, false, errorf(proto.CodeInternal, "registre fermé")
+		return o, errorf(proto.CodeInternal, "registre fermé")
 	}
 	now := r.opts.Now()
 
@@ -211,6 +311,11 @@ func (r *Registry) Open(h proto.Hello, a Adapter) (info proto.SessionInfo, resum
 			e.timer.Stop()
 			e.timer = nil
 		}
+		if h.Stream == "" || h.Stream != e.source.Stream {
+			// Une autre instance de l'adaptateur : elle ne maintient pas
+			// les demandes de la précédente, devenues sans objet.
+			failed = append(failed, r.cancelApprovals(e, "l'adaptateur a été relancé et ne maintient plus la demande")...)
+		}
 		e.info.Agent = h.Agent
 		e.info.Capabilities = normCaps(h.Capabilities)
 		e.info.Cwd = h.Cwd
@@ -224,9 +329,12 @@ func (r *Registry) Open(h proto.Hello, a Adapter) (info proto.SessionInfo, resum
 			e.info.Extra = h.Extra
 		}
 		e.info.LastActivity = now
+		received := r.useStream(e, h.Stream)
 		r.save(e)
-		r.setState(e, initial)
-		return e.info, true, nil
+		e.setTurn(initial == proto.StateRunning, h.TurnID)
+		r.save(e)
+		r.refreshState(e)
+		return Opened{Info: e.info, Resumed: true, Received: received}, nil
 	}
 
 	info = proto.SessionInfo{
@@ -246,17 +354,46 @@ func (r *Registry) Open(h proto.Hello, a Adapter) (info proto.SessionInfo, resum
 		l := *h.Link
 		l.SessionID = r.findByAgentSession(h.Agent.Name, l.AgentSessionID)
 		info.Link = &l
+	} else if prev := r.findByAgentSession(h.Agent.Name, h.AgentSessionID); prev != "" {
+		// La conversation a déjà été suivie sous une session terminée :
+		// l'agent la reprend (relancé sur la même conversation), même sans
+		// le dire (F05-09).
+		//
+		// Limite : le lien n'existe que tant que la session précédente est
+		// conservée. Une fois effacée par la rétention (EndedTTL), aucune
+		// trace n'en reste et la nouvelle session n'a pas de lien. Garder
+		// une pierre tombale par conversation pour un lien vers une session
+		// qu'on ne peut plus ouvrir n'apporterait rien au client.
+		info.Link = &proto.Link{Relation: proto.RelationResumes, AgentSessionID: h.AgentSessionID, SessionID: prev}
 	}
 	e := newEntry(info)
 	r.sessions[info.ID] = e
 	r.active[key] = info.ID
 	e.adapter = a
+	e.setTurn(initial == proto.StateRunning, h.TurnID)
 	r.save(e)
-	r.append(e, proto.Event{Kind: proto.EventStateChanged, State: initial, Origin: &proto.Origin{Kind: proto.OriginDaemon}})
+	r.useStream(e, h.Stream)
+	r.append(e, proto.Event{Kind: proto.EventStateChanged, State: initial, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)
 	if info.Link != nil {
-		r.append(e, proto.Event{Kind: proto.EventSessionLinked, Link: info.Link, Origin: &proto.Origin{Kind: proto.OriginDaemon}})
+		r.append(e, proto.Event{Kind: proto.EventSessionLinked, Link: info.Link, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)
 	}
-	return e.info, false, nil
+	return Opened{Info: e.info}, nil
+}
+
+// useStream adopte le flux annoncé par l'adaptateur et rend le dernier
+// numéro journalisé de ce flux. Un flux nouveau repart de zéro.
+func (r *Registry) useStream(e *entry, stream string) uint64 {
+	if stream != "" && e.source.Stream == stream {
+		return e.source.Seq
+	}
+	if e.source == (Source{Stream: stream}) {
+		return 0
+	}
+	e.source = Source{Stream: stream}
+	if err := r.opts.Store.SetSource(e.info.ID, e.source); err != nil {
+		r.opts.Logger.Error("enregistrement du flux impossible", "session", e.info.ID, "err", err)
+	}
+	return 0
 }
 
 func (r *Registry) uniqueID() string {
@@ -300,33 +437,106 @@ func normCaps(caps []string) []string {
 	return out
 }
 
-// reservedKinds sont les événements que seul le démon émet.
+// reservedKinds sont les événements que seul le démon émet. Les demandes
+// d'approbation et leurs issues ont leurs propres messages, que le démon
+// journalise lui-même.
 var reservedKinds = map[string]bool{
-	proto.EventStateChanged:  true,
-	proto.EventSessionEnded:  true,
-	proto.EventSessionLinked: true,
+	proto.EventStateChanged:      true,
+	proto.EventSessionEnded:      true,
+	proto.EventSessionLinked:     true,
+	proto.EventApprovalRequested: true,
+	proto.EventApprovalResolved:  true,
+	proto.EventFileOffered:       true,
 }
 
-// Publish journalise un événement envoyé par l'adaptateur de la session.
-func (r *Registry) Publish(sessionID string, a Adapter, ev proto.Event) error {
+// checkEvent rend une erreur pour un événement qu'un adaptateur ne peut pas
+// journaliser.
+func checkEvent(ev proto.Event) error {
 	if ev.Kind == "" {
 		return errorf(proto.CodeBadRequest, "événement sans type")
 	}
 	if reservedKinds[ev.Kind] {
 		return errorf(proto.CodeBadRequest, "l'événement %s est réservé au démon", ev.Kind)
 	}
+	return nil
+}
+
+// Publish journalise un événement envoyé par l'adaptateur de la session.
+func (r *Registry) Publish(sessionID string, a Adapter, ev proto.Event) error {
+	return r.PublishSeq(sessionID, a, ev, 0)
+}
+
+// numbered rend la position d'un message numéroté du flux de l'adaptateur,
+// nil pour un message sans numéro, et dup pour un numéro déjà journalisé.
+//
+// Invariant du contrat : dans un flux (Hello.Stream), un numéro ne désigne
+// qu'un seul contenu. Un message qui revient avec un numéro déjà journalisé
+// est un renvoi à l'identique et il est ignoré en bloc, sans examen. Un
+// adaptateur qui réutiliserait un numéro pour un autre contenu le perdrait
+// sans signal : il doit changer de flux (useStream repart alors de zéro).
+func (e *entry) numbered(seq uint64) (src *Source, dup bool) {
+	if seq == 0 || e.source.Stream == "" {
+		return nil, false
+	}
+	if seq <= e.source.Seq {
+		return nil, true
+	}
+	return &Source{Stream: e.source.Stream, Seq: seq}, false
+}
+
+// traceDup trace un message dont le numéro est déjà journalisé. Un renvoi
+// à l'identique est ignoré à juste titre ; mais l'adaptateur ne renvoie que
+// ce qui suit Welcome.Received, et un numéro qui revient peut trahir un
+// adaptateur qui réutilise un numéro pour un autre contenu, contenu alors
+// perdu sans signal. La trace le rend visible.
+func (r *Registry) traceDup(e *entry, seq uint64) {
+	r.opts.Logger.Info("message d'adaptateur ignoré : numéro déjà journalisé dans le flux",
+		"session", e.info.ID, "stream", e.source.Stream, "seq", seq, "received", e.source.Seq)
+}
+
+// skip avance la position du flux sans rien journaliser.
+func (r *Registry) skip(e *entry, src *Source) {
+	if src == nil {
+		return
+	}
+	e.source = *src
+	if err := r.opts.Store.SetSource(e.info.ID, e.source); err != nil {
+		r.opts.Logger.Error("enregistrement du flux impossible", "session", e.info.ID, "err", err)
+	}
+}
+
+// PublishSeq journalise un événement numéroté seq dans le flux de
+// l'adaptateur (0 : sans numéro). Un numéro déjà journalisé est ignoré
+// sans erreur : c'est un renvoi après reconnexion.
+func (r *Registry) PublishSeq(sessionID string, a Adapter, ev proto.Event, seq uint64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, err := r.current(sessionID, a)
 	if err != nil {
 		return err
 	}
-	r.append(e, ev)
+	src, dup := e.numbered(seq)
+	if dup {
+		r.traceDup(e, seq)
+		return nil
+	}
+	if err := checkEvent(ev); err != nil {
+		// Le message est consommé : il ne sera pas renvoyé.
+		r.skip(e, src)
+		return err
+	}
+	if _, err := r.append(e, ev, src); err != nil {
+		return errorf(proto.CodeInternal, "journalisation impossible : %v", err)
+	}
 	switch ev.Kind {
 	case proto.EventTurnStarted:
-		r.setState(e, proto.StateRunning)
+		e.setTurn(true, ev.TurnID)
+		r.refreshState(e)
+		r.save(e)
 	case proto.EventTurnEnded:
-		r.setState(e, proto.StateIdle)
+		e.setTurn(false, "")
+		r.refreshState(e)
+		r.save(e)
 	case proto.EventSessionUpdated:
 		if ev.Model != "" {
 			e.info.Model = ev.Model
@@ -337,6 +547,81 @@ func (r *Registry) Publish(sessionID string, a Adapter, ev proto.Event) error {
 		r.save(e)
 	}
 	return nil
+}
+
+// History importe des événements antérieurs au raccordement, numérotés seq
+// dans le flux de l'adaptateur. Un événement dont le couple (type, clé) est
+// déjà journalisé est ignoré (F12-06) ; les événements d'historique ne
+// changent pas l'état de la session. Rend le nombre d'événements importés.
+//
+// Un événement d'historique sans clé est refusé : l'historique est renvoyé
+// à chaque raccordement et seule la clé évite de le journaliser à nouveau.
+// Les autres événements du message sont importés ; l'erreur rendue signale
+// le refus.
+func (r *Registry) History(sessionID string, a Adapter, events []proto.Event, seq uint64) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, err := r.current(sessionID, a)
+	if err != nil {
+		return 0, err
+	}
+	src, dup := e.numbered(seq)
+	if dup {
+		r.traceDup(e, seq)
+		return 0, nil
+	}
+	var bad error
+	var valid []proto.Event
+	var keys []EventKey
+	keyless := 0
+	for _, ev := range events {
+		if err := checkEvent(ev); err != nil {
+			bad = err
+			continue
+		}
+		if ev.Key == "" {
+			keyless++
+			continue
+		}
+		valid = append(valid, ev)
+		keys = append(keys, EventKey{ev.Kind, ev.Key})
+	}
+	if keyless > 0 {
+		bad = errorf(proto.CodeBadRequest, "%d événements d'historique sans clé ignorés : chaque événement d'historique doit porter une clé", keyless)
+	}
+	// Une seule lecture des clés pour tout le message.
+	var known []bool
+	if len(keys) > 0 {
+		if known, err = r.opts.Store.HasKeys(e.info.ID, keys); err != nil {
+			return 0, errorf(proto.CodeInternal, "lecture du journal impossible : %v", err)
+		}
+	}
+	var keep []proto.Event
+	seen := map[EventKey]bool{}
+	for i, ev := range valid {
+		// Un même couple répété dans le message n'est importé qu'une fois.
+		if known[i] || seen[keys[i]] {
+			continue
+		}
+		seen[keys[i]] = true
+		keep = append(keep, ev)
+	}
+	for i, ev := range keep {
+		// La position du flux accompagne le dernier événement : un arrêt
+		// au milieu fait renvoyer tout le message, et les clés évitent les
+		// doublons.
+		var s *Source
+		if i == len(keep)-1 {
+			s = src
+		}
+		if _, err := r.append(e, ev, s); err != nil {
+			return i, errorf(proto.CodeInternal, "journalisation impossible : %v", err)
+		}
+	}
+	if len(keep) == 0 {
+		r.skip(e, src)
+	}
+	return len(keep), bad
 }
 
 // current rend la session si a en est l'adaptateur actuel.
@@ -394,6 +679,7 @@ func (r *Registry) end(e *entry, reason string) []*command {
 	if e.info.State == proto.StateEnded {
 		return failed
 	}
+	failed = append(failed, r.cancelApprovals(e, "la session s'est terminée")...)
 	if reason == "" {
 		reason = proto.EndClosed
 	}
@@ -407,7 +693,7 @@ func (r *Registry) end(e *entry, reason string) []*command {
 		delete(r.active, key)
 	}
 	e.info.EndReason = reason
-	r.append(e, proto.Event{Kind: proto.EventSessionEnded, Reason: reason, Origin: &proto.Origin{Kind: proto.OriginDaemon}})
+	r.append(e, proto.Event{Kind: proto.EventSessionEnded, Reason: reason, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)
 	r.setState(e, proto.StateEnded)
 	return failed
 }
@@ -438,23 +724,28 @@ func (r *Registry) setState(e *entry, state string) {
 		return
 	}
 	e.info.State = state
-	r.append(e, proto.Event{Kind: proto.EventStateChanged, State: state, Origin: &proto.Origin{Kind: proto.OriginDaemon}})
+	r.append(e, proto.Event{Kind: proto.EventStateChanged, State: state, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)
+	r.save(e)
 }
 
-// append journalise un événement et le diffuse aux abonnés.
-func (r *Registry) append(e *entry, ev proto.Event) {
+// append journalise un événement et le diffuse aux abonnés. Les bornes du
+// journal et la dernière activité ne sont pas enregistrées à chaque
+// événement : le stockage les recalcule au démarrage.
+func (r *Registry) append(e *entry, ev proto.Event, src *Source) (proto.Record, error) {
 	now := r.opts.Now()
-	rec, err := r.opts.Store.Append(e.info.ID, now, ev)
+	rec, err := r.opts.Store.Append(e.info.ID, now, ev, src)
 	if err != nil {
 		r.opts.Logger.Error("journalisation impossible", "session", e.info.ID, "err", err)
-		return
+		return rec, err
 	}
-	if e.info.FirstSeq == 0 {
+	if src != nil {
+		e.source = *src
+	}
+	if e.info.FirstSeq == 0 || e.info.FirstSeq > rec.Seq {
 		e.info.FirstSeq = rec.Seq
 	}
 	e.info.LastSeq = rec.Seq
 	e.info.LastActivity = now
-	r.save(e)
 	for s := range e.subs {
 		select {
 		case s.c <- rec:
@@ -462,6 +753,7 @@ func (r *Registry) append(e *entry, ev proto.Event) {
 			r.dropSub(e, s, errorf(proto.CodeLagging, "abonné trop lent, réabonnement nécessaire depuis %d", rec.Seq-1))
 		}
 	}
+	return rec, nil
 }
 
 func (r *Registry) save(e *entry) {

@@ -112,12 +112,16 @@ type Link struct {
 
 // Content est un bloc de contenu d'un message ou d'une instruction.
 type Content struct {
-	// Type vaut "text", "image" ou "thought". Un lecteur ignore un type
-	// qu'il ne connaît pas.
+	// Type vaut "text", "image", "thought" ou "file". Un lecteur ignore un
+	// type qu'il ne connaît pas.
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
 	Data     string `json:"data,omitempty"` // base64 pour une image
 	MimeType string `json:"mime_type,omitempty"`
+	// File désigne une pièce jointe, pour le type "file". Un client n'y met
+	// que l'identifiant d'un fichier vérifié ; le démon la complète pour
+	// l'adaptateur, chemin local compris.
+	File *FileInfo `json:"file,omitempty"`
 }
 
 // Types de blocs de contenu.
@@ -125,6 +129,74 @@ const (
 	ContentText    = "text"
 	ContentImage   = "image"
 	ContentThought = "thought"
+	ContentFile    = "file"
+)
+
+// FileInfo décrit un fichier transféré entre un client et une session, dans
+// un sens ou dans l'autre (voir 13.9). Seuls les champs utiles au message
+// qui le porte sont remplis.
+type FileInfo struct {
+	// ID identifie le transfert sur la machine. Le démon le tire au hasard ;
+	// il ne sert jamais de nom de fichier hors du démon.
+	ID string `json:"id,omitempty"`
+	// Name est le nom de base du fichier, assaini par le démon : ni
+	// séparateur, ni "..", ni caractère nul ou de contrôle.
+	Name string `json:"name,omitempty"`
+	// Size est la taille en octets, annoncée par l'émetteur.
+	Size     int64  `json:"size,omitempty"`
+	MimeType string `json:"mime_type,omitempty"`
+	// SHA256 est l'empreinte du contenu, en hexadécimal minuscule,
+	// calculée par l'émetteur et vérifiée par le destinataire.
+	SHA256 string `json:"sha256,omitempty"`
+	// Direction vaut "to_agent" (du client vers l'agent) ou "to_client"
+	// (de l'agent ou de la machine vers les clients).
+	Direction string `json:"direction,omitempty"`
+	// State vaut "announced", "in_progress", "verified", "refused",
+	// "failed" ou "expired".
+	State string `json:"state,omitempty"`
+	// Received compte les octets reçus et écrits sans trou : le point de
+	// reprise d'un envoi interrompu.
+	Received int64 `json:"received,omitempty"`
+	// Caption est la légende d'un fichier offert.
+	Caption   string `json:"caption,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	// Path est un chemin local. Du démon vers l'adaptateur : le fichier
+	// vérifié, à copier. Dans un événement file_received : l'emplacement
+	// du fichier, relatif au répertoire de travail de la session.
+	Path string `json:"path,omitempty"`
+	// Code et Error disent pourquoi un fichier est refusé ou a échoué.
+	Code      string     `json:"code,omitempty"`
+	Error     string     `json:"error,omitempty"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+}
+
+// Sens d'un transfert.
+const (
+	// DirectionToAgent : un client envoie le fichier à la session.
+	DirectionToAgent = "to_agent"
+	// DirectionToClient : l'agent, ou la machine, offre le fichier aux
+	// clients.
+	DirectionToClient = "to_client"
+)
+
+// États d'un transfert (voir 10.5).
+const (
+	// FileAnnounced : le fichier est annoncé, aucun octet n'est reçu.
+	FileAnnounced = "announced"
+	// FileInProgress : des morceaux sont reçus ; l'envoi peut reprendre à
+	// Received après une coupure.
+	FileInProgress = "in_progress"
+	// FileVerified : taille et empreinte correspondent, le fichier est
+	// disponible.
+	FileVerified = "verified"
+	// FileRefused : le fichier est refusé avant tout transfert (taille,
+	// quota, espace disque, chemin).
+	FileRefused = "refused"
+	// FileFailed : le transfert a échoué (empreinte ou taille fausse) ; le
+	// contenu reçu est supprimé.
+	FileFailed = "failed"
+	// FileExpired : le fichier n'est plus conservé.
+	FileExpired = "expired"
 )
 
 // TextContent construit un contenu fait d'un seul bloc de texte.
@@ -185,6 +257,78 @@ const (
 	ToolInProgress = "in_progress"
 	ToolCompleted  = "completed"
 	ToolFailed     = "failed"
+	// ToolRefused : l'appel n'a pas été exécuté, faute d'approbation
+	// (refus, expiration ou annulation de la demande). Absent d'ACP, qui
+	// n'a que failed ; le modèle commun le distingue (F10-07).
+	ToolRefused = "refused"
+)
+
+// Approval est une demande d'approbation d'un appel d'outil (voir 13.7).
+type Approval struct {
+	// ID est unique sur la machine : l'adaptateur le tire au hasard.
+	ID     string `json:"id"`
+	TurnID string `json:"turn_id,omitempty"`
+	// ToolCall décrit l'appel visé : identifiant, nom, arguments.
+	ToolCall *ToolCall `json:"tool_call,omitempty"`
+	// Source vaut "agent" (mécanisme d'approbation de l'agent) ou "policy"
+	// (politique de l'adaptateur, pour un agent qui n'en a pas).
+	Source string `json:"source"`
+	// Deadline est l'échéance, si une expiration est configurée. À
+	// l'échéance, l'adaptateur refuse l'appel (RG-023).
+	Deadline *time.Time `json:"deadline,omitempty"`
+	// Resolution est l'issue de la demande, une fois tranchée.
+	Resolution *Resolution `json:"resolution,omitempty"`
+	Extra      Extra       `json:"extra,omitempty"`
+}
+
+// Sources d'une demande d'approbation.
+const (
+	ApprovalSourceAgent  = "agent"
+	ApprovalSourcePolicy = "policy"
+)
+
+// Décisions d'un client.
+const (
+	DecisionAccept = "accept"
+	DecisionDeny   = "deny"
+)
+
+// Resolution est l'issue d'une demande d'approbation (voir 10.4). Une issue
+// est définitive.
+type Resolution struct {
+	// Outcome vaut "accepted", "denied", "expired" ou "cancelled".
+	Outcome   string  `json:"outcome"`
+	DecidedBy Decider `json:"decided_by"`
+	// Reason précise une annulation, en clair.
+	Reason string `json:"reason,omitempty"`
+}
+
+// Issues d'une demande d'approbation. Seule "accepted" autorise l'appel.
+const (
+	OutcomeAccepted  = "accepted"
+	OutcomeDenied    = "denied"
+	OutcomeExpired   = "expired"
+	OutcomeCancelled = "cancelled"
+)
+
+// Decider dit qui a tranché une demande.
+type Decider struct {
+	// Kind vaut "local_ui" (interface locale de l'agent), "client" (un
+	// client Teskatl), "expiry" (échéance dépassée) ou "cancellation"
+	// (demande devenue sans objet : tour interrompu, session close).
+	Kind string `json:"kind"`
+	// Client nomme le client qui a décidé.
+	Client string `json:"client,omitempty"`
+	// CommandID est la commande du client qui a décidé.
+	CommandID string `json:"command_id,omitempty"`
+}
+
+// Décideurs possibles.
+const (
+	DeciderLocalUI      = "local_ui"
+	DeciderClient       = "client"
+	DeciderExpiry       = "expiry"
+	DeciderCancellation = "cancellation"
 )
 
 // ToolCall décrit un appel d'outil, ou la partie qui en change.
@@ -223,9 +367,23 @@ const (
 	EventToolCallUpdated = "tool_call_updated"
 	EventToolCallEnded   = "tool_call_ended"
 
+	// Approbation, émis par le démon à réception d'un approval_request et
+	// d'un approval_result de l'adaptateur. La clé de l'événement est
+	// l'identifiant de la demande.
+	EventApprovalRequested = "approval_requested"
+	EventApprovalResolved  = "approval_resolved"
+
 	// Journal : des événements manquent, par exemple pendant une coupure
 	// entre l'adaptateur et le démon.
 	EventHistoryGap = "history_gap"
+
+	// Fichier. file_offered est émis par le démon quand un fichier de
+	// l'agent (ou de la machine) est vérifié et disponible pour les
+	// clients ; sa clé est l'identifiant du fichier. file_received est émis
+	// par l'adaptateur quand un fichier venu d'un client est déposé à
+	// portée de l'agent.
+	EventFileOffered  = "file_offered"
+	EventFileReceived = "file_received"
 )
 
 // Event est un événement du modèle commun. Seuls les champs utiles à son
@@ -251,6 +409,10 @@ type Event struct {
 	Error string `json:"error,omitempty"`
 
 	ToolCall *ToolCall `json:"tool_call,omitempty"`
+	// Approval d'une demande d'approbation, avec son issue une fois résolue.
+	Approval *Approval `json:"approval,omitempty"`
+	// File d'un fichier offert ou reçu.
+	File *FileInfo `json:"file,omitempty"`
 
 	// State d'une session, pour state_changed.
 	State string `json:"state,omitempty"`
@@ -263,6 +425,16 @@ type Event struct {
 	Title string `json:"title,omitempty"`
 	// Missing compte les événements perdus, pour history_gap (0 si inconnu).
 	Missing int `json:"missing,omitempty"`
+
+	// Key identifie de façon stable, pour l'adaptateur, l'entrée de la
+	// conversation que l'événement décrit : un message, un appel d'outil.
+	// Les événements d'une même entrée partagent la clé. Le démon retient
+	// les couples (type, clé) journalisés dans une session et n'importe pas
+	// deux fois un événement d'historique (F12-06). Obligatoire dans un
+	// "history" (un événement sans clé y est refusé) ; facultative dans un
+	// "event", où elle doit valoir celle que l'historique donnera à la même
+	// entrée.
+	Key string `json:"key,omitempty"`
 
 	Origin *Origin `json:"origin,omitempty"`
 	Extra  Extra   `json:"extra,omitempty"`
@@ -278,22 +450,30 @@ type Record struct {
 
 // SessionInfo décrit une session vue par le démon.
 type SessionInfo struct {
-	ID             string    `json:"id"`
-	Agent          Agent     `json:"agent"`
-	Capabilities   []string  `json:"capabilities"`
-	Cwd            string    `json:"cwd"`
-	AgentSessionID string    `json:"agent_session_id,omitempty"`
-	Model          string    `json:"model,omitempty"`
-	Title          string    `json:"title,omitempty"`
-	State          string    `json:"state"`
-	Link           *Link     `json:"link,omitempty"`
-	EndReason      string    `json:"end_reason,omitempty"`
-	StartedAt      time.Time `json:"started_at"`
-	LastActivity   time.Time `json:"last_activity"`
-	// FirstSeq et LastSeq bornent le journal conservé.
+	ID             string   `json:"id"`
+	Agent          Agent    `json:"agent"`
+	Capabilities   []string `json:"capabilities"`
+	Cwd            string   `json:"cwd"`
+	AgentSessionID string   `json:"agent_session_id,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	Title          string   `json:"title,omitempty"`
+	State          string   `json:"state"`
+	// TurnID est le tour en cours, quand le démon le connaît : la cible
+	// d'une interruption.
+	TurnID       string    `json:"turn_id,omitempty"`
+	Link         *Link     `json:"link,omitempty"`
+	EndReason    string    `json:"end_reason,omitempty"`
+	StartedAt    time.Time `json:"started_at"`
+	LastActivity time.Time `json:"last_activity"`
+	// FirstSeq et LastSeq bornent le journal conservé : premier numéro
+	// conservé et dernier numéro attribué. Un journal entièrement purgé a
+	// FirstSeq = LastSeq + 1 ; les numéros ne repartent jamais de zéro.
 	FirstSeq uint64 `json:"first_seq"`
 	LastSeq  uint64 `json:"last_seq"`
-	Extra    Extra  `json:"extra,omitempty"`
+	// Approvals sont les demandes d'approbation en attente, dans l'ordre de
+	// leur arrivée : un client qui se (re)connecte les retrouve (F11-18).
+	Approvals []Approval `json:"approvals,omitempty"`
+	Extra     Extra      `json:"extra,omitempty"`
 }
 
 // HasCapability indique si la session déclare la capacité.
@@ -345,5 +525,43 @@ const (
 	// CodeCommandTimeout : l'adaptateur n'a pas accusé la commande à temps.
 	// Résultat inconnu, comme not_confirmed.
 	CodeCommandTimeout = "command_timeout"
-	CodeInternal       = "internal"
+	// CodeApprovalResolved : la demande d'approbation est déjà tranchée ;
+	// l'accusé porte l'issue effective (ERR-04, ERR-05).
+	CodeApprovalResolved = "approval_resolved"
+	// CodeUnknownApproval : aucune demande de ce nom dans la session.
+	CodeUnknownApproval = "unknown_approval"
+	// CodeTurnEnded : le tour visé par une interruption est terminé ; rien
+	// n'a été interrompu (ERR-06).
+	CodeTurnEnded = "turn_ended"
+	// CodeCursorExpired : la purge du journal a rattrapé un rejeu en cours.
+	// Le client se réabonne avec son curseur et reçoit la lacune.
+	CodeCursorExpired = "cursor_expired"
+	CodeInternal      = "internal"
+
+	// Fichiers (F14-14, ERR-11, ERR-12).
+	//
+	// CodeFileTooLarge : le fichier dépasse la taille maximale de la machine.
+	CodeFileTooLarge = "file_too_large"
+	// CodeQuotaExceeded : le stockage des fichiers de la machine est plein.
+	CodeQuotaExceeded = "quota_exceeded"
+	// CodeNoSpace : l'espace disque manque pour recevoir le fichier.
+	CodeNoSpace = "no_space"
+	// CodeChecksumMismatch : l'empreinte du contenu reçu diffère de
+	// l'empreinte annoncée ; le contenu est supprimé.
+	CodeChecksumMismatch = "checksum_mismatch"
+	// CodeSizeMismatch : le contenu dépasse ou n'atteint pas la taille
+	// annoncée.
+	CodeSizeMismatch = "size_mismatch"
+	// CodeBadOffset : un morceau ne suit pas les octets déjà reçus ; le
+	// client reprend à FileInfo.Received.
+	CodeBadOffset = "bad_offset"
+	// CodeUnknownFile : aucun fichier de ce nom, ou plus conservé.
+	CodeUnknownFile = "unknown_file"
+	// CodeFileUnavailable : le fichier existe mais n'est pas vérifié, ou
+	// ne peut pas servir ici (autre session, autre sens).
+	CodeFileUnavailable = "file_unavailable"
+	// CodePathRefused : le chemin offert sort du périmètre autorisé.
+	CodePathRefused = "path_refused"
+	// CodeNotRegularFile : le chemin offert n'est pas un fichier ordinaire.
+	CodeNotRegularFile = "not_regular_file"
 )

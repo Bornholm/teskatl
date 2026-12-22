@@ -6,8 +6,18 @@ import (
 	"io"
 	"strings"
 
+	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/proto"
 )
+
+// shortFileID rend un préfixe d'identifiant de fichier, assez pour /save.
+func shortFileID(id string) string {
+	s := strings.TrimPrefix(id, "f-")
+	if len(s) > 8 {
+		s = s[:8]
+	}
+	return s
+}
 
 // renderer affiche les événements d'une session pour un humain. Il ne
 // connaît que le modèle commun et ignore les types qu'il ne connaît pas.
@@ -82,6 +92,17 @@ func contentText(cs []proto.Content, withThoughts bool) string {
 			parts = append(parts, c.Text)
 		case proto.ContentImage:
 			parts = append(parts, "[image "+c.MimeType+"]")
+		case proto.ContentFile:
+			if c.File != nil {
+				name := c.File.Name
+				if c.File.Path != "" {
+					name = c.File.Path
+				}
+				if name == "" {
+					name = c.File.ID
+				}
+				parts = append(parts, "[fichier "+name+"]")
+			}
 		case proto.ContentThought:
 			if withThoughts {
 				parts = append(parts, "(réflexion) "+c.Text)
@@ -151,16 +172,51 @@ func (r *renderer) record(rec proto.Record) {
 	case proto.EventToolCallStarted:
 		if ev.ToolCall != nil {
 			r.tools[ev.ToolCall.ID] = ev.ToolCall.Name
-			r.line(ansiYellow, "⚙ %s %s", ev.ToolCall.Name, clip(string(ev.ToolCall.Arguments), 160))
+			if ev.ToolCall.Status == proto.ToolPending {
+				r.line(ansiYellow, "⏸ %s %s (en attente d'approbation)", ev.ToolCall.Name, clip(string(ev.ToolCall.Arguments), 160))
+			} else {
+				r.line(ansiYellow, "⚙ %s %s", ev.ToolCall.Name, clip(string(ev.ToolCall.Arguments), 160))
+			}
+		}
+	case proto.EventToolCallUpdated:
+		if ev.ToolCall != nil && ev.ToolCall.Status == proto.ToolInProgress {
+			r.line(ansiYellow, "⚙ %s en cours", r.tools[ev.ToolCall.ID])
+		}
+	case proto.EventApprovalRequested:
+		if ev.Approval != nil {
+			r.approvalRequested(*ev.Approval)
+		}
+	case proto.EventApprovalResolved:
+		if ev.Approval != nil && ev.Approval.Resolution != nil {
+			r.approvalResolved(*ev.Approval)
 		}
 	case proto.EventToolCallEnded:
 		if ev.ToolCall != nil {
 			name := r.tools[ev.ToolCall.ID]
-			if ev.ToolCall.Status == proto.ToolFailed {
+			if ev.ToolCall.Status == proto.ToolRefused {
+				r.line(ansiRed, "  ⊘ %s non exécuté : %s", name, clip(firstLine(ev.ToolCall.Output), 160))
+			} else if ev.ToolCall.Status == proto.ToolFailed {
 				r.line(ansiRed, "  ✗ %s : %s", name, clip(firstLine(ev.ToolCall.Output), 160))
 			} else {
 				r.line(ansiGreen, "  ✓ %s %s", name, clip(firstLine(ev.ToolCall.Output), 120))
 			}
+		}
+	case proto.EventFileOffered:
+		if f := ev.File; f != nil {
+			who := "l'agent"
+			if ev.Origin != nil && ev.Origin.Kind == proto.OriginClient {
+				who = "la machine"
+			}
+			r.line(ansiBold+ansiCyan, "⇩ fichier offert par %s : %s (%s, %s)", who, f.Name, files.FormatSize(f.Size), f.MimeType)
+			details := []string{"fichier " + f.ID, "sha256 " + f.SHA256}
+			if f.Caption != "" {
+				details = append([]string{f.Caption}, details...)
+			}
+			r.line(ansiCyan, "  %s · /save %s", strings.Join(details, " · "), shortFileID(f.ID))
+		}
+	case proto.EventFileReceived:
+		if f := ev.File; f != nil {
+			r.line(ansiCyan, "⇧ fichier déposé pour l'agent : %s (%s)", f.Path, files.FormatSize(f.Size))
 		}
 	case proto.EventHistoryGap:
 		if ev.Missing > 0 {
@@ -225,14 +281,126 @@ func (r *renderer) messageEnded(ev proto.Event) {
 }
 
 func (r *renderer) ack(a proto.CommandAck) {
-	switch a.Status {
-	case proto.AckReceived:
-		r.line(ansiDim, "  instruction reçue par le démon")
-	case proto.AckAccepted:
-		r.line(ansiDim, "  instruction acceptée par l'agent")
-	case proto.AckRejected:
-		r.line(ansiRed, "  instruction rejetée : %s (%s)", a.Message, a.Code)
+	r.commandAck("", a)
+}
+
+// commandAck affiche l'accusé d'une commande : instruction (kind vide),
+// décision d'approbation ou interruption.
+func (r *renderer) commandAck(kind string, a proto.CommandAck) {
+	switch kind {
+	case kindDecision:
+		switch {
+		case a.Status == proto.AckReceived:
+			r.line(ansiDim, "  décision transmise")
+		case a.Status == proto.AckAccepted:
+			outcome := ""
+			if a.Resolution != nil {
+				outcome = " : " + outcomeLabel(a.Resolution.Outcome)
+			}
+			r.line(ansiDim, "  décision appliquée%s", outcome)
+		case a.Resolution != nil:
+			r.line(ansiRed, "  décision non appliquée : la demande est déjà %s", resolutionLabel(*a.Resolution))
+		default:
+			r.line(ansiRed, "  décision rejetée : %s (%s)", a.Message, a.Code)
+		}
+	case kindCancel:
+		switch a.Status {
+		case proto.AckReceived:
+			r.line(ansiDim, "  interruption transmise")
+		case proto.AckAccepted:
+			r.line(ansiDim, "  interruption appliquée par l'agent")
+		case proto.AckRejected:
+			r.line(ansiRed, "  interruption rejetée : %s (%s)", a.Message, a.Code)
+		}
+	default:
+		switch a.Status {
+		case proto.AckReceived:
+			r.line(ansiDim, "  instruction reçue par le démon")
+		case proto.AckAccepted:
+			r.line(ansiDim, "  instruction acceptée par l'agent")
+		case proto.AckRejected:
+			r.line(ansiRed, "  instruction rejetée : %s (%s)", a.Message, a.Code)
+		}
 	}
+}
+
+// approvalRequested affiche une demande d'approbation et comment y répondre.
+func (r *renderer) approvalRequested(ap proto.Approval) {
+	name, args := "?", ""
+	if ap.ToolCall != nil {
+		name, args = ap.ToolCall.Name, clip(string(ap.ToolCall.Arguments), 240)
+	}
+	r.line(ansiBold+ansiYellow, "⚠ approbation requise : %s %s", name, args)
+	source := "politique de l'adaptateur"
+	if ap.Source == proto.ApprovalSourceAgent {
+		source = "agent"
+	}
+	details := []string{"demande " + ap.ID, "origine : " + source}
+	if ap.Deadline != nil {
+		details = append(details, "échéance : "+ap.Deadline.Local().Format("15:04:05"))
+	}
+	r.line(ansiYellow, "  %s · /accept ou /deny", strings.Join(details, " · "))
+}
+
+// approvalResolved affiche l'issue d'une demande et son origine.
+func (r *renderer) approvalResolved(ap proto.Approval) {
+	res := ap.Resolution
+	style, mark := ansiRed, "✗"
+	switch res.Outcome {
+	case proto.OutcomeAccepted:
+		style, mark = ansiGreen, "✓"
+	case proto.OutcomeExpired, proto.OutcomeCancelled:
+		style, mark = ansiYellow, "⊘"
+	}
+	r.line(style, "%s demande %s %s", mark, ap.ID, resolutionLabel(*res))
+}
+
+// resolutionLabel dit l'issue d'une demande et qui l'a tranchée.
+func resolutionLabel(res proto.Resolution) string {
+	var s string
+	switch res.DecidedBy.Kind {
+	case proto.DeciderExpiry:
+		s = outcomeLabel(res.Outcome) + " à l'échéance"
+	case proto.DeciderCancellation:
+		s = outcomeLabel(res.Outcome)
+	default:
+		s = outcomeLabel(res.Outcome) + " par " + deciderLabel(res.DecidedBy)
+	}
+	if res.Reason != "" {
+		s += " (" + res.Reason + ")"
+	}
+	return s
+}
+
+func outcomeLabel(o string) string {
+	switch o {
+	case proto.OutcomeAccepted:
+		return "acceptée"
+	case proto.OutcomeDenied:
+		return "refusée"
+	case proto.OutcomeExpired:
+		return "expirée"
+	case proto.OutcomeCancelled:
+		return "annulée"
+	}
+	return o
+}
+
+func deciderLabel(d proto.Decider) string {
+	switch d.Kind {
+	case proto.DeciderLocalUI:
+		return "l'interface locale"
+	case proto.DeciderClient:
+		if d.Client != "" {
+			return "le client " + d.Client
+		}
+		return "un client"
+	case proto.DeciderExpiry:
+		return "expiration"
+	case proto.DeciderCancellation:
+		return "annulation"
+	}
+	return d.Kind
 }
 
 func indent(s string) string {

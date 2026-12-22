@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/clientapi"
+	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -21,6 +23,9 @@ type Options struct {
 	// Path est le chemin du socket.
 	Path     string
 	Registry *session.Registry
+	// Files garde les fichiers échangés. Sans lui, les requêtes de fichiers
+	// sont refusées et les offres de l'agent rejetées.
+	Files *files.Store
 	// Version est la version du démon, rendue par get_status.
 	Version string
 	Logger  *slog.Logger
@@ -29,6 +34,12 @@ type Options struct {
 	// WriteTimeout borne chaque écriture vers un pair. Par défaut 10 s : un
 	// pair qui ne lit plus est coupé plutôt que de bloquer le démon.
 	WriteTimeout time.Duration
+	// OnRefused, s'il est fourni, est appelé pour chaque message d'un
+	// adaptateur refusé en tout ou partie (la suite de conformance s'en
+	// sert).
+	OnRefused func(sessionID, messageType string, err error)
+	// Admin administre l'accès distant ; nil si le démon n'en a pas.
+	Admin Admin
 }
 
 // Server sert le contrat local sur un socket Unix.
@@ -43,6 +54,9 @@ type Server struct {
 	conns  map[net.Conn]struct{}
 	closed bool
 	wg     sync.WaitGroup
+
+	// offers garde les offres de fichiers récentes : voir offerSlot.
+	offers offerCache
 }
 
 // Listen prend le verrou d'instance, crée le socket et son répertoire, sans
@@ -215,13 +229,7 @@ func (s *Server) handle(nc net.Conn) {
 }
 
 // codeOf rend le code du contrat d'une erreur.
-func codeOf(err error) string {
-	var e *session.Error
-	if errors.As(err, &e) {
-		return e.Code
-	}
-	return proto.CodeInternal
-}
+func codeOf(err error) string { return clientapi.CodeOf(err) }
 
 func (s *Server) serveAdapter(c *conn, r *proto.Reader, h *proto.Hello) {
 	v := proto.Negotiate(proto.SupportedVersions, h.Versions)
@@ -234,14 +242,15 @@ func (s *Server) serveAdapter(c *conn, r *proto.Reader, h *proto.Hello) {
 		return
 	}
 	reg := s.opts.Registry
-	info, resumed, err := reg.Open(*h, c)
+	o, err := reg.Attach(*h, c)
 	if err != nil {
 		_ = c.Send(&proto.Refused{Code: codeOf(err), Message: err.Error()})
 		return
 	}
+	info := o.Info
 	log := s.opts.Logger.With("session", info.ID, "agent", info.Agent.Name)
-	log.Info("adaptateur connecté", "resumed", resumed, "cwd", info.Cwd)
-	if err := c.Send(&proto.Welcome{Version: v, SessionID: info.ID, Resumed: resumed}); err != nil {
+	log.Info("adaptateur connecté", "resumed", o.Resumed, "received", o.Received, "cwd", info.Cwd)
+	if err := c.Send(&proto.Welcome{Version: v, SessionID: info.ID, Resumed: o.Resumed, Received: o.Received}); err != nil {
 		reg.Detach(info.ID, c)
 		return
 	}
@@ -259,15 +268,25 @@ func (s *Server) serveAdapter(c *conn, r *proto.Reader, h *proto.Hello) {
 		var opErr error
 		switch m := m.(type) {
 		case *proto.EventMsg:
-			opErr = reg.Publish(info.ID, c, m.Event)
+			opErr = reg.PublishSeq(info.ID, c, m.Event, m.Seq)
 		case *proto.History:
-			for _, ev := range m.Events {
-				if opErr = reg.Publish(info.ID, c, ev); opErr != nil {
-					break
-				}
-			}
+			var n int
+			n, opErr = reg.History(info.ID, c, m.Events, m.Seq)
+			log.Debug("historique importé", "events", len(m.Events), "imported", n)
 		case *proto.CommandAck:
 			opErr = reg.Ack(info.ID, c, *m)
+		case *proto.ApprovalRequest:
+			opErr = reg.RequestApproval(info.ID, c, m.Approval, m.Seq)
+		case *proto.ApprovalResult:
+			opErr = reg.ResolveApproval(info.ID, c, m.ApprovalID, m.Resolution, m.Seq)
+		case *proto.FileOffer:
+			// La copie peut prendre du temps : la lecture continue.
+			offer := *m
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				s.offer(c, info.ID, offer)
+			}()
 		case *proto.Bye:
 			if m.Reason == proto.EndReload {
 				reg.Detach(info.ID, c)
@@ -284,6 +303,9 @@ func (s *Server) serveAdapter(c *conn, r *proto.Reader, h *proto.Hello) {
 		if opErr != nil {
 			code := codeOf(opErr)
 			log.Warn("message d'adaptateur refusé", "type", m.MessageType(), "err", opErr)
+			if s.opts.OnRefused != nil {
+				s.opts.OnRefused(info.ID, m.MessageType(), opErr)
+			}
 			_ = c.Send(&proto.Error{Code: code, Message: opErr.Error()})
 			if code == proto.CodeSessionUnavailable {
 				// Un autre adaptateur a pris la session.

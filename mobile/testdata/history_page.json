@@ -1,0 +1,54 @@
+{
+  "events": [
+    {
+      "machine_id": "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+      "session_id": "s-7f3a",
+      "seq": 41,
+      "time": "2026-12-21T09:30:00Z",
+      "event": {
+        "kind": "message_started",
+        "turn_id": "t-3",
+        "message_id": "m-5",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Lance les tests"
+          }
+        ],
+        "key": "m-5",
+        "origin": {
+          "kind": "client",
+          "command_id": "m-0f1e",
+          "client": "Pixel"
+        }
+      }
+    },
+    {
+      "machine_id": "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+      "session_id": "s-7f3a",
+      "seq": 42,
+      "time": "2026-12-21T09:31:30Z",
+      "event": {
+        "kind": "approval_requested",
+        "turn_id": "t-3",
+        "approval": {
+          "id": "ap-1",
+          "turn_id": "t-3",
+          "tool_call": {
+            "id": "call-1",
+            "name": "bash",
+            "arguments": {
+              "command": "rm -rf build"
+            },
+            "status": "pending"
+          },
+          "source": "policy",
+          "deadline": "2026-12-21T09:31:30Z"
+        },
+        "key": "ap-1"
+      }
+    }
+  ],
+  "more": true
+}

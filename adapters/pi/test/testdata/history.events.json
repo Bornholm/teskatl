@@ -1,0 +1,86 @@
+[
+  {
+    "kind": "message_started",
+    "message_id": "h.e2",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Liste les fichiers"
+      }
+    ],
+    "key": "user:1000"
+  },
+  {
+    "kind": "message_ended",
+    "message_id": "h.e2",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Liste les fichiers"
+      }
+    ],
+    "status": "complete",
+    "key": "user:1000"
+  },
+  {
+    "kind": "message_started",
+    "message_id": "h.e3",
+    "role": "agent",
+    "key": "assistant:2000"
+  },
+  {
+    "kind": "message_ended",
+    "message_id": "h.e3",
+    "role": "agent",
+    "content": [
+      {
+        "type": "thought",
+        "text": "Je regarde."
+      }
+    ],
+    "status": "complete",
+    "key": "assistant:2000"
+  },
+  {
+    "kind": "tool_call_started",
+    "tool_call": {
+      "id": "call-1",
+      "name": "bash",
+      "status": "in_progress",
+      "arguments": {
+        "command": "ls"
+      }
+    },
+    "key": "tool:call-1"
+  },
+  {
+    "kind": "tool_call_ended",
+    "tool_call": {
+      "id": "call-1",
+      "status": "completed",
+      "output": "a\nb"
+    },
+    "key": "tool:call-1"
+  },
+  {
+    "kind": "message_started",
+    "message_id": "h.e6",
+    "role": "agent",
+    "key": "assistant:3000"
+  },
+  {
+    "kind": "message_ended",
+    "message_id": "h.e6",
+    "role": "agent",
+    "content": [
+      {
+        "type": "text",
+        "text": "Deux fichiers."
+      }
+    ],
+    "status": "complete",
+    "key": "assistant:3000"
+  }
+]

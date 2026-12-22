@@ -1,0 +1,7 @@
+{
+  "outcome": "failed",
+  "failure": {
+    "code": "machine_not_found",
+    "message": "aucune machine trouvée"
+  }
+}

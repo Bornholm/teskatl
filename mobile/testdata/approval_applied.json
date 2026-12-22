@@ -1,0 +1,11 @@
+{
+  "outcome": "applied",
+  "resolution": {
+    "outcome": "accepted",
+    "decided_by": {
+      "kind": "client",
+      "client": "Pixel",
+      "command_id": "m-77"
+    }
+  }
+}

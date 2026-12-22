@@ -1,0 +1,21 @@
+[
+  {
+    "machine_id": "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+    "session_id": "s-7f3a",
+    "cwd": "/home/dev/projet",
+    "approval": {
+      "id": "ap-1",
+      "turn_id": "t-3",
+      "tool_call": {
+        "id": "call-1",
+        "name": "bash",
+        "arguments": {
+          "command": "rm -rf build"
+        },
+        "status": "pending"
+      },
+      "source": "policy",
+      "deadline": "2026-12-21T09:31:30Z"
+    }
+  }
+]

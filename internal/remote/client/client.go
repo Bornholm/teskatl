@@ -1,0 +1,319 @@
+// Package client est le client distant de Teskatl : il joue le rôle du
+// téléphone. Il s'appaire avec des machines (contenu de QR code ou code
+// saisi), garde leur description, s'y connecte en direct ou par un relais,
+// et suit des sessions en reprenant au curseur après chaque coupure, sans
+// perte ni doublon.
+//
+// La façade gomobile (phase 7) l'emballe : ses signatures n'exposent aucun
+// type libp2p, seulement des types de base, les types du contrat (package
+// proto) et des interfaces de rappel.
+//
+// Un client a un répertoire d'état à lui : son identité (identity.key, en
+// 0600) et ses machines (machines.json).
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bornholm/teskatl/internal/clientapi"
+	"github.com/bornholm/teskatl/internal/p2p/libp2p"
+	"github.com/bornholm/teskatl/internal/p2p/mdns"
+	"github.com/bornholm/teskatl/internal/p2p/transport"
+	"github.com/bornholm/teskatl/internal/pairing"
+)
+
+// Erreurs du client.
+var (
+	// ErrUnreachable : la machine ne répond pas (réseau, machine éteinte,
+	// démon arrêté). Une nouvelle tentative peut réussir.
+	ErrUnreachable = clientapi.ErrUnreachable
+	// ErrUnauthorized : la machine refuse cet appareil (jamais appairé ou
+	// révoqué). Un nouvel appairage est nécessaire (F04-08, ERR-15).
+	ErrUnauthorized = errors.New("cet appareil n'est pas autorisé sur la machine : un nouvel appairage est nécessaire")
+	// ErrUnknownMachine : aucune machine appairée ne correspond.
+	ErrUnknownMachine = errors.New("machine inconnue")
+)
+
+// Options règle un client.
+type Options struct {
+	// StateDir est le répertoire d'état du client.
+	StateDir string
+	// DeviceName est le nom que l'appareil propose aux machines.
+	DeviceName string
+	// ClientName et Version présentent le client au démon.
+	ClientName string
+	Version    string
+	// ListenAddrs : adresses d'écoute (QUIC et TCP, ports libres, par
+	// défaut).
+	ListenAddrs []string
+	// Rendezvous : serveurs de rendez-vous à interroger en plus de ceux des
+	// machines, pour trouver une machine à partir du seul code.
+	Rendezvous []string
+	// MDNS cherche les machines sur le réseau local.
+	MDNS bool
+	// ForceRelay n'essaie que les circuits des relais des machines (essais
+	// du chemin relayé).
+	ForceRelay bool
+	Logger     *slog.Logger
+}
+
+// Machine est une machine appairée, vue du client (SPEC 13.1).
+type Machine struct {
+	// ID est l'identité réseau de la machine.
+	ID string `json:"id"`
+	// Name est le nom local, choisi par l'utilisateur.
+	Name string `json:"name"`
+	// ProposedName est le nom fourni par la machine à l'appairage.
+	ProposedName string     `json:"proposed_name"`
+	Addrs        []string   `json:"addrs,omitempty"`
+	Relays       []string   `json:"relays,omitempty"`
+	Rendezvous   []string   `json:"rendezvous,omitempty"`
+	PairedAt     time.Time  `json:"paired_at"`
+	LastSeen     *time.Time `json:"last_seen,omitempty"`
+}
+
+// Client est un client distant.
+type Client struct {
+	opts Options
+	tr   *libp2p.Transport
+	md   *mdns.Discovery
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu       sync.Mutex
+	machines map[string]Machine
+}
+
+// New ouvre le répertoire d'état et démarre l'hôte du client.
+func New(opts Options) (*Client, error) {
+	if opts.StateDir == "" {
+		return nil, errors.New("répertoire d'état du client manquant")
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.DiscardHandler)
+	}
+	if opts.ClientName == "" {
+		opts.ClientName = "teskatl-remote"
+	}
+	if err := os.MkdirAll(opts.StateDir, 0o700); err != nil {
+		return nil, err
+	}
+	c := &Client{opts: opts, machines: map[string]Machine{}}
+	if err := c.load(); err != nil {
+		return nil, err
+	}
+	tr, err := libp2p.New(libp2p.Options{
+		KeyFile:     filepath.Join(opts.StateDir, "identity.key"),
+		ListenAddrs: opts.ListenAddrs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	c.tr = tr
+	c.ctx, c.cancel = context.WithCancel(context.Background())
+	if opts.MDNS && !opts.ForceRelay {
+		c.md = mdns.New(tr.Host())
+		if err := c.md.Advertise(c.ctx, pairing.LocalNamespace); err != nil {
+			opts.Logger.Warn("mDNS indisponible", "err", err)
+		}
+	}
+	return c, nil
+}
+
+// Close arrête le client.
+func (c *Client) Close() error {
+	c.cancel()
+	return c.tr.Close()
+}
+
+// PeerID rend l'identité réseau de l'appareil.
+func (c *Client) PeerID() string { return string(c.tr.LocalPeer()) }
+
+func (c *Client) machinesPath() string { return filepath.Join(c.opts.StateDir, "machines.json") }
+
+func (c *Client) load() error {
+	b, err := os.ReadFile(c.machinesPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var list []Machine
+	if err := json.Unmarshal(b, &list); err != nil {
+		return fmt.Errorf("%s illisible : %w", c.machinesPath(), err)
+	}
+	for _, m := range list {
+		c.machines[m.ID] = m
+	}
+	return nil
+}
+
+// saveLocked écrit la liste des machines ; c.mu est tenu.
+func (c *Client) saveLocked() error {
+	list := c.listLocked()
+	b, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := c.machinesPath() + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, c.machinesPath())
+}
+
+func (c *Client) listLocked() []Machine {
+	list := make([]Machine, 0, len(c.machines))
+	for _, m := range c.machines {
+		list = append(list, m)
+	}
+	slices.SortFunc(list, func(a, b Machine) int { return a.PairedAt.Compare(b.PairedAt) })
+	return list
+}
+
+// Machines rend les machines appairées, par date d'appairage.
+func (c *Client) Machines() []Machine {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.listLocked()
+}
+
+// Machine trouve une machine par son identité, un préfixe ou un suffixe
+// sans ambiguïté de celle-ci, ou son nom local.
+func (c *Client) Machine(ref string) (Machine, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.machineLocked(ref)
+}
+
+func (c *Client) machineLocked(ref string) (Machine, error) {
+	ref = strings.TrimSpace(ref)
+	if m, ok := c.machines[ref]; ok {
+		return m, nil
+	}
+	var found []Machine
+	for _, m := range c.machines {
+		if ref != "" && (strings.HasPrefix(m.ID, ref) || strings.HasSuffix(m.ID, ref) || strings.EqualFold(m.Name, ref)) {
+			found = append(found, m)
+		}
+	}
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		return Machine{}, fmt.Errorf("%w : %s", ErrUnknownMachine, ref)
+	}
+	return Machine{}, fmt.Errorf("désignation de machine ambiguë : %s", ref)
+}
+
+// RenameMachine change le nom local d'une machine, sans toucher à son
+// identité (F03-06).
+func (c *Client) RenameMachine(ref, name string) (Machine, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Machine{}, errors.New("nom vide")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, err := c.machineLocked(ref)
+	if err != nil {
+		return Machine{}, err
+	}
+	m.Name = name
+	c.machines[m.ID] = m
+	return m, c.saveLocked()
+}
+
+// ForgetMachine oublie une machine sur cet appareil. La machine n'en est
+// pas informée : ce n'est pas une révocation.
+func (c *Client) ForgetMachine(ref string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, err := c.machineLocked(ref)
+	if err != nil {
+		return err
+	}
+	delete(c.machines, m.ID)
+	return c.saveLocked()
+}
+
+// remember enregistre ou met à jour une machine ; known indique qu'elle
+// l'était déjà (F02-12 : pas de doublon, le nom local est gardé).
+func (c *Client) remember(d pairing.Descriptor) (m Machine, known bool, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, known = c.machines[d.PeerID]
+	if !known {
+		m = Machine{ID: d.PeerID, Name: d.Name, PairedAt: time.Now().UTC()}
+		if m.Name == "" {
+			m.Name = d.PeerID
+		}
+	}
+	m.ProposedName = d.Name
+	m.Addrs, m.Relays, m.Rendezvous = d.Addrs, d.Relays, d.Rendezvous
+	c.machines[m.ID] = m
+	return m, known, c.saveLocked()
+}
+
+// seen note une connexion réussie.
+func (c *Client) seen(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.machines[id]
+	if !ok {
+		return
+	}
+	now := time.Now().UTC()
+	m.LastSeen = &now
+	c.machines[id] = m
+	_ = c.saveLocked()
+}
+
+// relocate garde les adresses trouvées pour une machine, pour que la
+// prochaine connexion les essaie d'emblée.
+func (c *Client) relocate(id string, addrs []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.machines[id]
+	if !ok {
+		return
+	}
+	m.Addrs = addrs
+	c.machines[id] = m
+	_ = c.saveLocked()
+}
+
+// circuits rend les adresses de circuit d'une machine par ses relais.
+func circuits(id string, relays []string) []string {
+	var out []string
+	for _, r := range relays {
+		out = append(out, strings.TrimSuffix(r, "/")+"/p2p-circuit/p2p/"+id)
+	}
+	return out
+}
+
+// addPeer donne au transport les adresses connues d'une machine : celles
+// reçues (directes et circuits) et les circuits par ses relais ; libp2p
+// essaie les directes d'abord. En ForceRelay, les seuls circuits.
+func (c *Client) addPeer(id string, addrs, relays []string) {
+	var list []string
+	for _, a := range addrs {
+		if !c.opts.ForceRelay || strings.Contains(a, "/p2p-circuit") {
+			list = append(list, a)
+		}
+	}
+	list = append(list, circuits(id, relays)...)
+	c.tr.AddPeer(transport.PeerInfo{ID: transport.PeerID(id), Addrs: list})
+}

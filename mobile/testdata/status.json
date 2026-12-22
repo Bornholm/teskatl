@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "version": "0.1.0",
+  "device_id": "12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB",
+  "device_name": "Pixel",
+  "network_available": true,
+  "foreground": true,
+  "machines": 1
+}

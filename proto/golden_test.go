@@ -17,6 +17,8 @@ var update = flag.Bool("update", false, "réécrit les fichiers de référence")
 
 var t0 = time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 
+var deadline = t0.Add(5 * time.Minute)
+
 // samples donne un exemple de chaque message. Chaque exemple a son fichier
 // de référence dans testdata, qui fixe le format sur le fil.
 var samples = []struct {
@@ -31,10 +33,11 @@ var samples = []struct {
 		AgentSessionID: "c0ffee",
 		Model:          "provider/model-x",
 		Link:           &Link{Relation: RelationResumes, AgentSessionID: "beef"},
+		Stream:         "s-19a2b",
 		Extra:          Extra{"example-agent": json.RawMessage(`{"session_file":"/tmp/s.jsonl"}`)},
 	}},
 	{"client_hello", &ClientHello{Versions: []int{1}, Client: "teskatl-cli", ClientVersion: "dev"}},
-	{"welcome_adapter", &Welcome{Version: 1, SessionID: "a1b2c3d4e5f6", Resumed: true}},
+	{"welcome_adapter", &Welcome{Version: 1, SessionID: "a1b2c3d4e5f6", Resumed: true, Received: 17}},
 	{"welcome_client", &Welcome{Version: 1}},
 	{"refused", &Refused{Code: CodeUnsupportedVersion, Message: "aucune version commune", Versions: []int{1}}},
 	{"event_turn_started", &EventMsg{Event: Event{Kind: EventTurnStarted, TurnID: "t1"}}},
@@ -44,8 +47,8 @@ var samples = []struct {
 		Origin:  &Origin{Kind: OriginClient, CommandID: "cmd-1"},
 	}}},
 	{"event_message_delta", &EventMsg{Event: Event{Kind: EventMessageDelta, MessageID: "m2", Part: PartText, Text: "Bon"}}},
-	{"event_message_ended", &EventMsg{Event: Event{
-		Kind: EventMessageEnded, TurnID: "t1", MessageID: "m2", Role: RoleAgent, Status: MessageComplete,
+	{"event_message_ended", &EventMsg{Seq: 18, Event: Event{
+		Kind: EventMessageEnded, TurnID: "t1", MessageID: "m2", Role: RoleAgent, Status: MessageComplete, Key: "e-42",
 		Content: []Content{{Type: ContentThought, Text: "réfléchir"}, {Type: ContentText, Text: "Bonjour."}},
 	}}},
 	{"event_tool_call_started", &EventMsg{Event: Event{Kind: EventToolCallStarted, TurnID: "t1", ToolCall: &ToolCall{
@@ -56,7 +59,12 @@ var samples = []struct {
 	}}}},
 	{"event_turn_ended", &EventMsg{Event: Event{Kind: EventTurnEnded, TurnID: "t1", StopReason: StopEndTurn}}},
 	{"event_history_gap", &EventMsg{Event: Event{Kind: EventHistoryGap, Missing: 12}}},
-	{"history", &History{Events: []Event{{Kind: EventMessageEnded, MessageID: "h1", Role: RoleUser, Content: TextContent("avant")}}}},
+	{"history", &History{Seq: 1, Events: []Event{
+		{Kind: EventMessageStarted, MessageID: "h1", Role: RoleUser, Content: TextContent("avant"), Key: "e-1"},
+		{Kind: EventMessageEnded, MessageID: "h1", Role: RoleUser, Content: TextContent("avant"), Status: MessageComplete, Key: "e-1"},
+		{Kind: EventToolCallStarted, Key: "call-1", ToolCall: &ToolCall{ID: "call-1", Name: "read", Arguments: json.RawMessage(`{"path":"a"}`)}},
+		{Kind: EventToolCallEnded, Key: "call-1", ToolCall: &ToolCall{ID: "call-1", Status: ToolCompleted, Output: "contenu"}},
+	}}},
 	{"bye", &Bye{Reason: EndFork}},
 	{"prompt", &Prompt{
 		CommandID: "cmd-1", SessionID: "a1b2c3d4e5f6", Delivery: DeliverySteer,
@@ -65,6 +73,76 @@ var samples = []struct {
 	}},
 	{"command_ack_received", &CommandAck{CommandID: "cmd-1", SessionID: "a1b2c3d4e5f6", Status: AckReceived}},
 	{"command_ack_rejected", &CommandAck{CommandID: "cmd-2", Status: AckRejected, Code: CodeCapabilityMissing, Message: "la session ne déclare pas steer"}},
+	{"approval_request", &ApprovalRequest{Seq: 19, Approval: Approval{
+		ID: "ap-7f3a", TurnID: "t1", Source: ApprovalSourcePolicy, Deadline: &deadline,
+		ToolCall: &ToolCall{ID: "call-2", Name: "bash", Arguments: json.RawMessage(`{"command":"rm -r build"}`)},
+	}}},
+	{"approval_result", &ApprovalResult{Seq: 20, ApprovalID: "ap-7f3a", Resolution: Resolution{
+		Outcome: OutcomeAccepted, DecidedBy: Decider{Kind: DeciderClient, Client: "teskatl-cli", CommandID: "cmd-3"},
+	}}},
+	{"approval_result_local", &ApprovalResult{ApprovalID: "ap-7f3a", Resolution: Resolution{Outcome: OutcomeDenied, DecidedBy: Decider{Kind: DeciderLocalUI}}}},
+	{"approval_result_cancelled", &ApprovalResult{ApprovalID: "ap-7f3a", Resolution: Resolution{Outcome: OutcomeCancelled, DecidedBy: Decider{Kind: DeciderCancellation}, Reason: "tour interrompu"}}},
+	{"approval_reply", &ApprovalReply{CommandID: "cmd-3", SessionID: "a1b2c3d4e5f6", ApprovalID: "ap-7f3a", Decision: DecisionAccept}},
+	{"approval_reply_adapter", &ApprovalReply{CommandID: "cmd-3", ApprovalID: "ap-7f3a", Decision: DecisionDeny, Origin: &Origin{Kind: OriginClient, Client: "teskatl-cli"}}},
+	{"cancel", &Cancel{CommandID: "cmd-4", SessionID: "a1b2c3d4e5f6", TurnID: "t1"}},
+	{"command_ack_approval_resolved", &CommandAck{CommandID: "cmd-5", SessionID: "a1b2c3d4e5f6", Status: AckRejected, Code: CodeApprovalResolved,
+		Message: "la demande est déjà tranchée", Resolution: &Resolution{Outcome: OutcomeExpired, DecidedBy: Decider{Kind: DeciderExpiry}}}},
+	{"command_ack_turn_ended", &CommandAck{CommandID: "cmd-6", Status: AckRejected, Code: CodeTurnEnded, Message: "le tour t1 est terminé"}},
+	{"record_approval_requested", &RecordMsg{Record{SessionID: "a1b2c3d4e5f6", Seq: 43, Time: t0, Event: Event{Kind: EventApprovalRequested, TurnID: "t1", Key: "ap-7f3a", Approval: &Approval{
+		ID: "ap-7f3a", TurnID: "t1", Source: ApprovalSourceAgent,
+		ToolCall: &ToolCall{ID: "call-2", Name: "write", Arguments: json.RawMessage(`{"path":"a.txt"}`)},
+	}, Origin: &Origin{Kind: OriginDaemon}}}}},
+	{"record_approval_resolved", &RecordMsg{Record{SessionID: "a1b2c3d4e5f6", Seq: 44, Time: t0, Event: Event{Kind: EventApprovalResolved, TurnID: "t1", Key: "ap-7f3a", Approval: &Approval{
+		ID: "ap-7f3a", TurnID: "t1", Source: ApprovalSourceAgent,
+		ToolCall:   &ToolCall{ID: "call-2", Name: "write"},
+		Resolution: &Resolution{Outcome: OutcomeDenied, DecidedBy: Decider{Kind: DeciderLocalUI}},
+	}, Origin: &Origin{Kind: OriginDaemon}}}}},
+	{"event_tool_call_pending", &EventMsg{Event: Event{Kind: EventToolCallStarted, TurnID: "t1", Key: "call-2", ToolCall: &ToolCall{ID: "call-2", Name: "bash", Status: ToolPending, Arguments: json.RawMessage(`{"command":"ls"}`)}}}},
+	{"event_tool_call_refused", &EventMsg{Event: Event{Kind: EventToolCallEnded, TurnID: "t1", Key: "call-2", ToolCall: &ToolCall{ID: "call-2", Status: ToolRefused, Output: "refusé"}}}},
+	{"sessions_awaiting_approval", &Sessions{ID: "r7", Sessions: []SessionInfo{{
+		ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent"}, Capabilities: []string{CapApprovals, CapCancel}, Cwd: "/w",
+		State: StateAwaitingApproval, TurnID: "t1", StartedAt: t0, LastActivity: t0, FirstSeq: 1, LastSeq: 9,
+		Approvals: []Approval{{ID: "ap-7f3a", TurnID: "t1", Source: ApprovalSourcePolicy, ToolCall: &ToolCall{ID: "call-2", Name: "bash"}}},
+	}}}},
+	{"hello_running", &Hello{Versions: []int{1}, Agent: Agent{Name: "example-agent"}, Capabilities: []string{CapCancel}, Cwd: "/w", AgentSessionID: "c0ffee", State: StateRunning, TurnID: "t3"}},
+	{"file_announce", &FileAnnounce{ID: "r8", SessionID: "a1b2c3d4e5f6", File: FileInfo{
+		Name: "capture.png", Size: 48213, MimeType: "image/png", Direction: DirectionToAgent,
+		SHA256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+	}}},
+	{"file_announce_resume", &FileAnnounce{ID: "r9", SessionID: "a1b2c3d4e5f6", File: FileInfo{ID: "f-3c9a01d2e4b5"}}},
+	{"file_status", &FileStatus{ID: "r9", File: FileInfo{
+		ID: "f-3c9a01d2e4b5", Name: "capture.png", Size: 48213, MimeType: "image/png", Direction: DirectionToAgent,
+		SHA256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", State: FileInProgress, Received: 32768,
+		SessionID: "a1b2c3d4e5f6", CreatedAt: &t0,
+	}}},
+	{"file_status_failed", &FileStatus{ID: "r10", File: FileInfo{
+		ID: "f-3c9a01d2e4b5", Name: "capture.png", Size: 48213, Direction: DirectionToAgent, State: FileFailed,
+		Code: CodeChecksumMismatch, Error: "empreinte différente de l'empreinte annoncée",
+	}}},
+	{"file_write", &FileWrite{ID: "r10", SessionID: "s-7f3a", FileID: "f-3c9a01d2e4b5", Offset: 32768, Data: []byte("morceau")}},
+	{"file_read", &FileRead{ID: "r11", SessionID: "s-7f3a", FileID: "f-77aa", Offset: 0, Length: 262144}},
+	{"file_data", &FileData{ID: "r11", FileID: "f-77aa", Offset: 0, Data: []byte("# Rapport\n"), EOF: true}},
+	{"list_files", &ListFiles{ID: "r12", SessionID: "a1b2c3d4e5f6"}},
+	{"files", &Files{ID: "r12", Files: []FileInfo{{ID: "f-77aa", Name: "rapport.md", Size: 10, MimeType: "text/markdown", Direction: DirectionToClient, State: FileVerified, Caption: "le rapport"}}}},
+	{"file_offer", &FileOffer{OfferID: "o-1", Path: "/home/dev/project/rapport.md", Name: "rapport.md", Caption: "le rapport", Size: 10,
+		SHA256: "5e8ad4b0c0b5b8e0b9e2c5a6f1d1c4c5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1"}},
+	{"file_offer_result", &FileOfferResult{OfferID: "o-1", Status: AckAccepted, File: &FileInfo{
+		ID: "f-77aa", Name: "rapport.md", Size: 10, MimeType: "text/markdown", Direction: DirectionToClient, State: FileVerified,
+	}}},
+	{"file_offer_result_refused", &FileOfferResult{OfferID: "o-2", Status: AckRejected, Code: CodeFileTooLarge, Message: "le fichier dépasse 64 Mio"}},
+	{"prompt_file", &Prompt{CommandID: "cmd-7", SessionID: "a1b2c3d4e5f6", Content: []Content{
+		{Type: ContentText, Text: "Voici le journal"}, {Type: ContentFile, File: &FileInfo{ID: "f-3c9a01d2e4b5"}},
+	}}},
+	{"prompt_file_adapter", &Prompt{CommandID: "cmd-7", Delivery: DeliveryStandard, Content: []Content{
+		{Type: ContentText, Text: "Voici le journal"},
+		{Type: ContentFile, File: &FileInfo{ID: "f-3c9a01d2e4b5", Name: "app.log", Size: 812, MimeType: "text/plain", State: FileVerified,
+			SHA256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae", Path: "/home/dev/.local/state/teskatl/files/f-3c9a01d2e4b5"}},
+	}, Origin: &Origin{Kind: OriginClient, Client: "teskatl-cli"}}},
+	{"record_file_offered", &RecordMsg{Record{SessionID: "a1b2c3d4e5f6", Seq: 51, Time: t0, Event: Event{Kind: EventFileOffered, TurnID: "t2", Key: "f-77aa",
+		File:   &FileInfo{ID: "f-77aa", Name: "rapport.md", Size: 10, MimeType: "text/markdown", Direction: DirectionToClient, State: FileVerified, Caption: "le rapport", SHA256: "5e8ad4b0c0b5b8e0b9e2c5a6f1d1c4c5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1"},
+		Origin: &Origin{Kind: OriginAgent}}}}},
+	{"event_file_received", &EventMsg{Seq: 30, Event: Event{Kind: EventFileReceived, TurnID: "t2", Key: "f-3c9a01d2e4b5",
+		File: &FileInfo{ID: "f-3c9a01d2e4b5", Name: "app.log", Size: 812, MimeType: "text/plain", Path: ".teskatl/inbox/app.log"}}}},
 	{"get_status", &GetStatus{ID: "r1"}},
 	{"status", &Status{ID: "r1", Version: "dev", ProtocolVersion: 1, PID: 4242, Socket: "/run/user/1000/teskatl/daemon.sock", StartedAt: t0, Sessions: 3, ActiveSessions: 2, Adapters: 2, Clients: 1}},
 	{"list_sessions", &ListSessions{ID: "r2"}},
@@ -76,9 +154,24 @@ var samples = []struct {
 	}}}},
 	{"subscribe", &Subscribe{ID: "r3", SessionID: "a1b2c3d4e5f6", AfterSeq: 41}},
 	{"subscribed", &Subscribed{ID: "r3", Session: SessionInfo{ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent"}, Capabilities: []string{}, Cwd: "/w", State: StateIdle, StartedAt: t0, LastActivity: t0}}},
+	{"subscribed_gap", &Subscribed{ID: "r6", Gap: true, Session: SessionInfo{ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent"}, Capabilities: []string{}, Cwd: "/w", State: StateIdle, StartedAt: t0, LastActivity: t0, FirstSeq: 250, LastSeq: 380}}},
 	{"unsubscribe", &Unsubscribe{ID: "r4", SessionID: "a1b2c3d4e5f6"}},
 	{"record", &RecordMsg{Record{SessionID: "a1b2c3d4e5f6", Seq: 42, Time: t0, Event: Event{Kind: EventStateChanged, State: StateIdle}}}},
 	{"error", &Error{ID: "r5", Code: CodeUnknownSession, Message: "session inconnue : zz"}},
+	{"error_cursor_expired", &Error{SessionID: "a1b2c3d4e5f6", Code: CodeCursorExpired, Message: "journal purgé pendant le rejeu"}},
+	{"status_remote", &Status{ID: "r8", Version: "dev", ProtocolVersion: 1, PID: 4242, Socket: "/run/user/1000/teskatl/daemon.sock", StartedAt: t0, Sessions: 1, ActiveSessions: 1, Adapters: 1, Clients: 1,
+		Remote: &RemoteStatus{PeerID: "12D3KooWMachine", Name: "poste", Listen: []string{"/ip4/0.0.0.0/udp/0/quic-v1"}, Addrs: []string{"/ip4/192.0.2.10/udp/41000/quic-v1/p2p/12D3KooWMachine"},
+			Relays: []RelayStatus{{Addr: "/dns4/relais.example/udp/4002/quic-v1/p2p/12D3KooWRelay", Connected: true, Reserved: true}}, Devices: 1,
+			Connected: []DeviceInfo{{ID: "12D3KooWPhone", Name: "Pixel", PairedAt: t0, Connected: true, Path: "relayed"}}}}},
+	{"pair_start", &PairStart{ID: "r9", TTL: 300, Attempts: 3}},
+	{"pair_offer", &PairOffer{ID: "r9", Code: "482-abeille-acier-aigle", Invite: "teskatl1:oWJpZA", Expires: deadline, Attempts: 3, Machine: "poste", PeerID: "12D3KooWMachine"}},
+	{"pair_update_failed", &PairUpdate{ID: "r9", State: PairAttemptFailed, Remaining: 2, Message: "code d'appairage refusé"}},
+	{"pair_update_succeeded", &PairUpdate{ID: "r9", State: PairSucceeded, Remaining: 2, Device: &DeviceInfo{ID: "12D3KooWPhone", Name: "Pixel", PairedAt: t0}}},
+	{"list_devices", &ListDevices{ID: "r10"}},
+	{"devices", &Devices{ID: "r10", Devices: []DeviceInfo{{ID: "12D3KooWPhone", Name: "Pixel", PairedAt: t0, LastSeen: &deadline}, {ID: "12D3KooWOld", Name: "Ancien", PairedAt: t0, RevokedAt: &deadline}}}},
+	{"revoke_device", &RevokeDevice{ID: "r11", Device: "Pixel"}},
+	{"rename_device", &RenameDevice{ID: "r12", Device: "12D3KooWPhone", Name: "Téléphone"}},
+	{"device", &DeviceMsg{ID: "r12", Device: DeviceInfo{ID: "12D3KooWPhone", Name: "Téléphone", PairedAt: t0}}},
 }
 
 func TestGolden(t *testing.T) {

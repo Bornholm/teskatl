@@ -1,1 +1,1 @@
-{"type":"event","event":{"kind":"message_ended","turn_id":"t1","message_id":"m2","role":"agent","content":[{"type":"thought","text":"réfléchir"},{"type":"text","text":"Bonjour."}],"status":"complete"}}
+{"type":"event","seq":18,"event":{"kind":"message_ended","turn_id":"t1","message_id":"m2","role":"agent","content":[{"type":"thought","text":"réfléchir"},{"type":"text","text":"Bonjour."}],"status":"complete","key":"e-42"}}

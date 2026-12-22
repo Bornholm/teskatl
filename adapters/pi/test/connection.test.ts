@@ -4,7 +4,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "../src/connection.ts";
+import { DaemonLink, MAX_HISTORY_CHUNK, MAX_PENDING, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "../src/connection.ts";
 import type { Hello, Prompt } from "../src/protocol.ts";
 
 const dirs: string[] = [];
@@ -31,6 +31,8 @@ const hello = (): Hello => ({
 class FakeDaemon {
 	server: Server;
 	lines: Record<string, unknown>[] = [];
+	/** Lignes brutes reçues, telles qu'encodées par l'adaptateur. */
+	raw: string[] = [];
 	sockets: Socket[] = [];
 	reply: (hello: Record<string, unknown>) => object = () => ({ type: "welcome", version: 1, session_id: "abc" });
 	private waiters: (() => void)[] = [];
@@ -46,7 +48,9 @@ class FakeDaemon {
 				buf += chunk;
 				let nl: number;
 				while ((nl = buf.indexOf("\n")) >= 0) {
-					const msg = JSON.parse(buf.slice(0, nl));
+					const line = buf.slice(0, nl);
+					const msg = JSON.parse(line);
+					this.raw.push(line);
 					buf = buf.slice(nl + 1);
 					this.lines.push(msg);
 					if (msg.type === "hello") s.write(JSON.stringify(this.reply(msg)) + "\n");
@@ -161,6 +165,159 @@ describe("DaemonLink", () => {
 		await d.waitFor((l) => l.length >= 4);
 		assert.deepEqual(types(d.lines), ["hello", "event:history_gap", "event:message_delta", "event:message_delta"]);
 		assert.equal((d.lines[1].event as { missing: number }).missing, 3);
+		await link.close();
+		await d.close();
+	});
+
+	it("renvoie ce que le démon n'a pas journalisé avant de mourir, sans le reste", async () => {
+		const path = socketPath();
+		let d = new FakeDaemon(path);
+		await d.listen();
+		let disconnected!: () => void;
+		const lost = new Promise<void>((r) => (disconnected = r));
+		const link = new DaemonLink({
+			socketPath: path,
+			daemonCommand: null,
+			hello,
+			onPrompt: () => {},
+			minBackoff: 20,
+			maxBackoff: 50,
+			onStatus: (s) => s === "disconnected" && disconnected(),
+		});
+		link.start();
+		await d.waitFor((l) => l.length >= 1);
+		await new Promise((r) => setTimeout(r, 20));
+		// Trois événements écrits avec succès ; le démon meurt après avoir
+		// journalisé le premier seulement.
+		for (const t of ["a", "b", "c"]) link.event({ kind: "message_delta", text: t });
+		await d.waitFor((l) => l.length >= 4);
+		assert.deepEqual(
+			d.lines.slice(1).map((l) => l.seq),
+			[1, 2, 3],
+		);
+		await d.close();
+		await lost;
+		link.event({ kind: "message_delta", text: "d" });
+		d = new FakeDaemon(path);
+		d.reply = (h) => {
+			assert.equal(h.stream, link.stream);
+			return { type: "welcome", version: 1, session_id: "abc", resumed: true, received: 1 };
+		};
+		await d.listen();
+		await d.waitFor((l) => l.length >= 4);
+		await new Promise((r) => setTimeout(r, 30));
+		assert.deepEqual(
+			d.lines.slice(1).map((l) => [l.seq, (l.event as { text: string }).text]),
+			[
+				[2, "b"],
+				[3, "c"],
+				[4, "d"],
+			],
+		);
+		await link.close();
+		await d.close();
+	});
+
+	it("signale une lacune numérotée quand la réserve n'a plus les messages", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		d.reply = () => ({ type: "welcome", version: 1, session_id: "abc", resumed: true, received: 2 });
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {}, maxQueue: 3, minBackoff: 20, maxBackoff: 40 });
+		for (let i = 1; i <= 10; i++) link.event({ kind: "message_delta", text: String(i) });
+		link.start();
+		await d.listen();
+		await d.waitFor((l) => l.length >= 5);
+		const gap = d.lines[1] as { seq: number; event: { kind: string; missing: number } };
+		assert.equal(gap.event.kind, "history_gap");
+		// Le démon a les messages 1 et 2, la réserve garde 8 à 10 : 3 à 7 manquent.
+		assert.equal(gap.seq, 7);
+		assert.equal(gap.event.missing, 5);
+		assert.deepEqual(
+			d.lines.slice(2).map((l) => l.seq),
+			[8, 9, 10],
+		);
+		await link.close();
+		await d.close();
+	});
+
+	it("découpe l'historique sans séparer une entrée, et le numérote", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		await d.listen();
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {} });
+		const big = "x".repeat(400_000);
+		const events = [];
+		for (let i = 0; i < 4; i++) {
+			events.push({ kind: "message_started", key: `k${i}`, content: [{ type: "text", text: big }] });
+			events.push({ kind: "message_ended", key: `k${i}`, content: [{ type: "text", text: big }] });
+		}
+		link.history(events);
+		link.event({ kind: "turn_started" });
+		link.start();
+		await d.waitFor((l) => l.some((x) => x.type === "event"));
+		const hist = d.lines.filter((l) => l.type === "history") as { seq: number; events: { key: string }[] }[];
+		assert.ok(hist.length >= 2, `${hist.length} messages d'historique`);
+		assert.deepEqual(
+			hist.flatMap((h) => h.events.map((e) => e.key)),
+			events.map((e) => e.key),
+		);
+		for (const h of hist) assert.equal(h.events.length % 2, 0, "une entrée coupée en deux");
+		assert.deepEqual(
+			d.lines.filter((l) => l.type !== "hello").map((l) => l.seq),
+			hist.map((_, i) => i + 1).concat([hist.length + 1]),
+		);
+		await link.close();
+		await d.close();
+	});
+
+	it("borne les messages d'historique en octets encodés, pas en caractères", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		await d.listen();
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {} });
+		// 200 000 caractères, 400 000 octets en UTF-8 : trois tiennent en
+		// caractères dans la borne, pas en octets.
+		const text = "é".repeat(200_000);
+		const events = [0, 1, 2].map((i) => ({ kind: "message_ended", key: `k${i}`, content: [{ type: "text" as const, text }] }));
+		link.history(events);
+		link.event({ kind: "turn_started" });
+		link.start();
+		await d.waitFor((l) => l.some((x) => x.type === "event"));
+		const raw = d.raw.filter((l) => l.startsWith('{"type":"history"'));
+		assert.ok(raw.length >= 2, `${raw.length} message(s) d'historique`);
+		for (const line of raw) {
+			assert.ok(Buffer.byteLength(line) <= MAX_HISTORY_CHUNK + 1024, `message de ${Buffer.byteLength(line)} octets`);
+		}
+		const hist = d.lines.filter((l) => l.type === "history") as { events: { key: string; content: { text: string }[] }[] }[];
+		assert.deepEqual(
+			hist.flatMap((h) => h.events.map((e) => e.key)),
+			["k0", "k1", "k2"],
+		);
+		assert.equal(hist[0].events[0].content[0].text, text);
+		await link.close();
+		await d.close();
+	});
+
+	it("replie les accusés d'une même commande et trace ceux qu'il abandonne", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		await d.listen();
+		const logs: string[] = [];
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {}, log: (m) => logs.push(m) });
+		// Avant la connexion : tout attend.
+		link.send({ type: "command_ack", command_id: "c-same", status: "accepted" });
+		for (let i = 0; i < MAX_PENDING; i++) link.send({ type: "command_ack", command_id: `c${i}`, status: "accepted" });
+		link.send({ type: "command_ack", command_id: "c-same", status: "rejected", code: "agent_rejected" });
+		link.start();
+		await d.waitFor((l) => l.filter((x) => x.type === "command_ack").length >= MAX_PENDING);
+		await new Promise((r) => setTimeout(r, 50));
+		const acks = d.lines.filter((l) => l.type === "command_ack") as { command_id: string; status: string }[];
+		assert.equal(acks.length, MAX_PENDING);
+		const same = acks.filter((a) => a.command_id === "c-same");
+		assert.deepEqual(same.map((a) => a.status), ["rejected"], "accusés d'une commande non repliés");
+		// Le plus ancien accusé d'une autre commande est abandonné, et tracé.
+		assert.ok(!acks.some((a) => a.command_id === "c0"));
+		assert.ok(logs.some((m) => m.includes("accusé de la commande c0 abandonné")), logs.join("\n"));
 		await link.close();
 		await d.close();
 	});

@@ -2694,7 +2694,7 @@ Les valeurs chiffrées sont des cibles proposées, à confirmer par la mesure.
 |---|---|---|
 | H-01 | L'agent permet à un adaptateur d'observer ses messages et ses appels d'outils. | L'agent ne peut pas être pris en charge. |
 | H-02 | L'agent permet d'injecter une instruction dans une session en cours. | La session est en lecture seule, capacité non déclarée. |
-| H-03 | L'adaptateur de Pi peut lire l'historique de la session à l'ouverture. À vérifier, voir DO-10. | La conversation commence au raccordement. |
+| H-03 | L'adaptateur de Pi peut lire l'historique de la session à l'ouverture. Vérifié en phase 2, voir l'annexe A. | La conversation commence au raccordement. |
 | H-04 | Le service en arrière-plan d'Android peut rester actif tant qu'une session est suivie. À vérifier, voir DO-11. | Le service de réveil devient le seul moyen de notifier. |
 | H-05 | Un utilisateur possède un petit nombre de machines et d'appareils. | Les écrans de liste et les droits par appareil sont à revoir. |
 | H-06 | La machine reste allumée et connectée pendant le travail de l'agent. | Aucun suivi n'est possible, l'application l'indique. |
@@ -2787,10 +2787,10 @@ F-20 ne se livre pas en une fois. La phase 1 pose l'annonce de l'agent, les capa
 | DO-04 | Service de réveil | FCM, UnifiedPush, ou les deux | À décider en phase 9, après mesure |
 | DO-05 | Définition d'un outil destructeur | Liste par agent dans l'adaptateur, ou indication fournie par l'agent | Indication de l'agent quand elle existe, liste sinon |
 | DO-06 | Droits par appareil | Droits identiques, ou appareil en lecture seule | Droits identiques pour la première version |
-| DO-07 | Durée et taille de conservation des journaux | Valeurs par défaut à fixer | À fixer après la phase 2 |
+| DO-07 | Durée et taille de conservation des journaux | Valeurs par défaut à fixer | Proposé en phase 2 : 30 jours et 32 Mio par session, sessions terminées effacées après 14 jours, réglables au démarrage du démon |
 | DO-08 | Délai d'expiration par défaut d'une approbation | Aucun délai, ou délai long | Aucun délai par défaut, réglable |
 | DO-09 | Taille maximale d'un fichier | Valeur par défaut à fixer | À fixer après mesure sur relais |
-| DO-10 | Lecture de l'historique par l'adaptateur de Pi | À vérifier dans la documentation de Pi et par un essai | Vérification en phase 0 |
+| DO-10 | Lecture de l'historique par l'adaptateur de Pi | À vérifier dans la documentation de Pi et par un essai | Levée : `getBranch()`, vérifié par un essai en phase 2 |
 | DO-11 | Durée autorisée du service en arrière-plan sur les versions récentes d'Android | À vérifier dans la documentation d'Android | Vérification en phase 0 |
 | DO-12 | Accusé de réception des commandes | L'ajouter au contrat, ou s'appuyer sur le journal seul | L'ajouter, voir CE-05 |
 | DO-13 | Révocation demandée depuis le téléphone | L'autoriser pour soi-même seulement, ou pour tout appareil | Pour soi-même seulement |
@@ -2881,12 +2881,13 @@ L'adaptateur de Pi est une extension TypeScript chargée par Pi en mode interact
 | Envoi d'un fichier par l'agent | Outil `send_to_phone` déclaré par `pi.registerTool` |
 | Image dans l'instruction | Contenu d'image en base64 dans le message |
 | Autre fichier reçu | Dépôt dans `.teskatl/inbox/` du répertoire de travail, chemin cité dans l'instruction |
-| Historique à l'ouverture | Lecture par `ctx.sessionManager`, à vérifier, voir DO-10 |
+| Historique à l'ouverture | Lecture de la branche courante par `ctx.sessionManager.getBranch()` à l'ouverture ; messages de l'utilisateur et de l'agent, appels d'outils et leurs résultats |
+| Clé stable d'une entrée | Rôle et heure de création du message (`timestamp`), identifiant de l'appel pour un outil ; la même en direct et dans l'historique |
 | Interface locale | Interface en terminal de Pi |
 
 ## A.3. Capacités déclarées
 
-L'adaptateur de Pi déclare toutes les capacités du tableau de F-20, sous réserve de la vérification DO-10 pour l'historique à l'ouverture.
+L'adaptateur de Pi déclare les capacités du tableau de F-20 que la phase en cours met en œuvre, dont l'historique à l'ouverture depuis la phase 2.
 
 ## A.4. Particularités
 
@@ -2894,3 +2895,5 @@ L'adaptateur de Pi déclare toutes les capacités du tableau de F-20, sous rése
 - Pi exige un mode de livraison pour toute instruction envoyée pendant un tour.
 - L'événement `agent_end` de Pi ne marque pas la fin d'un tour, car une relance ou une instruction en file peut suivre. L'adaptateur se fonde sur `agent_settled`.
 - Le rechargement de l'extension invalide son contexte. L'adaptateur se réenregistre auprès du démon sans créer de session nouvelle.
+- Chaque instance de l'extension renvoie l'historique à son ouverture, rechargement compris. Le démon l'ignore pour les entrées déjà journalisées, reconnues par leur clé.
+- Pi émet un fragment par morceau de texte reçu du modèle. L'adaptateur regroupe les fragments consécutifs d'un même message sur 50 ms.
