@@ -456,4 +456,5 @@
     <string name="rendezvous_none">Local network only</string>
     <string name="rendezvous_help">Rendezvous server addresses (one per line, multiaddress ending in /p2p/…). Needed to pair by code outside the local network; the QR code already carries the machine\'s own.</string>
     <string name="rendezvous_invalid">Invalid address: %1$s</string>
+    <string name="file_no_app">No app opens this type of file: use Share.</string>
 </resources>

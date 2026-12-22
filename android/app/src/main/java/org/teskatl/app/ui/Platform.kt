@@ -143,13 +143,15 @@ fun importFailureText(tooLarge: Int, unreadable: Int): String = listOfNotNull(
     if (unreadable > 0) pluralStringResource(R.plurals.import_unreadable, unreadable, unreadable) else null,
 ).joinToString(" ")
 
-// Ouvre un fichier reçu dans une application compatible (F15-10).
+// Ouvre un fichier reçu dans une application compatible (F15-10). Sans
+// application pour ce type, le dit, plutôt que de ne rien faire.
 fun openFile(context: Context, file: File): Boolean = try {
     val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uriFor(context, file), mimeOf(file))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     context.startActivity(intent)
     true
 } catch (_: ActivityNotFoundException) {
+    android.widget.Toast.makeText(context, R.string.file_no_app, android.widget.Toast.LENGTH_LONG).show()
     false
 }
 
