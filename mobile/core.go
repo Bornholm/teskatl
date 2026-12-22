@@ -116,9 +116,12 @@ func Open(stateDir, deviceName, optionsJSON string, listener Listener) (*Core, e
 	if stateDir == "" {
 		return nil, errorf(CodeBadRequest, "répertoire d'état manquant")
 	}
-	for _, l := range [][]string{o.Relays, o.Rendezvous} {
-		if _, err := relayurl.ParseList(l); err != nil {
-			return nil, errorf(CodeBadRequest, "options : relais : %v", err)
+	for _, l := range []struct {
+		what  string
+		addrs []string
+	}{{"relais", o.Relays}, {"rendez-vous", o.Rendezvous}} {
+		if _, err := relayurl.ParseList(l.addrs); err != nil {
+			return nil, errorf(CodeBadRequest, "options : %s : %v", l.what, err)
 		}
 	}
 	if strings.TrimSpace(deviceName) == "" {

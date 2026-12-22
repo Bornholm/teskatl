@@ -37,11 +37,21 @@ func (c *Core) ResolveRelay(address string) (string, error) {
 	c.mu.Lock()
 	network := c.network
 	c.mu.Unlock()
-	if e.Code == relayurl.CodeNameNotFound && !network {
+	return mustJSON(resolvedView(a, e, err, network)), nil
+}
+
+// resolvedView est la vue d'une résolution qui vient de finir par err. Une
+// erreur donne toujours un échec, même si l'entrée n'en porte pas (résolution
+// interrompue).
+func resolvedView(address string, e relayurl.Entry, err error, network bool) relayView {
+	switch {
+	case err != nil && e.Code == "":
+		e.Code, e.Error = relayurl.CodeNoAnswer, err.Error()
+	case e.Code == relayurl.CodeNameNotFound && !network:
 		// Sans réseau, Android répond qu'aucun nom n'existe.
 		e.Code = relayurl.CodeNoAnswer
 	}
-	return mustJSON(siteView(a, e)), nil
+	return siteView(address, e)
 }
 
 // SetRelays remplace à chaud les relais et les rendez-vous propres au

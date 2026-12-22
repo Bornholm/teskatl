@@ -1,12 +1,17 @@
 package mobile
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/bornholm/teskatl/internal/relayurl"
 )
 
 const relayAddr = "/dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"
@@ -76,6 +81,29 @@ func TestResolveRelay(t *testing.T) {
 		if v := resolve(t, c, in); v.Failure == nil || v.Failure.Code != code || v.FetchedAt != nil {
 			t.Errorf("%q : %+v %+v, attendu %s", in, v, v.Failure, code)
 		}
+	}
+}
+
+func TestOpenNamesTheBadList(t *testing.T) {
+	for field, want := range map[string]string{"relays": "options : relais", "rendezvous": "options : rendez-vous"} {
+		_, err := Open(t.TempDir(), "Pixel", fmt.Sprintf(`{%q:["none"]}`, field), nil)
+		if err == nil || CodeOf(err.Error()) != CodeBadRequest || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s : %v", field, err)
+		}
+	}
+}
+
+// Une résolution interrompue ne passe pas pour une réussite.
+func TestInterruptedResolutionFails(t *testing.T) {
+	at := time.Now()
+	e := relayurl.Entry{Relays: []string{relayAddr}, FetchedAt: at}
+	v := resolvedView("https://relay.example.org", e, context.Canceled, true)
+	if v.Failure == nil || v.Failure.Code != CodeRelayNoAnswer || v.FetchedAt == nil || len(v.Relays) != 1 || v.Rendezvous == nil {
+		t.Fatalf("%+v", v)
+	}
+	e.Code = relayurl.CodeNameNotFound
+	if v := resolvedView("https://relay.example.org", e, errors.New("x"), false); v.Failure.Code != CodeRelayNoAnswer {
+		t.Fatalf("sans réseau : %+v", v.Failure)
 	}
 }
 
