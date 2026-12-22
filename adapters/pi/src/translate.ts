@@ -4,6 +4,7 @@
 // lit les champs documentés, ce qui permet de le tester sans Pi. Les noms et
 // les états de Pi s'arrêtent ici ; seul le modèle commun en sort.
 
+import { noteEvents } from "./notes.ts";
 import type { Content, Event, ToolCall } from "./protocol.ts";
 
 /** Taille maximale d'une sortie d'outil relayée. */
@@ -56,6 +57,10 @@ export interface PiEntry {
 	/** Date d'enregistrement de l'entrée (ISO 8601) : celle de la fin du message. */
 	timestamp?: string;
 	message?: PiMessage;
+	/** Entrée custom_message : message mis par une extension. */
+	customType?: string;
+	content?: string | PiPart[];
+	display?: boolean;
 }
 
 export interface PiStreamEvent {
@@ -154,15 +159,20 @@ function dateOf(t: number | string | undefined): string | undefined {
 /**
  * Traduit la branche courante d'une session de Pi en historique du modèle
  * commun : messages de l'utilisateur et de l'agent, appels d'outils et leurs
- * résultats, chacun avec sa clé stable et sa date d'origine. Un message
- * commence à sa création et finit à son enregistrement ; un appel d'outil
- * commence à la fin du message qui le demande et finit à la création de son
- * résultat. Les autres entrées (réglages,
- * résumés, données d'extension) n'ont pas d'équivalent et sont omises.
+ * résultats, messages d'extension affichés, chacun avec sa clé stable et sa
+ * date d'origine. Un message commence à sa création et finit à son
+ * enregistrement ; un appel d'outil commence à la fin du message qui le
+ * demande et finit à la création de son résultat. Les autres entrées
+ * (réglages, résumés, données d'extension) n'ont pas d'équivalent et sont
+ * omises.
  */
 export function historyEvents(entries: PiEntry[]): Event[] {
 	const out: Event[] = [];
 	for (const entry of entries) {
+		if (entry.type === "custom_message") {
+			out.push(...noteEvents(entry, `h.${entry.id}`, toContent(entry.content)));
+			continue;
+		}
 		if (entry.type !== "message" || !entry.message) continue;
 		const m = entry.message;
 		const id = `h.${entry.id}`;

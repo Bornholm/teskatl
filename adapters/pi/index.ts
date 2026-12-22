@@ -36,6 +36,7 @@
 // dialogue qu'elle ouvre est signalé aux clients (ui_prompt_start et
 // ui_prompt_end, src/localprompt.ts), qui ne peuvent pas y répondre.
 
+import { randomUUID } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -46,11 +47,14 @@ import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } 
 import { DEFAULT_MAX_OFFER, FileError, placeInInbox } from "./src/files.ts";
 import { localPrompt } from "./src/localprompt.ts";
 import { obsoleteWarning } from "./src/obsolete.ts";
+import { noteEvents, type ExtensionNote } from "./src/notes.ts";
 import { OfferManager, offeredText } from "./src/offers.ts";
 import { PromptHandler } from "./src/prompts.ts";
 import { followed } from "./src/modes.ts";
-import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type LocalPrompt } from "./src/protocol.ts";
-import { EXTRA_KEY, Translator, historyEvents, type PiEntry, type PiMessage, type PiStreamEvent, type PiToolEvent } from "./src/translate.ts";
+import { ASK_TOOL, Channels, QuestionManager } from "./src/questions.ts";
+import { parseTasks, tasksOf, TODO_TOOL } from "./src/tasks.ts";
+import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type LocalPrompt, type TaskList } from "./src/protocol.ts";
+import { EXTRA_KEY, Translator, historyEvents, toContent, type PiEntry, type PiMessage, type PiStreamEvent, type PiToolEvent } from "./src/translate.ts";
 
 const AGENT_NAME = "pi";
 
@@ -110,11 +114,16 @@ class Runtime {
 	readonly translator: Translator;
 	readonly prompts: PromptHandler;
 	readonly offers: OfferManager;
+	readonly questions: QuestionManager;
+	private readonly unsubscribe: (() => void)[] = [];
+	private tasks: TaskList | undefined;
+	private noteN = 0;
 	/** Dialogue ouvert dans le terminal. */
 	private prompted: LocalPrompt | undefined;
 	private readonly link: DaemonLink;
 	private readonly deltas: DeltaCoalescer;
 	private readonly pi: ExtensionAPI;
+	private readonly instance: string;
 	private ctx: ExtensionContext;
 	private readonly startLink: Link | undefined;
 
@@ -123,7 +132,8 @@ class Runtime {
 		this.ctx = ctx;
 		// Identifiants propres à cette instance : un rechargement rattache la
 		// même session Teskatl, sans réutiliser les identifiants précédents.
-		this.translator = new Translator(`${Date.now().toString(36)}.`);
+		this.instance = `${Date.now().toString(36)}.`;
+		this.translator = new Translator(this.instance);
 		this.startLink = this.linkFor(reason, previousSessionFile);
 		const socketPath = defaultSocketPath();
 		this.link = new DaemonLink({
@@ -133,6 +143,7 @@ class Runtime {
 			hello: () => this.hello(),
 			onPrompt: (p) => this.prompts.handle(p),
 			onCancel: (c) => this.cancel(c),
+			onQuestionReply: (r) => this.questions.onReply(r),
 			onFileOfferResult: (r) => this.offers.onResult(r),
 			onStatus: (s, detail) => {
 				// Une coupure ne fait pas échouer les offres en attente : le
@@ -156,6 +167,21 @@ class Runtime {
 			allowOutside: process.env.TESKATL_SEND_ANYWHERE === "1",
 			maxSize: maxOfferSize(),
 		});
+		this.questions = new QuestionManager({
+			emit: (channel, data) => this.pi.events.emit(channel, data),
+			publish: (ev) => this.emit([ev]),
+			sendAck: (ack) => this.link.send(ack),
+			currentTurn: () => this.translator.currentTurn,
+			newId: randomUUID,
+			log,
+		});
+		this.listen(Channels.prompt, (data) => {
+			// Sans terminal, l'extension pose ses questions par les
+			// dialogues de l'hôte et refuse une réponse extérieure.
+			if (this.ctx.mode === "tui") this.questions.onPrompt(data);
+		});
+		this.listen(Channels.blocked, (data) => this.questions.onBlocked(data));
+		this.listen(Channels.answerResult, (data) => this.questions.onAnswerResult(data));
 		this.prompts = new PromptHandler({
 			sendAck: (ack) => this.link.send(ack),
 			agent: { sendUserMessage: (content, options) => this.pi.sendUserMessage(content, options) },
@@ -172,6 +198,65 @@ class Runtime {
 		// l'ouverture, avant tout événement relayé en direct (F12-05). Le
 		// démon ignore les entrées qu'il connaît déjà, par leur clé (F12-06).
 		this.sendHistory();
+		this.tasks = this.branchTasks();
+	}
+
+	/** Écoute un canal du bus des extensions jusqu'à la fin de la session. */
+	private listen(channel: string, handler: (data: unknown) => void): void {
+		this.unsubscribe.push(
+			this.pi.events.on(channel, (data) => {
+				try {
+					handler(data);
+				} catch (err) {
+					log(`${channel} : ${String(err)}`);
+				}
+			}),
+		);
+	}
+
+	private branchTasks(): TaskList | undefined {
+		try {
+			return tasksOf(this.ctx.sessionManager.getBranch());
+		} catch (err) {
+			log(`tâches illisibles : ${String(err)}`);
+			return undefined;
+		}
+	}
+
+	/** Retient une liste de tâches et la publie si elle a changé. */
+	private setTasks(tasks: TaskList | undefined): void {
+		if (!tasks || JSON.stringify(tasks) === JSON.stringify(this.tasks)) return;
+		this.tasks = tasks;
+		this.emit([{ kind: "tasks_updated", turn_id: this.translator.currentTurn, tasks }]);
+	}
+
+	/**
+	 * Relit les tâches de la conversation : après un changement de branche,
+	 * ou un appel fait par un autre outil. La liste d'une branche qui n'en a
+	 * pas est vide.
+	 */
+	refreshTasks(): void {
+		if (this.tasks || this.hasTool(TODO_TOOL)) this.setTasks(this.branchTasks() ?? (this.tasks ? { items: [] } : undefined));
+	}
+
+	private hasTool(name: string): boolean {
+		try {
+			return this.pi.getAllTools().some((t) => t.name === name);
+		} catch {
+			return false;
+		}
+	}
+
+	/** Fin d'un appel : son résultat peut clore des questions ou changer les tâches. */
+	toolDetails(toolName: string, toolCallId: string, result: unknown): void {
+		const details = (result as { details?: unknown } | undefined)?.details;
+		this.questions.onToolEnd(toolCallId, details);
+		if (toolName === TODO_TOOL) this.setTasks(parseTasks(details));
+	}
+
+	/** Message mis dans la conversation par une extension. */
+	note(message: ExtensionNote & { content?: string | [] }): void {
+		this.emit(noteEvents(message, `${this.instance}x${++this.noteN}`, toContent(message.content), this.translator.currentTurn));
 	}
 
 	private sendHistory(): void {
@@ -239,6 +324,7 @@ class Runtime {
 			reject(Codes.agentRejected, `interruption impossible : ${err instanceof Error ? err.message : String(err)}`);
 			return;
 		}
+		this.questions.dismiss();
 		log(`tour ${turn} interrompu à la demande d'un client`);
 		this.link.send({ type: "command_ack", command_id: c.command_id, status: "accepted" });
 	}
@@ -270,6 +356,7 @@ class Runtime {
 			Capabilities.fileUpload,
 			Capabilities.fileOffer,
 		];
+		if (this.ctx.mode === "tui" && this.hasTool(ASK_TOOL)) caps.push(Capabilities.questions);
 		if (this.ctx.mode === "tui") caps.push(Capabilities.localUI);
 		const sm = this.ctx.sessionManager;
 		const hello: Hello = {
@@ -283,6 +370,8 @@ class Runtime {
 			title: this.pi.getSessionName() || undefined,
 			link: this.startLink,
 			local_prompt: this.prompted,
+			questions: this.questions.pending,
+			tasks: this.tasks,
 			extra: { [EXTRA_KEY]: { session_file: sm.getSessionFile() ?? null, mode: this.ctx.mode } },
 		};
 		if (this.translator.busy || !this.ctx.isIdle()) {
@@ -321,6 +410,8 @@ class Runtime {
 
 	async shutdown(reason: string): Promise<void> {
 		this.offers.failAll("session fermée");
+		for (const off of this.unsubscribe) off();
+		this.questions.closeAll();
 		this.deltas.flush();
 		this.prompts.dispose();
 		const sm = this.ctx.sessionManager;
@@ -419,7 +510,14 @@ export default function teskatl(pi: ExtensionAPI): void {
 	});
 
 	pi.on("agent_start", (_e, ctx) => run("agent_start", ctx, (rt) => rt.emit(rt.translator.agentStart())));
-	pi.on("agent_settled", (e, ctx) => run("agent_settled", ctx, (rt) => rt.emit(rt.translator.agentSettled(e.aborted))));
+	pi.on("agent_settled", (e, ctx) =>
+		run("agent_settled", ctx, (rt) => {
+			rt.questions.closeAll();
+			rt.refreshTasks();
+			rt.emit(rt.translator.agentSettled(e.aborted));
+		}),
+	);
+	pi.on("session_tree", (_e, ctx) => run("session_tree", ctx, (rt) => rt.refreshTasks()));
 	pi.on("message_start", (e, ctx) =>
 		run("message_start", ctx, (rt) => rt.emit(rt.translator.messageStart(e.message as PiMessage))),
 	);
@@ -429,14 +527,28 @@ export default function teskatl(pi: ExtensionAPI): void {
 		),
 	);
 	pi.on("message_end", (e, ctx) =>
-		run("message_end", ctx, (rt) => rt.emit(rt.translator.messageEnd(e.message as PiMessage))),
+		run("message_end", ctx, (rt) => {
+			if (e.message.role === "custom") rt.note(e.message as ExtensionNote & { content?: string | [] });
+			else rt.emit(rt.translator.messageEnd(e.message as PiMessage));
+		}),
 	);
 	pi.on("tool_execution_start", (e, ctx) => run("tool_execution_start", ctx, (rt) => rt.emit(rt.translator.toolStart(e))));
 	pi.on("tool_execution_update", (e, ctx) =>
 		run("tool_execution_update", ctx, (rt) => rt.emit(rt.translator.toolUpdate(e))),
 	);
-	pi.on("tool_execution_end", (e, ctx) => run("tool_execution_end", ctx, (rt) => rt.emit(rt.translator.toolEnd(e))));
-	pi.on("ui_prompt_start", (e, ctx) => run("ui_prompt_start", ctx, (rt) => rt.setLocalPrompt(localPrompt(e.kind, e.title))));
+	pi.on("tool_execution_end", (e, ctx) =>
+		run("tool_execution_end", ctx, (rt) => {
+			rt.emit(rt.translator.toolEnd(e));
+			rt.toolDetails(e.toolName, e.toolCallId, e.result);
+		}),
+	);
+	pi.on("ui_prompt_start", (e, ctx) =>
+		run("ui_prompt_start", ctx, (rt) => {
+			// L'écran qui montre des questions est déjà signalé par elles.
+			if (e.kind === "custom" && rt.questions.pending.length > 0) return;
+			rt.setLocalPrompt(localPrompt(e.kind, e.title));
+		}),
+	);
 	pi.on("ui_prompt_end", (_e, ctx) => run("ui_prompt_end", ctx, (rt) => rt.setLocalPrompt(undefined)));
 	pi.on("input", (e, ctx) => run("input", ctx, (rt) => rt.prompts.onInput(e.text, e.source)));
 	pi.on("model_select", (e, ctx) =>

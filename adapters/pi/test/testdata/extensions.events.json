@@ -1,0 +1,148 @@
+[
+  {
+    "kind": "question_asked",
+    "turn_id": "t1",
+    "key": "q-1",
+    "questionnaire": {
+      "id": "q-1",
+      "turn_id": "t1",
+      "tool_call_id": "call-1",
+      "questions": [
+        {
+          "text": "Quelle base ?",
+          "free_text": true,
+          "options": [
+            {
+              "label": "SQLite",
+              "description": "un fichier"
+            },
+            {
+              "label": "bbolt",
+              "preview": true
+            }
+          ],
+          "header": "Base"
+        },
+        {
+          "text": "Quoi d'autre ?",
+          "free_text": true,
+          "options": [
+            {
+              "label": "Tests"
+            },
+            {
+              "label": "Docs"
+            }
+          ],
+          "header": "Options",
+          "multiple": true
+        }
+      ]
+    }
+  },
+  {
+    "kind": "question_closed",
+    "turn_id": "t1",
+    "key": "q-1",
+    "questionnaire": {
+      "id": "q-1",
+      "turn_id": "t1",
+      "tool_call_id": "call-1",
+      "questions": [
+        {
+          "text": "Quelle base ?",
+          "free_text": true,
+          "options": [
+            {
+              "label": "SQLite",
+              "description": "un fichier"
+            },
+            {
+              "label": "bbolt",
+              "preview": true
+            }
+          ],
+          "header": "Base"
+        },
+        {
+          "text": "Quoi d'autre ?",
+          "free_text": true,
+          "options": [
+            {
+              "label": "Tests"
+            },
+            {
+              "label": "Docs"
+            }
+          ],
+          "header": "Options",
+          "multiple": true
+        }
+      ],
+      "resolution": {
+        "outcome": "answered",
+        "answers": [
+          {
+            "question": 0,
+            "options": [
+              1
+            ]
+          },
+          {
+            "question": 1,
+            "options": [
+              0
+            ],
+            "text": "et la CI",
+            "note": "vite"
+          }
+        ],
+        "decided_by": {
+          "kind": "client",
+          "client": "Pixel",
+          "command_id": "c1"
+        }
+      }
+    }
+  },
+  {
+    "kind": "tasks_updated",
+    "tasks": {
+      "items": [
+        {
+          "id": "1",
+          "title": "Lire",
+          "status": "in_progress",
+          "activity": "lit"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "message_started",
+    "message_id": "x1",
+    "role": "agent",
+    "key": "custom:9a60fcd67571eb40ad559657",
+    "origin": {
+      "kind": "extension",
+      "name": "sous-agent"
+    }
+  },
+  {
+    "kind": "message_ended",
+    "message_id": "x1",
+    "role": "agent",
+    "key": "custom:9a60fcd67571eb40ad559657",
+    "origin": {
+      "kind": "extension",
+      "name": "sous-agent"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "fini"
+      }
+    ],
+    "status": "complete"
+  }
+]

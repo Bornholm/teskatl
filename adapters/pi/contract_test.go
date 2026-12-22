@@ -13,7 +13,7 @@ import (
 )
 
 func TestAdapterEventsMatchContract(t *testing.T) {
-	for _, f := range []string{"test/testdata/turn.events.json", "test/testdata/history.events.json"} {
+	for _, f := range []string{"test/testdata/turn.events.json", "test/testdata/history.events.json", "test/testdata/extensions.events.json"} {
 		t.Run(f, func(t *testing.T) { checkEvents(t, f) })
 	}
 }
@@ -32,6 +32,7 @@ func checkEvents(t *testing.T, file string) {
 		proto.EventMessageStarted: true, proto.EventMessageDelta: true, proto.EventMessageEnded: true,
 		proto.EventToolCallStarted: true, proto.EventToolCallUpdated: true, proto.EventToolCallEnded: true,
 		proto.EventSessionUpdated: true, proto.EventHistoryGap: true,
+		proto.EventQuestionAsked: true, proto.EventQuestionClosed: true, proto.EventTasksUpdated: true,
 	}
 	for _, e := range events {
 		dec := json.NewDecoder(bytes.NewReader(e))

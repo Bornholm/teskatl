@@ -40,7 +40,9 @@ export interface FileInfo {
 }
 
 export interface Origin {
-	kind: "local_ui" | "client" | "agent" | "daemon" | (string & {});
+	kind: "local_ui" | "client" | "agent" | "daemon" | "extension" | (string & {});
+	/** Nom de l'extension, pour l'origine extension. */
+	name?: string;
 	command_id?: string;
 	client?: string;
 }
@@ -70,6 +72,51 @@ export interface LocalPrompt {
 	title?: string;
 }
 
+/** Question de l'agent, avec ses choix. */
+export interface Question {
+	header?: string;
+	text: string;
+	multiple?: boolean;
+	options?: { label: string; description?: string; preview?: boolean }[];
+	free_text?: boolean;
+}
+
+/** Réponse à une question ; rangs à partir de 0. */
+export interface QuestionAnswer {
+	question: number;
+	options?: number[];
+	text?: string;
+	note?: string;
+}
+
+export interface QuestionResolution {
+	outcome: "answered" | "declined" | "closed";
+	answers?: QuestionAnswer[];
+	note?: string;
+	decided_by: { kind: "local_ui" | "client" | "cancellation"; client?: string; command_id?: string };
+}
+
+export interface Questionnaire {
+	id: string;
+	turn_id?: string;
+	tool_call_id?: string;
+	questions: Question[];
+	resolution?: QuestionResolution;
+}
+
+/** Tâche de la liste que tient l'agent. */
+export interface Task {
+	id: string;
+	title: string;
+	status: "pending" | "in_progress" | "completed";
+	activity?: string;
+	depends_on?: string[];
+}
+
+export interface TaskList {
+	items: Task[];
+}
+
 export interface Event {
 	kind: string;
 	turn_id?: string;
@@ -87,6 +134,10 @@ export interface Event {
 	missing?: number;
 	/** Dialogue ouvert, pour local_prompt_opened. */
 	local_prompt?: LocalPrompt;
+	/** Questionnaire, pour question_asked et question_closed. */
+	questionnaire?: Questionnaire;
+	/** Liste entière, pour tasks_updated. */
+	tasks?: TaskList;
 	/** Fichier reçu, pour file_received. */
 	file?: FileInfo;
 	/** Clé stable de l'entrée de conversation décrite (message, appel d'outil). */
@@ -104,6 +155,7 @@ export const Capabilities = {
 	followUp: "follow_up",
 	cancel: "cancel",
 	images: "images",
+	questions: "questions",
 	fileUpload: "file_upload",
 	fileOffer: "file_offer",
 	history: "history",
@@ -129,8 +181,10 @@ export interface Hello {
 	link?: Link;
 	/** Flux des messages numérotés de cette instance (reprise, ERR-01). */
 	stream?: string;
-	/** Dialogue local ouvert à l'instant de l'annonce. */
+	/** Dialogue local, questionnaires et tâches à l'instant de l'annonce. */
 	local_prompt?: LocalPrompt;
+	questions?: Questionnaire[];
+	tasks?: TaskList;
 	extra?: Extra;
 }
 
@@ -214,6 +268,17 @@ export interface Cancel {
 	origin?: Origin;
 }
 
+/** Réponse d'un client à un questionnaire. */
+export interface QuestionReply {
+	type: "question_reply";
+	command_id: string;
+	questionnaire_id: string;
+	answers?: QuestionAnswer[];
+	note?: string;
+	decline?: boolean;
+	origin?: Origin;
+}
+
 /** Résultat d'une offre de fichier. */
 export interface FileOfferResult {
 	type: "file_offer_result";
@@ -230,7 +295,7 @@ export interface DaemonError {
 	message: string;
 }
 
-export type Incoming = Welcome | Refused | Prompt | Cancel | FileOfferResult | DaemonError | { type: string };
+export type Incoming = Welcome | Refused | Prompt | Cancel | QuestionReply | FileOfferResult | DaemonError | { type: string };
 
 // Codes de rejet utilisés par l'adaptateur.
 export const Codes = {
@@ -239,6 +304,8 @@ export const Codes = {
 	notConfirmed: "not_confirmed",
 	unsupportedVersion: "unsupported_version",
 	turnEnded: "turn_ended",
+	questionClosed: "question_closed",
+	unknownQuestion: "unknown_question",
 	fileTooLarge: "file_too_large",
 	pathRefused: "path_refused",
 	notRegularFile: "not_regular_file",
