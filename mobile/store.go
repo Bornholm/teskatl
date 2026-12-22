@@ -354,7 +354,7 @@ func (s *store) openBefore(machine, session string, before uint64) (historyPage,
 			}
 			imported = countImported(imported, v, kind)
 		}
-		o := openScan{closed: map[string]bool{}, fragments: map[string]*fragment{}}
+		o := openScan{closed: map[string]bool{}, resolved: map[string]eventView{}, fragments: map[string]*fragment{}}
 		n := 0
 		for k, v := previous(); k != nil && bytes.Compare(k, from) >= 0; k, v = c.Prev() {
 			if n++; !inTurn && n > contextScan {
@@ -383,11 +383,13 @@ var contextKinds = map[string]bool{
 }
 
 // openScan retient, en remontant le journal, ce qu'aucun événement plus
-// récent n'a fermé.
+// récent n'a fermé. resolved garde les issues dont la demande n'a pas encore
+// été rencontrée.
 type openScan struct {
 	open []eventView
 	// closed marque ce dont la fin ou le début a été vu.
 	closed    map[string]bool
+	resolved  map[string]eventView
 	fragments map[string]*fragment
 }
 
@@ -407,8 +409,25 @@ func (o *openScan) visit(ev eventView) {
 	switch e.Kind {
 	case proto.EventTurnStarted:
 		keep = true
-	case proto.EventApprovalRequested, proto.EventApprovalResolved:
-		keep = e.Approval != nil && o.first("a:", e.Approval.ID) && e.Kind == proto.EventApprovalRequested
+	case proto.EventApprovalResolved:
+		if e.Approval != nil && o.first("a:", e.Approval.ID) {
+			o.resolved[e.Approval.ID] = ev
+		}
+	case proto.EventApprovalRequested:
+		if e.Approval == nil {
+			return
+		}
+		// Tranchée, elle compte encore tant que l'appel visé est ouvert :
+		// il porte la décision et son origine.
+		if res, ok := o.resolved[e.Approval.ID]; ok {
+			if t := e.Approval.ToolCall; t != nil && !o.closed["t:"+t.ID] {
+				o.open = append(o.open, res)
+				keep = true
+			}
+			delete(o.resolved, e.Approval.ID)
+		} else {
+			keep = o.first("a:", e.Approval.ID)
+		}
 	case proto.EventQuestionAsked, proto.EventQuestionClosed:
 		// Clos, il compte encore tant que l'appel qui l'a posé est ouvert :
 		// un lecteur montre l'un à la place de l'autre.

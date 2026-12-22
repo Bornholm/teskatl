@@ -1001,6 +1001,45 @@
               "status": "pending"
             }
           }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 11,
+          "time": "2026-12-21T10:00:11Z",
+          "event": {
+            "kind": "approval_requested",
+            "turn_id": "t1",
+            "approval": {
+              "id": "ap0",
+              "turn_id": "t1",
+              "tool_call": {
+                "id": "c0",
+                "name": "bash"
+              },
+              "source": "agent"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 12,
+          "time": "2026-12-21T10:00:12Z",
+          "event": {
+            "kind": "approval_resolved",
+            "turn_id": "t1",
+            "approval": {
+              "id": "ap0",
+              "source": "",
+              "resolution": {
+                "outcome": "accepted",
+                "decided_by": {
+                  "kind": "local_ui"
+                }
+              }
+            }
+          }
         }
       ]
     },

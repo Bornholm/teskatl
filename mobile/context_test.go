@@ -161,18 +161,24 @@ func TestOpenBeforeEveryCut(t *testing.T) {
 			t.Fatalf("contexte entre deux tours : %v", kinds(e.Seq))
 		}
 	}
-	// Une demande tranchée sous la coupure n'est dans aucun contexte plus
-	// récent, alors que l'appel qu'elle visait y est encore ouvert.
-	resolved := false
-	for _, e := range journal {
-		if resolved && fmt.Sprint(kinds(e.Seq)) != "[]" {
-			for _, ev := range golden.Cuts[e.Seq-1].Context {
-				if ev.Event.Approval != nil && ev.Event.Approval.ID == "ap0" {
-					t.Fatalf("demande tranchée rendue avant %d", e.Seq)
-				}
+	// Une demande tranchée ne renaît jamais : elle vient avec son issue, et
+	// seulement tant que l'appel visé est ouvert.
+	last := uint64(0)
+	for _, c := range golden.Cuts {
+		asked, settled := false, false
+		for _, ev := range c.Context {
+			if ev.Event.Approval != nil && ev.Event.Approval.ID == "ap0" {
+				asked = asked || ev.Event.Kind == proto.EventApprovalRequested
+				settled = settled || ev.Event.Kind == proto.EventApprovalResolved
+				last = c.Before
 			}
 		}
-		resolved = resolved || e.Event.Kind == proto.EventApprovalResolved
+		if resolvedAt := uint64(12); c.Before > resolvedAt && asked != settled {
+			t.Fatalf("avant %d : demande tranchée rendue sans son issue", c.Before)
+		}
+	}
+	if journal[11].Event.Kind != proto.EventApprovalResolved || last != 13 {
+		t.Fatalf("demande tranchée rendue jusqu'à la coupure %d, après la fin de son appel", last)
 	}
 	js, err := json.MarshalIndent(golden, "", "  ")
 	if err != nil {
