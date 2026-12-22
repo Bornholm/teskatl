@@ -642,6 +642,40 @@ class ScreenshotTest {
 
     private fun settingsState() = SettingsUiState(Settings(), Shots.world.machines, 3, StorageUsage(184L shl 20, 96L shl 20), true)
 
+    private fun relaysShot(name: String, state: org.teskatl.app.ui.settings.RelaysUiState) = capture(rule, name) {
+        org.teskatl.app.ui.settings.RelaysScreen(state.copy(loaded = true), {}, org.teskatl.app.ui.settings.RelaysActions())
+    }
+
+    private val relaySite = "https://relay.example.org"
+    private val relayDirect = "/dns4/r2.example.org/tcp/4002/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"
+    private fun relay(address: String, code: FailureCode? = null, known: Boolean = code == null) = org.teskatl.app.model.RelayAddress(
+        address, site = !address.startsWith("/"),
+        relays = if (known) listOf("/dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooWM", "/dns4/relay.example.org/tcp/4002/p2p/12D3KooWM") else emptyList(),
+        fetchedAt = java.time.Instant.EPOCH.takeIf { known }, failure = code?.let { Failure.Known(it) },
+    )
+
+    @Test
+    fun relaysEmpty() = relaysShot("relays_empty", org.teskatl.app.ui.settings.RelaysUiState())
+
+    @Test
+    fun relaysRefused() = relaysShot(
+        "relays_refused",
+        org.teskatl.app.ui.settings.RelaysUiState(input = "https://example.org", refused = relay("https://example.org", FailureCode.RELAY_NO_DOCUMENT)),
+    )
+
+    @Test
+    fun relaysList() = relaysShot(
+        "relays_list",
+        org.teskatl.app.ui.settings.RelaysUiState(
+            listOf(
+                org.teskatl.app.ui.settings.RelayRow(relaySite, info = relay(relaySite)),
+                org.teskatl.app.ui.settings.RelayRow("https://relais.example.net", info = relay("https://relais.example.net", FailureCode.RELAY_NO_ANSWER, known = true)),
+                org.teskatl.app.ui.settings.RelayRow("https://autre.example.net", info = relay("https://autre.example.net", FailureCode.RELAY_CERTIFICATE)),
+                org.teskatl.app.ui.settings.RelayRow(relayDirect, relay = false, info = relay(relayDirect)),
+            ),
+        ),
+    )
+
     @Test
     fun settingsPurge() = capture(rule, "settings_purge_dialog") {
         SettingsScreen(settingsState(), DeviceIdentity("tk-7f3a91d2c21e", "0.1.0"), {}, {}, {}, {}, {}, initialDialog = "purge")

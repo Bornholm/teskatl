@@ -48,6 +48,7 @@ import org.teskatl.app.ui.questions.QuestionsRoute
 import org.teskatl.app.ui.queue.QueueRoute
 import org.teskatl.app.ui.sessions.SessionsRoute
 import org.teskatl.app.ui.settings.MachineSettingsRoute
+import org.teskatl.app.ui.settings.RelaysRoute
 import org.teskatl.app.ui.settings.SettingsRoute
 import org.teskatl.app.ui.share.ShareRoute
 import org.teskatl.app.ui.theme.Teskatl
@@ -75,6 +76,7 @@ sealed interface Screen {
     data class Files(val ref: SessionRef) : Screen
     data object Queue : Screen
     data object Settings : Screen
+    data object Relays : Screen
     data class MachineSettings(val machineId: String) : Screen
     // [tooLarge] et [unreadable] : contenus partagés qui n'ont pas pu être copiés.
     data class Share(val sources: List<AttachmentSource>, val tooLarge: Int = 0, val unreadable: Int = 0) : Screen
@@ -278,6 +280,7 @@ internal class ScreenCodec(private val outgoing: File? = null) {
         is Screen.Files -> listOf("files") + ref(s.ref)
         Screen.Queue -> listOf("queue")
         Screen.Settings -> listOf("settings")
+        Screen.Relays -> listOf("relays")
         is Screen.MachineSettings -> listOf("machine-settings", s.machineId)
         is Screen.Share -> listOf("share", s.tooLarge.toString(), s.unreadable.toString()) + sources(s.sources)
     }
@@ -297,6 +300,7 @@ internal class ScreenCodec(private val outgoing: File? = null) {
             "files" -> Screen.Files(ref(f))
             "queue" -> Screen.Queue
             "settings" -> Screen.Settings
+            "relays" -> Screen.Relays
             "machine-settings" -> Screen.MachineSettings(f[0])
             "share" -> Screen.Share(readSources(f.drop(2)), f[0].toInt(), f[1].toInt())
             else -> null
@@ -365,6 +369,7 @@ private fun Route(screen: Screen, repo: TeskatlRepository, nav: Navigator) {
         is Screen.Files -> FilesRoute(repo, nav, screen.ref)
         Screen.Queue -> QueueRoute(repo, nav)
         Screen.Settings -> SettingsRoute(repo, nav)
+        Screen.Relays -> RelaysRoute(repo, nav)
         is Screen.MachineSettings -> MachineSettingsRoute(repo, nav, screen.machineId)
         is Screen.Share -> ShareRoute(repo, nav, screen)
     }

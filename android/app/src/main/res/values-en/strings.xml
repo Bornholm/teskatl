@@ -433,7 +433,7 @@
     <string name="failure_command_in_flight">The instruction is being sent: wait for its outcome.</string>
     <string name="failure_storage">The local history cannot be read or written.</string>
     <string name="failure_bad_code">This is not a valid Teskatl pairing code.</string>
-    <string name="failure_machine_not_found">Machine not found or not answering. Check that teskatl pair is still running and that the phone can reach the machine (same network, or relays and rendezvous set). This attempt was not counted.</string>
+    <string name="failure_machine_not_found">Machine not found or not answering. Check that teskatl pair is still running and that the phone can reach the machine (same network, or a relay set). This attempt was not counted.</string>
     <string name="failure_pairing_refused">The machine refused the pairing.</string>
     <string name="failure_pairing_failed">The exchange with the machine was cut after the code was sent: the machine may have counted this attempt. Try again.</string>
     <string name="pairing_error_title">Pairing failed</string>
@@ -449,13 +449,6 @@
     <string name="follow_manual">No automatic resume.</string>
     <string name="attachment_retry">Retry sending %1$s</string>
     <string name="settings_network">Network</string>
-    <string name="rendezvous_title">Rendezvous and relays</string>
-    <string name="rendezvous_none">Local network only</string>
-    <string name="rendezvous_help">Rendezvous server addresses (one per line, multiaddress ending in /p2p/…). Needed to pair by code outside the local network; the QR code already carries the machine\'s own.</string>
-    <string name="rendezvous_invalid">Invalid address: %1$s</string>
-    <string name="rendezvous_servers">Rendezvous servers</string>
-    <string name="relays_title">Relays</string>
-    <string name="relays_help">Relays known in advance (one per line, multiaddress ending in /p2p/…), to reach a machine paired by code outside the local network. Once connected, the machine gives its own.</string>
     <string name="file_no_app">No app opens this type of file: use Share.</string>
     <string name="file_removed">Deleted from this phone</string>
     <string name="file_download_again">Download again</string>
@@ -652,4 +645,23 @@
     <string name="failure_relay_certificate">This site\'s HTTPS certificate was refused. Check the phone\'s date, then the certificate with the person who runs the relay.</string>
     <string name="failure_relay_no_document">This site answers, but it is not a Teskatl relay. Check the address, or update the relay.</string>
     <string name="failure_relay_invalid_document">This relay announces addresses that cannot be used. Tell the person who runs it.</string>
+    <string name="relays_title">Relays</string>
+    <string name="relays_row_none">Local network only</string>
+    <string name="relays_help">Nothing to set if you pair with the QR code. To pair with the code alone outside the local network, give the address of the machine\'s relay, for example https://relay.example.org.</string>
+    <string name="relays_address">Relay address</string>
+    <string name="relays_add">Add</string>
+    <string name="relays_add_anyway">Add anyway</string>
+    <string name="relays_checking">Reading the site…</string>
+    <string name="relays_none">No relay.</string>
+    <string name="relays_found">Relay found</string>
+    <string name="relays_found_rendezvous">Rendezvous server found, no relay</string>
+    <string name="relays_kept">The last known address of the relay is still used.</string>
+    <string name="relays_direct">Direct relay address</string>
+    <string name="relays_only_relay">Relay only, no rendezvous</string>
+    <string name="relays_only_rendezvous">Rendezvous server only</string>
+    <string name="relays_check">Read %1$s again</string>
+    <string name="relays_remove">Remove</string>
+    <string name="relays_remove_one">Remove %1$s</string>
+    <string name="relays_remove_title">Remove this relay?</string>
+    <string name="relays_remove_body">Machines already paired keep the relays they gave.</string>
 </resources>

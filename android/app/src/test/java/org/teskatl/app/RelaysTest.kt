@@ -1,0 +1,169 @@
+package org.teskatl.app
+
+import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.teskatl.app.data.FakeTeskatlRepository
+import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.model.Failure
+import org.teskatl.app.model.FailureCode
+import org.teskatl.app.model.RelayAddress
+import org.teskatl.app.model.Settings
+import org.teskatl.app.ui.settings.RelaysViewModel
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RelaysTest {
+    private val t0 = Instant.parse("2026-12-21T10:00:00Z")
+    private val main = StandardTestDispatcher()
+    private val site = "https://relay.example.org"
+    private val direct = "/dns4/r.example.org/tcp/4002/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"
+    private val found = RelayAddress(site, site = true, relays = listOf(direct), rendezvous = listOf(direct), fetchedAt = t0, checkedAt = t0)
+
+    @Before
+    fun setUp() = Dispatchers.setMain(main)
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    private inner class Repo(base: TeskatlRepository) : TeskatlRepository by base {
+        override val settings = MutableStateFlow(Settings())
+        var known = emptyList<RelayAddress>()
+        var answer = found
+        var gate: CompletableDeferred<Unit>? = null
+        val asked = mutableListOf<String>()
+        override suspend fun updateSettings(transform: (Settings) -> Settings) = settings.update(transform)
+        override suspend fun relays() = known
+        override suspend fun resolveRelay(address: String): RelayAddress {
+            asked += address
+            val a = answer
+            gate?.await()
+            return a
+        }
+    }
+
+    private fun TestScope.repo() = Repo(FakeTeskatlRepository(backgroundScope, clock = { t0 }))
+    private fun TestScope.settle() {
+        advanceTimeBy(1)
+        runCurrent()
+    }
+    private fun failed(code: FailureCode, site: Boolean = true, fetched: Instant? = null) =
+        found.copy(site = site, relays = emptyList(), rendezvous = emptyList(), fetchedAt = fetched, failure = Failure.Known(code))
+
+    // La forme canonique va dans les deux listes ; la même adresse redonnée
+    // autrement ne fait pas de doublon.
+    @Test
+    fun addressIsReadThenKeptForBothUses() = runTest(main) {
+        val r = repo()
+        val vm = RelaysViewModel(r)
+        settle()
+        repeat(2) {
+            vm.edit(" relay.example.org ")
+            vm.add()
+            settle()
+            assertEquals(listOf(site), r.settings.value.relays)
+            assertEquals(listOf(site), r.settings.value.rendezvous)
+            assertEquals("", vm.state.value.input)
+            assertEquals(found, vm.state.value.rows.single().info)
+        }
+        assertEquals("relay.example.org", r.asked.first())
+    }
+
+    @Test
+    fun failureIsShownAndOnlyASiteCanBeKept() = runTest(main) {
+        val r = repo()
+        val vm = RelaysViewModel(r)
+        settle()
+        r.answer = failed(FailureCode.RELAY_BAD_ADDRESS, site = false)
+        vm.edit("http://x")
+        vm.add()
+        settle()
+        assertTrue(vm.state.value.refused!!.malformed)
+        assertFalse(vm.state.value.canAddAnyway)
+        vm.addAnyway()
+        settle()
+        assertTrue(r.settings.value.relays.isEmpty())
+
+        // Hors ligne : l'adresse peut servir plus tard.
+        r.answer = failed(FailureCode.RELAY_NO_ANSWER)
+        vm.edit(site)
+        settle()
+        assertEquals(null, vm.state.value.refused)
+        vm.add()
+        settle()
+        assertTrue(r.settings.value.relays.isEmpty())
+        assertTrue(vm.state.value.canAddAnyway)
+        vm.addAnyway()
+        settle()
+        assertEquals(listOf(site), r.settings.value.relays)
+        assertEquals(FailureCode.RELAY_NO_ANSWER.wire, vm.state.value.rows.single().info!!.failure!!.code)
+    }
+
+    // Modifier la saisie abandonne la lecture : sa réponse n'ajoute rien.
+    @Test
+    fun editedInputDropsTheReading() = runTest(main) {
+        val r = repo()
+        val vm = RelaysViewModel(r)
+        settle()
+        r.gate = CompletableDeferred()
+        vm.edit(site)
+        vm.add()
+        settle()
+        assertTrue(vm.state.value.adding)
+        assertFalse(vm.state.value.canAdd)
+        vm.edit("$site/x")
+        r.gate!!.complete(Unit)
+        settle()
+        assertTrue(r.settings.value.relays.isEmpty())
+        assertEquals("$site/x", vm.state.value.input)
+        assertFalse(vm.state.value.adding)
+    }
+
+    // Réglages d'avant : montrés tels quels, sans rien réécrire ; seul ce que
+    // le cœur n'a pas lu est demandé.
+    @Test
+    fun existingSettingsAreShownUntouched() = runTest(main) {
+        val r = repo()
+        val old = "/ip4/203.0.113.5/tcp/4001/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"
+        val before = Settings(rendezvous = listOf(old, site), relays = listOf(direct, site))
+        r.settings.value = before
+        r.known = listOf(RelayAddress(direct, false, relays = listOf(direct)), RelayAddress(old, false, rendezvous = listOf(old)), RelayAddress(site, true))
+        val vm = RelaysViewModel(r)
+        settle()
+        assertEquals(before, r.settings.value)
+        assertEquals(listOf(site), r.asked)
+        assertEquals(listOf(Triple(direct, true, false), Triple(site, true, true), Triple(old, false, true)), vm.state.value.rows.map { Triple(it.address, it.relay, it.rendezvous) })
+        vm.remove(site)
+        settle()
+        assertEquals(listOf(direct) to listOf(old), r.settings.value.relays to r.settings.value.rendezvous)
+    }
+
+    @Test
+    fun failedSiteIsReadAgainOnDemand() = runTest(main) {
+        val r = repo()
+        r.settings.value = Settings(rendezvous = listOf(site), relays = listOf(site))
+        r.known = listOf(failed(FailureCode.RELAY_NO_ANSWER, fetched = t0))
+        val vm = RelaysViewModel(r)
+        settle()
+        assertTrue(r.asked.isEmpty())
+        vm.check(site)
+        settle()
+        assertEquals(null, vm.state.value.rows.single().info!!.failure)
+        assertFalse(vm.state.value.rows.single().checking)
+    }
+}

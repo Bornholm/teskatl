@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -40,7 +39,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -134,6 +132,7 @@ fun SettingsRoute(repo: TeskatlRepository, nav: Navigator) {
         onMachine = { nav.push(Screen.MachineSettings(it)) },
         onQueue = { nav.push(Screen.Queue) },
         onPurge = vm::purge,
+        onRelays = { nav.push(Screen.Relays) },
         features = repo.features,
         background = background,
     )
@@ -148,6 +147,7 @@ fun SettingsScreen(
     onMachine: (String) -> Unit,
     onQueue: () -> Unit,
     onPurge: () -> Unit,
+    onRelays: () -> Unit = {},
     initialDialog: String? = null,
     features: Features = Features(),
     background: BackgroundInfo? = null,
@@ -248,12 +248,12 @@ fun SettingsScreen(
                 onClick = { dialog = "name" },
             )
             Header(R.string.settings_network)
-            val reach = s.rendezvous + s.relays
+            val relays = s.relayAddresses
             SettingRow(
-                TkIcons.Relay, stringResource(R.string.rendezvous_title),
-                if (reach.isEmpty()) stringResource(R.string.rendezvous_none) else reach.joinToString("\n"),
-                subtitleMono = reach.isNotEmpty(),
-                onClick = { dialog = "rendezvous" },
+                TkIcons.Relay, stringResource(R.string.relays_title),
+                if (relays.isEmpty()) stringResource(R.string.relays_row_none) else relays.joinToString("\n"),
+                subtitleMono = relays.isNotEmpty(),
+                onClick = onRelays,
             )
             Header(R.string.settings_about)
             SettingRow(TkIcons.Lock, stringResource(R.string.device_identity), shortIdentity(identity.id), subtitleMono = true) {
@@ -277,10 +277,6 @@ fun SettingsScreen(
     when (dialog) {
         "name" -> NameDialog(s.deviceName.ifBlank { defaultName }, { dialog = null }) { v ->
             onUpdate { it.copy(deviceName = if (v.trim() == defaultName) "" else v.trim()) }
-            dialog = null
-        }
-        "rendezvous" -> RendezvousDialog(s.rendezvous, s.relays, { dialog = null }) { r, relays ->
-            onUpdate { it.copy(rendezvous = r, relays = relays) }
             dialog = null
         }
         "limit" -> LimitDialog(s.autoDownloadLimit, { dialog = null }) { v ->
@@ -325,49 +321,6 @@ private fun lockHelp(l: LockScreenContent) = stringResource(
 @Composable
 private fun autoHelp(limit: Long) =
     if (limit <= 0) stringResource(R.string.auto_download_off) else stringResource(R.string.auto_download_help, fileSize(limit))
-
-@Composable
-private fun RendezvousDialog(rendezvous: List<String>, relays: List<String>, onDismiss: () -> Unit, onSave: (List<String>, List<String>) -> Unit) {
-    val c = Teskatl.colors
-    var rdvText by rememberSaveable { mutableStateOf(rendezvous.joinToString("\n")) }
-    var relayText by rememberSaveable { mutableStateOf(relays.joinToString("\n")) }
-    val rdv = parseRendezvous(rdvText)
-    val relay = parseRendezvous(relayText)
-    val badRdv = rdv.firstOrNull { !validRendezvous(it) }
-    val badRelay = relay.firstOrNull { !validRendezvous(it) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = c.surfaceContainerHigh,
-        title = { Text(stringResource(R.string.rendezvous_title), style = Teskatl.type.screenTitle, color = c.onSurface) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                LabeledField(
-                    stringResource(R.string.rendezvous_servers), rdvText, { rdvText = it },
-                    supporting = badRdv?.let { stringResource(R.string.rendezvous_invalid, it) } ?: stringResource(R.string.rendezvous_help),
-                    mono = true, error = badRdv != null, singleLine = false,
-                    keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                )
-                LabeledField(
-                    stringResource(R.string.relays_title), relayText, { relayText = it },
-                    supporting = badRelay?.let { stringResource(R.string.rendezvous_invalid, it) } ?: stringResource(R.string.relays_help),
-                    mono = true, error = badRelay != null, singleLine = false,
-                    keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                )
-            }
-        },
-        dismissButton = { PillButton(stringResource(R.string.action_cancel), onDismiss, kind = BtnKind.TEXT) },
-        confirmButton = {
-            PillButton(stringResource(R.string.action_save), { onSave(rdv, relay) }, kind = BtnKind.TEXT, enabled = badRdv == null && badRelay == null)
-        },
-    )
-}
-
-// Adresses saisies, une par ligne (virgules et espaces acceptés).
-fun parseRendezvous(text: String): List<String> =
-    text.split(Regex("[\\s,]+")).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-
-// Multiadresse libp2p d'un serveur : commence par « / » et nomme le pair.
-fun validRendezvous(a: String): Boolean = a.startsWith("/") && Regex("/p2p/[1-9A-HJ-NP-Za-km-z]{20,}$").containsMatchIn(a)
 
 @Composable
 private fun NameDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {

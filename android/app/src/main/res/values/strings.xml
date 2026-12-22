@@ -438,7 +438,7 @@
     <string name="failure_command_in_flight">L\'instruction est en cours de transmission : attendez son issue.</string>
     <string name="failure_storage">L\'historique local est illisible ou ne peut pas être écrit.</string>
     <string name="failure_bad_code">Ce n\'est pas un code d\'appairage Teskatl valide.</string>
-    <string name="failure_machine_not_found">Machine introuvable ou muette. Vérifiez que teskatl pair est toujours lancé et que le téléphone peut joindre la machine (même réseau, ou relais et rendez-vous réglés). Cet essai n\'a pas été compté.</string>
+    <string name="failure_machine_not_found">Machine introuvable ou muette. Vérifiez que teskatl pair est toujours lancé et que le téléphone peut joindre la machine (même réseau, ou relais réglé). Cet essai n\'a pas été compté.</string>
     <string name="failure_pairing_refused">La machine a refusé l\'appairage.</string>
     <string name="failure_pairing_failed">L\'échange avec la machine a été coupé après l\'envoi du code : la machine a pu compter cet essai. Réessayez.</string>
     <string name="pairing_error_title">Appairage impossible</string>
@@ -454,13 +454,6 @@
     <string name="follow_manual">Pas de reprise automatique.</string>
     <string name="attachment_retry">Relancer l\'envoi de %1$s</string>
     <string name="settings_network">Réseau</string>
-    <string name="rendezvous_title">Rendez-vous et relais</string>
-    <string name="rendezvous_none">Réseau local seulement</string>
-    <string name="rendezvous_help">Adresses des serveurs de rendez-vous (une par ligne, multiaddr terminée par /p2p/…). Utiles pour un appairage par code hors du réseau local ; le QR code transporte déjà celles de la machine.</string>
-    <string name="rendezvous_invalid">Adresse invalide : %1$s</string>
-    <string name="rendezvous_servers">Serveurs de rendez-vous</string>
-    <string name="relays_title">Relais</string>
-    <string name="relays_help">Relais connus d\'avance (une par ligne, multiaddr terminée par /p2p/…), pour joindre une machine appairée par code hors du réseau local. Une fois connectée, la machine donne elle-même les siens.</string>
     <string name="file_no_app">Aucune application n\'ouvre ce type de fichier : utilisez Partager.</string>
     <string name="file_removed">Supprimé de ce téléphone</string>
     <string name="file_download_again">Récupérer de nouveau</string>
@@ -662,4 +655,23 @@
     <string name="failure_relay_certificate">Le certificat HTTPS de ce site est refusé. Vérifiez la date du téléphone, puis le certificat auprès de la personne qui gère le relais.</string>
     <string name="failure_relay_no_document">Ce site répond, mais ce n\'est pas un relais Teskatl. Vérifiez l\'adresse, ou mettez le relais à jour.</string>
     <string name="failure_relay_invalid_document">Ce relais annonce des adresses inutilisables. Prévenez la personne qui le gère.</string>
+    <string name="relays_title">Relais</string>
+    <string name="relays_row_none">Réseau local seulement</string>
+    <string name="relays_help">Rien à régler si vous appairez avec le QR code. Pour appairer avec le code seul hors du réseau local, donnez l\'adresse du relais de la machine, par exemple https://relay.example.org.</string>
+    <string name="relays_address">Adresse du relais</string>
+    <string name="relays_add">Ajouter</string>
+    <string name="relays_add_anyway">Ajouter quand même</string>
+    <string name="relays_checking">Lecture du site…</string>
+    <string name="relays_none">Aucun relais.</string>
+    <string name="relays_found">Relais trouvé</string>
+    <string name="relays_found_rendezvous">Serveur de rendez-vous trouvé, sans relais</string>
+    <string name="relays_kept">La dernière adresse connue du relais sert toujours.</string>
+    <string name="relays_direct">Adresse directe du relais</string>
+    <string name="relays_only_relay">Relais seulement, sans rendez-vous</string>
+    <string name="relays_only_rendezvous">Serveur de rendez-vous seulement</string>
+    <string name="relays_check">Relire %1$s</string>
+    <string name="relays_remove">Retirer</string>
+    <string name="relays_remove_one">Retirer %1$s</string>
+    <string name="relays_remove_title">Retirer ce relais ?</string>
+    <string name="relays_remove_body">Les machines déjà appairées gardent les relais qu\'elles ont donnés.</string>
 </resources>

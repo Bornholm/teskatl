@@ -40,6 +40,7 @@ class NavigationStateTest {
         Screen.Files(site),
         Screen.Queue,
         Screen.Settings,
+        Screen.Relays,
         Screen.MachineSettings(Demo.SERVER),
         Screen.Pairing(null),
         Screen.Pairing("tk://pair?x=1"),
