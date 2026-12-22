@@ -2878,6 +2878,8 @@ L'adaptateur de Pi est une extension TypeScript chargée par Pi en mode interact
 | Mise à la suite | `pi.sendUserMessage` avec `deliverAs: "followUp"` |
 | Demande d'approbation | Ajoutée par l'adaptateur dans le gestionnaire `tool_call`, par `ctx.ui.confirm` |
 | Fermeture du dialogue local après une décision distante | Signal d'abandon passé à `ctx.ui.confirm` |
+| Refus d'un appel | Résultat `{ block: true, terminate: true }` du gestionnaire `tool_call` |
+| Interruption d'un tour | `ctx.abort()`, si le tour visé est le tour en cours |
 | Envoi d'un fichier par l'agent | Outil `send_to_phone` déclaré par `pi.registerTool` |
 | Image dans l'instruction | Contenu d'image en base64 dans le message |
 | Autre fichier reçu | Dépôt dans `.teskatl/inbox/` du répertoire de travail, chemin cité dans l'instruction |
@@ -2891,9 +2893,33 @@ L'adaptateur de Pi déclare les capacités du tableau de F-20 que la phase en co
 
 ## A.4. Particularités
 
+### Approbations
+
+- La politique est lue dans l'environnement : `TESKATL_APPROVALS` vaut `never`, `destructive` (défaut) ou `always`. `TESKATL_DESTRUCTIVE_TOOLS` et `TESKATL_SAFE_TOOLS` ajustent la liste des outils destructeurs. `TESKATL_APPROVAL_TIMEOUT` fixe une échéance en secondes, sans échéance par défaut.
+- En politique `destructive`, un outil est destructeur sauf s'il est nommé sûr, s'il se dit en lecture seule ou non destructeur par ses annotations, ou s'il fait partie des outils sûrs par défaut : `read`, `grep`, `find`, `ls` et `send_to_phone`. Un outil inconnu, `bash` ou `edit` par exemple, demande une décision.
+- Une demande ouvre le dialogue local et part au démon en même temps. La première décision l'emporte. Une décision distante ferme le dialogue local par son signal d'abandon.
+- Un refus, une expiration ou une annulation bloquent l'appel et arrêtent l'agent après le lot d'outils en cours, pour rendre la main à la personne.
+- Sans interface locale (modes `rpc`, `json`, `print`), seul un client Teskatl, l'échéance ou l'interruption tranchent. Si le démon est injoignable au moment de la demande, personne ne peut décider et l'appel est refusé aussitôt.
+
+### Interruption
+
+- Une demande d'interruption vise un tour. L'adaptateur appelle `ctx.abort()` seulement si ce tour est toujours en cours. Sinon il répond `turn_ended`.
+- Les demandes d'approbation en attente du tour interrompu sont annulées.
+
+### Fichiers
+
+- Un fichier joint par un client est déposé, après vérification de sa taille et de son empreinte, dans `.teskatl/inbox/` du répertoire de travail. Ce répertoire reçoit un `.gitignore` qui l'exclut du dépôt. L'instruction cite le fichier par son chemin relatif. Une image est en plus passée en ligne si le modèle lit les images.
+- C'est l'adaptateur qui dépose le fichier, pas le démon : il connaît le répertoire de travail de Pi et reste dans le processus de l'utilisateur. Si l'instruction est refusée, les fichiers déjà déposés pour elle sont retirés.
+- L'outil `send_to_phone` prend un chemin et une note. L'adaptateur contrôle le chemin résolu, le type de fichier et la taille (`TESKATL_SEND_MAX_SIZE`, 64 Mio par défaut), puis le démon copie le fichier, le vérifie et l'annonce aux clients.
+- Le chemin doit rester dans le répertoire de travail. Avec `TESKATL_SEND_ANYWHERE=1`, un chemin qui en sort est accepté mais demande toujours une décision, sauf en politique `never`.
+- Une offre en cours quand le démon redémarre est renvoyée à la reconnexion. Le démon rejoue alors le résultat qu'il a déjà donné, sans copier le fichier une seconde fois.
+
+### Session et démon
+
 - Pi n'a pas de mécanisme d'approbation intégré. Toutes les demandes viennent de la politique de l'adaptateur, voir F-11.
 - Pi exige un mode de livraison pour toute instruction envoyée pendant un tour.
 - L'événement `agent_end` de Pi ne marque pas la fin d'un tour, car une relance ou une instruction en file peut suivre. L'adaptateur se fonde sur `agent_settled`.
 - Le rechargement de l'extension invalide son contexte. L'adaptateur se réenregistre auprès du démon sans créer de session nouvelle.
 - Chaque instance de l'extension renvoie l'historique à son ouverture, rechargement compris. Le démon l'ignore pour les entrées déjà journalisées, reconnues par leur clé.
 - Pi émet un fragment par morceau de texte reçu du modèle. L'adaptateur regroupe les fragments consécutifs d'un même message sur 50 ms.
+- L'adaptateur démarre le démon s'il ne répond pas : `teskatl daemon` sur le socket par défaut, détaché, au plus une fois par 30 s. Avec `TESKATL_SPAWN=systemd`, il démarre plutôt le service systemd utilisateur. `TESKATL_NO_SPAWN=1` désactive ce démarrage. Un seul démon tourne par socket et par fichier d'état : un second s'arrête avec le code 4.
