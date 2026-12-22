@@ -395,6 +395,8 @@ fun LabeledField(
     imeAction: ImeAction = ImeAction.Done,
     onDone: () -> Unit = {},
     keyboard: KeyboardOptions = KeyboardOptions.Default,
+    // Plusieurs lignes : une saisie par ligne, sans action de clavier.
+    singleLine: Boolean = true,
 ) {
     val c = Teskatl.colors
     val accent = if (error) c.error else c.primary
@@ -402,10 +404,11 @@ fun LabeledField(
         Text(label, style = Teskatl.type.labelStrong, color = accent, modifier = Modifier.padding(horizontal = 16.dp))
         BasicTextField(
             value, onValueChange,
-            singleLine = true,
+            singleLine = singleLine,
+            minLines = if (singleLine) 1 else 3,
             textStyle = (if (mono) Teskatl.type.code else Teskatl.type.listBody).copy(color = c.onSurface, fontSize = Teskatl.type.listBody.fontSize),
             cursorBrush = SolidColor(c.primary),
-            keyboardOptions = keyboard.copy(imeAction = imeAction),
+            keyboardOptions = keyboard.copy(imeAction = if (singleLine) imeAction else ImeAction.Default),
             keyboardActions = KeyboardActions(onDone = { onDone() }, onGo = { onDone() }),
             modifier = Modifier
                 .fillMaxWidth()

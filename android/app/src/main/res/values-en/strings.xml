@@ -172,7 +172,7 @@
     <string name="cmd_unknown">Unknown result</string>
     <string name="cmd_queued_note">In the send queue, leaves as soon as the session is reachable.</string>
     <string name="cmd_queued_note_offline">In the send queue, leaves on reconnection if the session is still open.</string>
-    <string name="cmd_unknown_note">Connection lost before confirmation. No automatic resend: checked on reconnection.</string>
+    <string name="cmd_unknown_note">The machine did not confirm receipt: the instruction may have been processed. Nothing is resent automatically.</string>
     <string name="cmd_failed_note">The machine did not accept the instruction.</string>
     <string name="cmd_follow_up_note">Will be handled after the current turn.</string>
     <string name="cmd_steer_note">Delivered to the agent during the current turn.</string>
@@ -214,6 +214,10 @@
     <string name="gap_title">Incomplete history</string>
     <string name="gap_between">Events between %1$s and %2$s are no longer kept by the machine.</string>
     <string name="gap_unknown">Some events are missing: the machine no longer keeps them.</string>
+    <plurals name="gap_missing">
+        <item quantity="one">%1$d event missing (no. %2$d to %3$d).</item>
+        <item quantity="other">%1$d events missing (no. %2$d to %3$d).</item>
+    </plurals>
     <string name="hint_attachments">The instruction leaves once every attachment is verified.</string>
     <string name="hint_no_turn_instruction">This session accepts no instruction during a turn. Wait for the turn to end or interrupt it.</string>
     <string name="hint_offline">Offline: the instruction will be queued.</string>
@@ -443,4 +447,13 @@
     <string name="device_name_help">Offered to machines when pairing. A change takes effect the next time the app starts.</string>
     <string name="device_name_default">%1$s (phone model)</string>
     <string name="action_save">Save</string>
+    <string name="follow_stopped">Conversation frozen: live following stopped.</string>
+    <string name="follow_retrying">Resumes automatically when possible.</string>
+    <string name="follow_manual">No automatic resume.</string>
+    <string name="attachment_retry">Retry sending %1$s</string>
+    <string name="settings_network">Network</string>
+    <string name="rendezvous_title">Rendezvous and relays</string>
+    <string name="rendezvous_none">Local network only</string>
+    <string name="rendezvous_help">Rendezvous server addresses (one per line, multiaddress ending in /p2p/…). Needed to pair by code outside the local network; the QR code already carries the machine\'s own.</string>
+    <string name="rendezvous_invalid">Invalid address: %1$s</string>
 </resources>

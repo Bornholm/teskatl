@@ -22,6 +22,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.teskatl.app.data.TeskatlRepository
+import java.time.Instant
+import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.data.Demo
 import org.teskatl.app.data.FakeTeskatlRepository
 import androidx.lifecycle.ViewModelProvider
@@ -257,5 +260,40 @@ class ViewModelTest {
         assertEquals(false, stillWanted)
         assertEquals(listOf("a.txt", "b.txt"), discarded.map { it.name })
         assertTrue(r.transfers(site).first().none { it.name == "a.txt" || it.name == "b.txt" })
+    }
+
+    // Écran quitté sans envoi : les pièces jointes de la saisie sont
+    // retirées du dépôt.
+    @Test
+    fun abandonedComposerReleasesAttachments() = runTest(dispatcher) {
+        val r = repo()
+        val store = ViewModelStore()
+        val vm = ViewModelProvider.create(store, viewModelFactory { initializer { ConversationViewModel(r, site, io = dispatcher) } })[ConversationViewModel::class]
+        advanceUntilIdle()
+        vm.attach(source("brouillon.txt"))
+        advanceTimeBy(100)
+        runCurrent()
+        assertTrue(r.transfers(site).first().any { it.name == "brouillon.txt" })
+        store.clear()
+        runCurrent()
+        assertTrue(r.transfers(site).first().none { it.name == "brouillon.txt" })
+    }
+
+    // Une commande au résultat inconnu se relance ou se retire à la main.
+    @Test
+    fun unknownCommandCanBeRetriedOrDeleted() = runTest(dispatcher) {
+        val calls = mutableListOf<String>()
+        val r = object : TeskatlRepository by repo() {
+            override suspend fun retryCommand(commandId: String) { calls += "retry:$commandId" }
+            override suspend fun deleteCommand(commandId: String) { calls += "delete:$commandId" }
+        }
+        val vm = ConversationViewModel(r, site, io = dispatcher)
+        advanceUntilIdle()
+        val unknown = OutgoingCommand("c-1", site.machineId, site.sessionId, "x", DeliveryMode.STANDARD, state = CommandState.UNKNOWN, createdAt = Instant.EPOCH)
+        vm.retry(unknown)
+        vm.deleteCommand(unknown)
+        vm.retry(unknown.copy(state = CommandState.ACCEPTED_BY_AGENT))
+        runCurrent()
+        assertEquals(listOf("retry:c-1", "delete:c-1"), calls)
     }
 }

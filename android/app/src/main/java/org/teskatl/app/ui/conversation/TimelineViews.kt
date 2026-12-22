@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -114,6 +115,7 @@ fun UserMessageView(
     offline: Boolean,
     onEdit: (OutgoingCommand) -> Unit,
     onRetry: (OutgoingCommand) -> Unit,
+    onDelete: (OutgoingCommand) -> Unit = {},
 ) {
     val c = Teskatl.colors
     val cmd = item.command
@@ -162,6 +164,14 @@ fun UserMessageView(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextAction(stringResource(R.string.action_edit), { onEdit(cmd) }, TkIcons.Edit)
                     TextAction(stringResource(R.string.action_retry), { onRetry(cmd) }, TkIcons.Retry)
+                }
+            }
+            // Résultat inconnu : l'instruction a pu être traitée. Rien ne
+            // repart seul ; l'utilisateur la relance ou la retire.
+            if (cmd.state == CommandState.UNKNOWN) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextAction(stringResource(R.string.action_retry), { onRetry(cmd) }, TkIcons.Retry)
+                    TextAction(stringResource(R.string.action_delete), { onDelete(cmd) }, TkIcons.Trash, color = Teskatl.colors.onSurfaceVariant)
                 }
             }
         }
@@ -512,6 +522,13 @@ fun GapView(item: TimelineItem.Gap) {
             stringResource(R.string.gap_between, gapTime(item.from), gapTime(item.to))
         } else stringResource(R.string.gap_unknown)
         Text(text, style = Teskatl.type.label, color = c.onSurfaceVariant)
+        if (item.missing != null && item.fromSeq != null && item.toSeq != null && item.missing > 0) {
+            val n = item.missing.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            Text(
+                pluralStringResource(R.plurals.gap_missing, n, n, item.fromSeq, item.toSeq),
+                style = Teskatl.type.label, color = c.onSurfaceVariant,
+            )
+        }
     }
 }
 

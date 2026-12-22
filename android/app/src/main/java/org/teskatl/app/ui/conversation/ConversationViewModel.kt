@@ -32,6 +32,7 @@ import org.teskatl.app.model.CommandState
 import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.Decider
 import org.teskatl.app.model.DeliveryMode
+import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.NetworkState
@@ -163,6 +164,9 @@ data class ConversationUiState(
     val notificationsMuted: Boolean = false,
     // Fichiers pris en charge : sinon, ni pièce jointe ni liste des fichiers.
     val filesSupported: Boolean = true,
+    // Suivi en direct de la session : arrêté par la machine, le fil ne
+    // bouge plus et l'écran le dit.
+    val follow: FollowStatus = FollowStatus.Live,
 ) {
     val composer: ComposerModel?
         get() = session?.let { composerModel(it, machine, network, timeline, text, chosenMode, attachments, filesSupported) }
@@ -213,6 +217,7 @@ class ConversationViewModel(
     private val context = combine(repo.session(ref), repo.machine(ref.machineId), repo.network, repo.outbox, repo.settings) { s, m, n, o, st ->
         Context(s, m, n, o.size, ref in st.mutedSessions)
     }.combine(repo.interrupting(ref)) { c, i -> c.copy(interrupting = i) }
+        .combine(repo.followStatus(ref)) { c, f -> c.copy(follow = f) }
 
     private data class Context(
         val session: Session?,
@@ -222,6 +227,7 @@ class ConversationViewModel(
         val muted: Boolean,
         // Tour en cours d'interruption, d'après le dépôt.
         val interrupting: String? = null,
+        val follow: FollowStatus = FollowStatus.Live,
     )
 
     private data class Local(val text: String, val mode: DeliveryMode?, val attachments: List<String>, val interrupt: String?, val deciding: Boolean, val message: UiMessage?)
@@ -248,6 +254,7 @@ class ConversationViewModel(
             queued = ctx.queued,
             notificationsMuted = ctx.muted,
             filesSupported = repo.features.files,
+            follow = ctx.follow,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ConversationUiState())
 
@@ -369,9 +376,30 @@ class ConversationViewModel(
         viewModelScope.launch { repo.deleteCommand(command.id) }
     }
 
+    // Relance une commande en échec, ou dont le résultat est inconnu : une
+    // nouvelle commande part, avec une nouvelle clé (jamais automatique).
     fun retry(command: OutgoingCommand) {
-        if (command.state != CommandState.FAILED) return
+        if (command.state != CommandState.FAILED && command.state != CommandState.UNKNOWN) return
         viewModelScope.launch { repo.retryCommand(command.id) }
+    }
+
+    // Retire une commande terminée sans la relancer.
+    fun deleteCommand(command: OutgoingCommand) {
+        viewModelScope.launch { repo.deleteCommand(command.id) }
+    }
+
+    fun retryAttachment(id: String) {
+        viewModelScope.launch { repo.resumeTransfer(id) }
+    }
+
+    fun retryFollow() {
+        viewModelScope.launch { repo.retryFollow(ref) }
+    }
+
+    // L'écran est quitté : les pièces jointes pas envoyées sont retirées,
+    // avec leurs copies.
+    override fun onCleared() {
+        repo.releaseAttachments(attachmentIds.value)
     }
 
     fun toggleNotifications() {

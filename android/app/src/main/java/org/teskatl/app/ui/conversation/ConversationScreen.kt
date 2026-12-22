@@ -65,6 +65,7 @@ import org.teskatl.app.ui.failureText
 import org.teskatl.app.conversation.TimelineItem
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.ApprovalDecision
+import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
 import org.teskatl.app.model.AttachmentSource
@@ -114,6 +115,9 @@ class ConversationActions(
     val toolDetail: (String) -> Unit = {},
     val editFailed: (OutgoingCommand) -> Unit = {},
     val retry: (OutgoingCommand) -> Unit = {},
+    val deleteCommand: (OutgoingCommand) -> Unit = {},
+    val retryAttachment: (String) -> Unit = {},
+    val retryFollow: () -> Unit = {},
     val openFile: (Transfer) -> Unit = {},
     val shareFile: (Transfer) -> Unit = {},
     val download: (Transfer) -> Unit = {},
@@ -160,6 +164,9 @@ fun ConversationRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, 
             toolDetail = { nav.push(Screen.ToolDetail(ref, it)) },
             editFailed = vm::editFailed,
             retry = vm::retry,
+            deleteCommand = vm::deleteCommand,
+            retryAttachment = vm::retryAttachment,
+            retryFollow = vm::retryFollow,
             openFile = { t -> scope.launch { repo.localFile(t.id)?.let { openFile(context, it) } } },
             shareFile = { t -> scope.launch { repo.localFile(t.id)?.let { shareFile(context, it) } } },
             download = { t -> scope.launch { repo.download(t.id) } },
@@ -187,6 +194,7 @@ fun ConversationScreen(state: ConversationUiState, autoLimit: Long, actions: Con
             )
             else -> Unit
         }
+        (state.follow as? FollowStatus.Stopped)?.let { FollowBanner(it, actions.retryFollow) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             TimelineList(state, composer, agent, autoLimit, actions)
         }
@@ -266,6 +274,27 @@ private fun OfflineBanner(state: ConversationUiState, onQueue: () -> Unit) {
     }
 }
 
+// Suivi arrêté par la machine : le fil ne se met plus à jour. La reprise
+// se fait seule quand c'est possible ; le bouton la demande tout de suite.
+@Composable
+private fun FollowBanner(f: FollowStatus.Stopped, onRetry: () -> Unit) {
+    val c = Teskatl.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(c.surfaceContainer).padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(TkIcons.Warning, null, Modifier.size(18.dp), tint = c.attention)
+        Column(Modifier.weight(1f).padding(vertical = 8.dp).semantics(mergeDescendants = true) {}) {
+            Text(stringResource(R.string.follow_stopped), style = Teskatl.type.labelStrong, color = c.onSurface)
+            Text(
+                failureText(f.reason) + " " + stringResource(if (f.retrying) R.string.follow_retrying else R.string.follow_manual),
+                style = Teskatl.type.label, color = c.onSurfaceVariant,
+            )
+        }
+        TextAction(stringResource(R.string.action_retry), onRetry, TkIcons.Retry)
+    }
+}
+
 @Composable
 private fun UnavailableStrip() {
     val c = Teskatl.colors
@@ -328,7 +357,7 @@ private fun TimelineList(state: ConversationUiState, composer: ComposerModel, ag
             }
             items(items.asReversed(), key = { it.key }) { item ->
                 when (item) {
-                    is TimelineItem.UserMessage -> UserMessageView(item, offline, actions.editFailed, actions.retry)
+                    is TimelineItem.UserMessage -> UserMessageView(item, offline, actions.editFailed, actions.retry, actions.deleteCommand)
                     is TimelineItem.AgentMessage -> AgentMessageView(item, agent, actions.copied)
                     is TimelineItem.Tool -> ToolCallCard(
                         item.call, item.approval, details, stale && item.call.endedAt == null,
@@ -509,7 +538,7 @@ private fun Composer(state: ConversationUiState, m: ComposerModel, machineName: 
             if (state.attachments.any { it.state != TransferState.VERIFIED && it.state != TransferState.FAILED }) {
                 Hint(stringResource(R.string.hint_attachments))
             }
-            state.attachments.forEach { AttachmentRow(it, actions.removeAttachment) }
+            state.attachments.forEach { AttachmentRow(it, actions.removeAttachment, actions.retryAttachment) }
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (m.canAttach) IconBtn(TkIcons.Attach, stringResource(R.string.attach_file), actions.attach, tint = c.onSurfaceVariant)
@@ -590,7 +619,7 @@ private fun ModeSelector(modes: List<DeliveryMode>, selected: DeliveryMode, onSe
 }
 
 @Composable
-private fun AttachmentRow(t: Transfer, onRemove: (String) -> Unit) {
+private fun AttachmentRow(t: Transfer, onRemove: (String) -> Unit, onRetry: (String) -> Unit) {
     val c = Teskatl.colors
     val failed = t.state == TransferState.FAILED
     Row(
@@ -622,6 +651,7 @@ private fun AttachmentRow(t: Transfer, onRemove: (String) -> Unit) {
             }
             if (t.state == TransferState.IN_PROGRESS) ProgressBar(t.progress, Modifier.padding(top = 4.dp))
         }
+        if (t.resumable) IconBtn(TkIcons.Retry, stringResource(R.string.attachment_retry, t.name), { onRetry(t.id) }, tint = c.onSurfaceVariant)
         IconBtn(TkIcons.Close, stringResource(R.string.attachment_remove, t.name), { onRemove(t.id) }, tint = c.onSurfaceVariant)
     }
 }

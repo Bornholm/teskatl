@@ -189,7 +189,7 @@
     <string name="cmd_unknown">Résultat inconnu</string>
     <string name="cmd_queued_note">En file d\'envoi, part dès que la session est joignable.</string>
     <string name="cmd_queued_note_offline">En file d\'envoi, part à la reconnexion si la session est toujours ouverte.</string>
-    <string name="cmd_unknown_note">Coupure avant la confirmation. Pas de renvoi automatique : vérification à la reconnexion.</string>
+    <string name="cmd_unknown_note">La machine n\'a pas confirmé la prise en compte : l\'instruction a peut-être été traitée. Rien ne repart seul.</string>
     <string name="cmd_failed_note">La machine n\'a pas accepté l\'instruction.</string>
     <string name="cmd_follow_up_note">Sera traitée après le tour en cours.</string>
     <string name="cmd_steer_note">Remise à l\'agent pendant le tour en cours.</string>
@@ -231,6 +231,10 @@
     <string name="gap_title">Historique incomplet</string>
     <string name="gap_between">Les événements entre %1$s et %2$s ne sont plus conservés par la machine.</string>
     <string name="gap_unknown">Des événements manquent : la machine ne les conserve plus.</string>
+    <plurals name="gap_missing">
+        <item quantity="one">%1$d événement manquant (n° %2$d à %3$d).</item>
+        <item quantity="other">%1$d événements manquants (n° %2$d à %3$d).</item>
+    </plurals>
     <string name="hint_attachments">L\'instruction part quand toutes les pièces jointes sont vérifiées.</string>
     <string name="hint_no_turn_instruction">Cette session n\'accepte pas d\'instruction pendant un tour. Attendez la fin du tour ou interrompez-le.</string>
     <string name="hint_offline">Hors ligne : l\'instruction sera mise en file d\'envoi.</string>
@@ -448,4 +452,13 @@
     <string name="device_name_help">Proposé aux machines lors de l\'appairage. Un changement prend effet au prochain démarrage de l\'application.</string>
     <string name="device_name_default">%1$s (modèle du téléphone)</string>
     <string name="action_save">Enregistrer</string>
+    <string name="follow_stopped">Conversation figée : le suivi en direct s\'est arrêté.</string>
+    <string name="follow_retrying">Reprise automatique dès que possible.</string>
+    <string name="follow_manual">Pas de reprise automatique.</string>
+    <string name="attachment_retry">Relancer l\'envoi de %1$s</string>
+    <string name="settings_network">Réseau</string>
+    <string name="rendezvous_title">Rendez-vous et relais</string>
+    <string name="rendezvous_none">Réseau local seulement</string>
+    <string name="rendezvous_help">Adresses des serveurs de rendez-vous (une par ligne, multiadresse terminée par /p2p/…). Utiles pour un appairage par code hors du réseau local ; le QR code transporte déjà celles de la machine.</string>
+    <string name="rendezvous_invalid">Adresse invalide : %1$s</string>
 </resources>

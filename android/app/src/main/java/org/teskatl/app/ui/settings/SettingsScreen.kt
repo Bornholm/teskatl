@@ -25,7 +25,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -186,6 +188,13 @@ fun SettingsScreen(
                 s.deviceName.ifBlank { stringResource(R.string.device_name_default, defaultName) },
                 onClick = { dialog = "name" },
             )
+            Header(R.string.settings_network)
+            SettingRow(
+                TkIcons.Relay, stringResource(R.string.rendezvous_title),
+                if (s.rendezvous.isEmpty()) stringResource(R.string.rendezvous_none) else s.rendezvous.joinToString("\n"),
+                subtitleMono = s.rendezvous.isNotEmpty(),
+                onClick = { dialog = "rendezvous" },
+            )
             Header(R.string.settings_about)
             SettingRow(TkIcons.Lock, stringResource(R.string.device_identity), shortIdentity(identity.id), subtitleMono = true) {
                 IconBtn(TkIcons.Copy, stringResource(R.string.copy_identity), { clipboard.setText(AnnotatedString(identity.id)) }, tint = c.onSurfaceVariant)
@@ -198,6 +207,10 @@ fun SettingsScreen(
     when (dialog) {
         "name" -> NameDialog(s.deviceName.ifBlank { defaultName }, { dialog = null }) { v ->
             onUpdate { it.copy(deviceName = if (v.trim() == defaultName) "" else v.trim()) }
+            dialog = null
+        }
+        "rendezvous" -> RendezvousDialog(s.rendezvous, { dialog = null }) { v ->
+            onUpdate { it.copy(rendezvous = v) }
             dialog = null
         }
         "limit" -> LimitDialog(s.autoDownloadLimit, { dialog = null }) { v ->
@@ -242,6 +255,36 @@ private fun lockHelp(l: LockScreenContent) = stringResource(
 @Composable
 private fun autoHelp(limit: Long) =
     if (limit <= 0) stringResource(R.string.auto_download_off) else stringResource(R.string.auto_download_help, fileSize(limit))
+
+@Composable
+private fun RendezvousDialog(current: List<String>, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
+    val c = Teskatl.colors
+    var text by rememberSaveable { mutableStateOf(current.joinToString("\n")) }
+    val list = parseRendezvous(text)
+    val bad = list.firstOrNull { !validRendezvous(it) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surfaceContainerHigh,
+        title = { Text(stringResource(R.string.rendezvous_title), style = Teskatl.type.screenTitle, color = c.onSurface) },
+        text = {
+            LabeledField(
+                stringResource(R.string.rendezvous_title), text, { text = it },
+                supporting = bad?.let { stringResource(R.string.rendezvous_invalid, it) } ?: stringResource(R.string.rendezvous_help),
+                mono = true, error = bad != null, singleLine = false,
+                keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+            )
+        },
+        dismissButton = { PillButton(stringResource(R.string.action_cancel), onDismiss, kind = BtnKind.TEXT) },
+        confirmButton = { PillButton(stringResource(R.string.action_save), { onSave(list) }, kind = BtnKind.TEXT, enabled = bad == null) },
+    )
+}
+
+// Adresses saisies, une par ligne (virgules et espaces acceptés).
+fun parseRendezvous(text: String): List<String> =
+    text.split(Regex("[\\s,]+")).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+// Multiadresse libp2p d'un serveur : commence par « / » et nomme le pair.
+fun validRendezvous(a: String): Boolean = a.startsWith("/") && Regex("/p2p/[1-9A-HJ-NP-Za-km-z]{20,}$").containsMatchIn(a)
 
 @Composable
 private fun NameDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
