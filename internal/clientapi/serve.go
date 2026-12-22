@@ -226,6 +226,39 @@ func Serve(c Conn, h *proto.ClientHello, opts Options) {
 				reg.Cancel(p, origin, acker(id))
 			}
 
+		case *proto.ListModels:
+			id, err := reg.Resolve(m.SessionID)
+			if err != nil {
+				fail(m.ID, err)
+				continue
+			}
+			q := *m
+			q.SessionID = id
+			// L'agent peut tarder : la lecture continue. Le registre borne
+			// l'attente, et une réponse après la coupure se perd.
+			go func() {
+				res, err := reg.ListModels(q)
+				if err != nil {
+					fail(q.ID, err)
+					return
+				}
+				_ = c.Send(res)
+			}()
+
+		case *proto.SetModel:
+			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
+				p := *m
+				p.SessionID = id
+				reg.SetModel(p, origin, acker(id))
+			}
+
+		case *proto.SetReasoning:
+			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
+				p := *m
+				p.SessionID = id
+				reg.SetReasoning(p, origin, acker(id))
+			}
+
 		case *proto.QuestionReply:
 			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
 				p := *m

@@ -67,6 +67,27 @@ func (r *Registry) adopt(e *entry, a *announced) {
 	}
 }
 
+// logSettings journalise l'écart de modèle, de raisonnement et de capacités
+// entre deux instances de l'adaptateur.
+func (r *Registry) logSettings(e *entry, was proto.SessionInfo) {
+	ev := proto.Event{Kind: proto.EventSessionUpdated, Origin: &proto.Origin{Kind: proto.OriginDaemon}}
+	changed := false
+	if e.info.Model != was.Model {
+		ev.Model, changed = e.info.Model, true
+	}
+	if !reflect.DeepEqual(e.info.Reasoning, was.Reasoning) {
+		if ev.Reasoning, changed = e.info.Reasoning, true; ev.Reasoning == nil {
+			ev.Reasoning = &proto.Reasoning{Levels: []string{}}
+		}
+	}
+	if !slices.Equal(e.info.Capabilities, was.Capabilities) {
+		ev.Capabilities, changed = e.info.Capabilities, true
+	}
+	if changed {
+		r.append(e, ev, nil)
+	}
+}
+
 // release ferme ce qui est ouvert, à la fin de la session.
 func (r *Registry) release(e *entry) {
 	for _, q := range e.info.Questions {

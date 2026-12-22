@@ -278,6 +278,8 @@ func (s *Server) serveAdapter(c *conn, r *proto.Reader, h *proto.Hello) {
 			log.Debug("historique importé", "events", len(m.Events), "imported", n)
 		case *proto.CommandAck:
 			opErr = reg.Ack(info.ID, c, *m)
+		case *proto.Models:
+			opErr = reg.Models(info.ID, c, *m)
 		case *proto.ApprovalRequest:
 			opErr = reg.RequestApproval(info.ID, c, m.Approval, m.Seq)
 		case *proto.ApprovalResult:

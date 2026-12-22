@@ -67,6 +67,15 @@ func cleanEvent(ev proto.Event) (proto.Event, error) {
 		ev.Origin = &o
 	}
 	switch ev.Kind {
+	case proto.EventSessionUpdated:
+		if ev.Reasoning != nil {
+			if ev.Reasoning = cleanReasoning(ev.Reasoning); ev.Reasoning == nil {
+				ev.Reasoning = &proto.Reasoning{Levels: []string{}}
+			}
+		}
+		if len(ev.Capabilities) > 0 {
+			ev.Capabilities = normCaps(ev.Capabilities)
+		}
 	case proto.EventLocalPromptOpened:
 		if ev.LocalPrompt = cleanLocalPrompt(ev.LocalPrompt); ev.LocalPrompt == nil {
 			return ev, errorf(proto.CodeBadRequest, "dialogue local sans description")

@@ -98,7 +98,9 @@ type Registry struct {
 	// Teskatl non terminée correspondante.
 	active map[agentKey]string
 	closed bool
-	stop   chan struct{}
+	// modelsN numérote les demandes de modèles aux adaptateurs.
+	modelsN uint64
+	stop    chan struct{}
 	// purging évite deux purges simultanées.
 	purging sync.Mutex
 }
@@ -123,6 +125,8 @@ type entry struct {
 	// announced est l'état annoncé par l'adaptateur à sa dernière connexion
 	// sur le même flux, gardé au cas où il signale des messages perdus.
 	announced *announced
+	// models est la demande de liste de modèles en cours.
+	models *modelsCall
 	// running : un tour est en cours, d'après les événements de
 	// l'adaptateur. turn est ce tour ; turnKnown dit si le démon le connaît
 	// (pas après un redémarrage, tant que l'adaptateur ne l'a pas dit).
@@ -319,8 +323,11 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 			// les demandes de la précédente, devenues sans objet.
 			failed = append(failed, r.cancelApprovals(e, "l'adaptateur a été relancé et ne maintient plus la demande")...)
 		}
+		e.endModels(e.models, nil, errorf(proto.CodeSessionUnavailable, "l'adaptateur de la session a été remplacé"))
+		was := e.info
 		e.info.Agent = h.Agent
 		e.info.Capabilities = normCaps(h.Capabilities)
+		e.info.Reasoning = cleanReasoning(h.Reasoning)
 		e.info.Cwd = h.Cwd
 		if h.Model != "" {
 			e.info.Model = h.Model
@@ -337,6 +344,7 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		if state := announcedBy(h); replay {
 			e.announced = state
 		} else {
+			r.logSettings(e, was)
 			r.adopt(e, state)
 		}
 		r.save(e)
@@ -353,6 +361,7 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		Cwd:            h.Cwd,
 		AgentSessionID: h.AgentSessionID,
 		Model:          h.Model,
+		Reasoning:      cleanReasoning(h.Reasoning),
 		Title:          h.Title,
 		State:          initial,
 		StartedAt:      now,
@@ -563,6 +572,12 @@ func (r *Registry) PublishSeq(sessionID string, a Adapter, ev proto.Event, seq u
 		if ev.Model != "" {
 			e.info.Model = ev.Model
 		}
+		if ev.Reasoning != nil {
+			e.info.Reasoning = cleanReasoning(ev.Reasoning)
+		}
+		if len(ev.Capabilities) > 0 {
+			e.info.Capabilities = ev.Capabilities
+		}
 		if ev.Title != "" {
 			e.info.Title = ev.Title
 		}
@@ -671,6 +686,7 @@ func (r *Registry) Detach(sessionID string, a Adapter) {
 		return
 	}
 	e.adapter = nil
+	e.endModels(e.models, nil, errorf(proto.CodeSessionUnavailable, "l'adaptateur s'est déconnecté"))
 	failed = r.failPending(e, proto.CodeSessionUnavailable, "l'adaptateur s'est déconnecté avant d'accuser la commande : résultat inconnu")
 	if e.info.State == proto.StateEnded {
 		return
@@ -715,6 +731,7 @@ func (r *Registry) end(e *entry, reason string) []*command {
 	if r.active[key] == e.info.ID {
 		delete(r.active, key)
 	}
+	e.endModels(e.models, nil, errorf(proto.CodeSessionEnded, "la session s'est terminée"))
 	r.release(e)
 	e.info.EndReason = reason
 	r.append(e, proto.Event{Kind: proto.EventSessionEnded, Reason: reason, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)

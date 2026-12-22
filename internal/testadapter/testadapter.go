@@ -105,6 +105,7 @@ func (c *Config) defaults() {
 			proto.CapStreaming, proto.CapSteer, proto.CapFollowUp,
 			proto.CapToolDetails, proto.CapSessionLinks,
 			proto.CapApprovals, proto.CapQuestions, proto.CapCancel,
+			proto.CapModels, proto.CapReasoning,
 			proto.CapFileUpload, proto.CapFileOffer,
 		}
 		if c.Transcript != "" || len(c.History) > 0 {
@@ -169,6 +170,8 @@ type sessionState struct {
 	approvals map[string]*pendingApproval
 	resolved  map[string]proto.Resolution
 	approvalN int
+	// model et level sont le modèle courant et son niveau de raisonnement.
+	model, level string
 	// questions sont les questionnaires ouverts, closedQuestions les clos.
 	questions       map[string]*pendingQuestion
 	closedQuestions map[string]bool
@@ -202,6 +205,7 @@ type numbered struct {
 func newState(cfg Config) *sessionState {
 	st := &sessionState{
 		stream: cfg.Stream, max: cfg.Buffer, keyPrefix: fmt.Sprintf("k%d-", time.Now().UnixNano()),
+		model: models[0].ID, level: "low",
 		questions: map[string]*pendingQuestion{}, closedQuestions: map[string]bool{},
 		approvals: map[string]*pendingApproval{}, resolved: map[string]proto.Resolution{},
 		offers: map[string]chan proto.FileOfferResult{}, placed: map[string][]placed{},
@@ -312,12 +316,13 @@ func connect(ctx context.Context, cfg Config, st *sessionState, state, turnID st
 	_ = nc.SetDeadline(time.Now().Add(10 * time.Second))
 	st.mu.Lock()
 	localPrompt, questions, tasks := st.localPrompt, st.openQuestions(), st.tasks
+	model, reasoning, caps := st.model, st.reasoning(), st.caps(cfg.Capabilities)
 	st.mu.Unlock()
 	err = a.w.Write(&proto.Hello{
 		LocalPrompt: localPrompt, Questions: questions, Tasks: tasks,
-		Versions: cfg.Versions, Agent: cfg.Agent, Capabilities: cfg.Capabilities,
+		Versions: cfg.Versions, Agent: cfg.Agent, Capabilities: caps, Reasoning: reasoning,
 		Cwd: cfg.Cwd, AgentSessionID: cfg.AgentSessionID, Link: cfg.Link, State: state, TurnID: turnID,
-		Model: "scripted/echo", Stream: st.stream,
+		Model: model, Stream: st.stream,
 		Extra: proto.Extra{cfg.Agent.Name: json.RawMessage(`{"scripted":true}`)},
 	})
 	if err != nil {
@@ -386,6 +391,12 @@ func (a *Adapter) Run(ctx context.Context) error {
 			a.onReply(m)
 		case *proto.Cancel:
 			a.onCancel(m)
+		case *proto.ListModels:
+			a.onListModels(m)
+		case *proto.SetModel:
+			a.onSetModel(m)
+		case *proto.SetReasoning:
+			a.onSetReasoning(m)
 		case *proto.QuestionReply:
 			a.onQuestionReply(m)
 		case *proto.FileOfferResult:

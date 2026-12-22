@@ -10,6 +10,7 @@ package conformance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -280,6 +281,12 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 			}
 			checkRejected(t, acks, opts.Timeout, proto.CodeCapabilityMissing)
 		}
+		if !info.HasCapability(proto.CapModels) {
+			var re *local.RemoteError
+			if _, err := client.Models(context.Background(), proto.ListModels{SessionID: info.ID}); !errors.As(err, &re) || re.Code != proto.CodeCapabilityMissing {
+				t.Errorf("liste de modèles sans la capacité : %v", err)
+			}
+		}
 		if !info.HasCapability(proto.CapCancel) {
 			acks, err := client.Cancel(proto.Cancel{CommandID: newCommandID("cap-cancel"), SessionID: info.ID, TurnID: "t-x"})
 			if err != nil {
@@ -294,6 +301,9 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 		t.Run("local_prompt", func(t *testing.T) {
 			localPrompt(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
 		})
+	}
+	if info.HasCapability(proto.CapModels) {
+		t.Run("models", (&scenario{env: env, client: client, col: col, info: info, opts: opts}).changeModel)
 	}
 	runQuestions(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
 	runFiles(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
