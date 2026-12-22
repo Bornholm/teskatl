@@ -13,7 +13,9 @@
 //   TESKATL_BIN      commande du démon, démarré s'il ne répond pas (défaut : teskatl)
 //   TESKATL_NO_SPAWN ne jamais démarrer le démon (1)
 //   TESKATL_SPAWN    systemd : démarrer le service systemd utilisateur teskatl au lieu
-//                    d'un démon détaché (avec l'unité deploy/systemd/teskatl.service)
+//                    d'un démon détaché (avec l'unité deploy/systemd/teskatl.service).
+//                    Sans ce réglage, l'extension ne démarre rien si ce service est
+//                    activé : il appartient à systemd (src/service.ts)
 //   TESKATL_DISABLE  désactiver l'extension (1)
 //   TESKATL_HEADLESS suivre aussi les Pi lancés sans terminal, en mode rpc, json ou print (1)
 //   TESKATL_PI_LOG   fichier de journal de l'extension
@@ -60,6 +62,7 @@ import { OfferManager, offeredText } from "./src/offers.ts";
 import { PromptHandler } from "./src/prompts.ts";
 import { followed } from "./src/modes.ts";
 import { ASK_TOOL, Channels, QuestionManager } from "./src/questions.ts";
+import { serviceHold } from "./src/service.ts";
 import { Serial } from "./src/serial.ts";
 import { parseTasks, tasksOf, TODO_TOOL } from "./src/tasks.ts";
 import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type ListModels, type ModelInfo, type Origin, type Reasoning, type SetModel, type SetReasoning, type TaskList } from "./src/protocol.ts";
@@ -138,6 +141,8 @@ class Runtime {
 	private readonly unsubscribe: (() => void)[] = [];
 	private tasks: TaskList | undefined;
 	private noteN = 0;
+	/** Pourquoi le démon n'est pas démarré par l'extension. */
+	private held: string | undefined;
 	/** Modèle, raisonnement et capacités déjà publiés. */
 	private published: Settings;
 	/** Origine du changement en cours, demandé par un appareil. */
@@ -165,6 +170,9 @@ class Runtime {
 		this.link = new DaemonLink({
 			socketPath,
 			daemonCommand: process.env.TESKATL_NO_SPAWN === "1" ? null : defaultDaemonCommand(socketPath, process.env, log),
+			// Le service n'écoute que sur le socket par défaut ; avec
+			// TESKATL_SPAWN, la personne a choisi.
+			hold: process.env.TESKATL_SPAWN || socketPath !== defaultSocketPath({ ...process.env, TESKATL_SOCKET: undefined }) ? undefined : () => serviceHold(),
 			daemonLog: join(dirname(socketPath), "daemon.log"),
 			hello: () => this.hello(),
 			onPrompt: (p) => this.prompts.handle(p),
@@ -544,10 +552,15 @@ class Runtime {
 			let text: string | undefined;
 			switch (status) {
 				case "connected":
+					this.held = undefined;
 					text = "teskatl ✓";
 					break;
+				case "held":
+					this.held = detail;
+					text = `teskatl : ${detail}`;
+					break;
 				case "disconnected":
-					text = "teskatl : démon injoignable";
+					text = `teskatl : ${this.held ?? "démon injoignable"}`;
 					break;
 				case "refused":
 					text = `teskatl : refusé${detail ? ` (${detail})` : ""}`;

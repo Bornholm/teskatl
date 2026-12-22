@@ -404,6 +404,33 @@ describe("DaemonLink", () => {
 		await link.close({ type: "bye", reason: "closed" });
 	});
 
+	it("ne démarre rien quand le service s'en charge, puis se connecte à son retour", async () => {
+		const path = socketPath();
+		const spawned: string[] = [];
+		const held: (string | undefined)[] = [];
+		const link = new DaemonLink({
+			socketPath: path,
+			daemonCommand: ["teskatl", "daemon"],
+			hold: async () => "service arrêté",
+			hello,
+			onPrompt: () => {},
+			onStatus: (s, detail) => s === "held" && held.push(detail),
+			minBackoff: 10,
+			maxBackoff: 20,
+			spawnInterval: 0,
+			spawn: ((cmd: string) => spawned.push(cmd)) as never,
+		});
+		link.start();
+		await new Promise((r) => setTimeout(r, 100));
+		assert.deepEqual(spawned, []);
+		assert.equal(held[0], "service arrêté");
+		const d = new FakeDaemon(path);
+		await d.listen();
+		await d.waitFor((l) => l.length >= 1);
+		await link.close();
+		await d.close();
+	});
+
 	it("démarre un vrai processus absent sans lever", async () => {
 		const path = socketPath();
 		const link = new DaemonLink({

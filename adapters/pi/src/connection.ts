@@ -19,12 +19,17 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PROTOCOL_VERSIONS, type Bye, type Cancel, type Event, type FileOfferResult, type Hello, type Incoming, type Outgoing, type ListModels, type Prompt, type QuestionReply, type SetModel, type SetReasoning } from "./protocol.ts";
 
-export type LinkStatus = "connecting" | "connected" | "disconnected" | "refused" | "closed";
+export type LinkStatus = "connecting" | "connected" | "disconnected" | "held" | "refused" | "closed";
 
 export interface LinkOptions {
 	socketPath: string;
 	/** Commande qui démarre le démon ; null pour ne jamais le démarrer. */
 	daemonCommand: string[] | null;
+	/**
+	 * Consulté avant de démarrer le démon : une raison de s'abstenir, signalée
+	 * par le statut "held", ou undefined.
+	 */
+	hold?: () => Promise<string | undefined>;
 	/** Journal du démon démarré par l'adaptateur. */
 	daemonLog?: string;
 	/** Construit l'annonce à chaque connexion : l'état peut avoir changé. */
@@ -123,8 +128,8 @@ export const MAX_HISTORY_CHUNK = 1 << 20;
 export const MAX_PENDING = 1000;
 
 export class DaemonLink {
-	private readonly opts: Required<Omit<LinkOptions, "daemonLog" | "onStatus" | "log" | "onCancel" | "onQuestionReply" | "onListModels" | "onSetModel" | "onSetReasoning" | "onFileOfferResult">> &
-		Pick<LinkOptions, "daemonLog" | "onStatus" | "log" | "onCancel" | "onQuestionReply" | "onListModels" | "onSetModel" | "onSetReasoning" | "onFileOfferResult">;
+	private readonly opts: Required<Omit<LinkOptions, "hold" | "daemonLog" | "onStatus" | "log" | "onCancel" | "onQuestionReply" | "onListModels" | "onSetModel" | "onSetReasoning" | "onFileOfferResult">> &
+		Pick<LinkOptions, "hold" | "daemonLog" | "onStatus" | "log" | "onCancel" | "onQuestionReply" | "onListModels" | "onSetModel" | "onSetReasoning" | "onFileOfferResult">;
 	private state: State = "idle";
 	private socket: Socket | undefined;
 	/** Messages numérotés envoyés ou à envoyer, non confirmés. */
@@ -410,6 +415,27 @@ export class DaemonLink {
 		const now = Date.now();
 		if (now - this.lastSpawn < this.opts.spawnInterval) return;
 		this.lastSpawn = now;
+		const hold = this.opts.hold;
+		if (!hold) {
+			this.spawnDaemon(cmd);
+			return;
+		}
+		hold().then(
+			(reason) => {
+				// Le démon a pu répondre entre-temps.
+				if (this.stopped || this.state === "ready" || this.state === "handshake") return;
+				if (reason === undefined) {
+					this.spawnDaemon(cmd);
+					return;
+				}
+				this.debug(`démon non démarré : ${reason}`);
+				this.emitStatus("held", reason);
+			},
+			(err) => this.debug(`état du service inconnu, démon non démarré : ${String(err)}`),
+		);
+	}
+
+	private spawnDaemon(cmd: string[]): void {
 		let fd: number | undefined;
 		try {
 			let stdio: SpawnOptions["stdio"] = "ignore";
