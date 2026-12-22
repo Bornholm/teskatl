@@ -357,3 +357,32 @@ func TestDamagedBlock(t *testing.T) {
 		return nil
 	}))
 }
+
+// Aucun bloc n'annonce couvrir plus loin que son dernier événement, où que
+// tombe la coupe, trous et début du journal compris : un événement reçu
+// au-delà passerait sinon pour déjà rangé.
+func TestTrimCoversOnlyWhatItKeeps(t *testing.T) {
+	events := journaltest.Hard(12, 4)
+	for _, withHead := range []bool{false, true} {
+		for first := uint64(2); first < uint64(len(events)+12); first += 41 {
+			db := openDB(t)
+			fill(t, db, 10, events)
+			pack(t, db, journal.Options{})
+			fill(t, db, uint64(len(events)+10), events[:4])
+			var head []byte
+			if withHead {
+				head, _ = json.Marshal(record{first - 1, proto.Event{Kind: proto.EventHistoryGap}})
+			}
+			must(t, db.Update(func(tx *bolt.Tx) error { _, err := logOf(tx).Trim(first, head); return err }))
+			must(t, db.View(func(tx *bolt.Tx) error {
+				l := logOf(tx)
+				for i, last := range journal.BlockEnds(l) {
+					if at, _ := l.Cursor().Seek(last); at != last {
+						t.Fatalf("coupe à %d (marque %v) : le bloc %d annonce %d, absent", first, withHead, i, last)
+					}
+				}
+				return nil
+			}))
+		}
+	}
+}

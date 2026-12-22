@@ -502,7 +502,8 @@ func (l Log) Trim(first uint64, head []byte) (freed int64, err error) {
 				cut = append([]Entry{{Seq: start, Value: head}}, cut...)
 			}
 			if last == 0 {
-				last = seqOf(k) - 1
+				// La marque est seule dans son bloc : il ne couvre qu'elle.
+				last = start
 			}
 			var enc encoder
 			v, err := enc.encode(cut, last)
