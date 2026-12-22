@@ -127,6 +127,11 @@ func (c *Client) Dial(ctx context.Context, ref string) (*Conn, error) {
 		c.opts.Logger.Debug("adresses connues injoignables, recherche", "machine", m.ID, "after", time.Since(start), "err", err)
 		if c.lookup(ctx, m) {
 			c.opts.Logger.Debug("nouvelles adresses trouvées", "machine", m.ID, "after", time.Since(start))
+		}
+		// Avec ou sans nouvelles adresses, un second essai prend le temps
+		// qui reste : le premier, court, a pu manquer une machine lente à
+		// répondre (relais, réseau chargé) à ses adresses connues.
+		if ctx.Err() == nil {
 			st, err = c.open(ctx, id)
 		}
 	}
