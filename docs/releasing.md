@@ -17,10 +17,10 @@ Started by hand (Actions tab, "Run workflow"), the workflow is a dry run. It bui
 
 | File | Contents |
 |---|---|
-| `teskatl_<version>_linux_{amd64,arm64}.tar.gz` | daemon and CLI, systemd user unit, `README.md` |
+| `teskatl_<version>_linux_{amd64,arm64}.tar.gz` | daemon and CLI, systemd user unit, `README.md`, `LICENSE` |
 | `teskatl_<version>_darwin_{amd64,arm64}.tar.gz` | daemon and CLI for macOS, built but untested |
-| `teskatl-relay_<version>_linux_{amd64,arm64}.tar.gz` | relay, systemd system unit, `README.md` |
-| `teskatl-pi_<version>.tar.gz` | Pi extension as source: `tar xzf`, then `pi install ./teskatl-pi_<version>` |
+| `teskatl-relay_<version>_linux_{amd64,arm64}.tar.gz` | relay, systemd system unit, `README.md`, `LICENSE` |
+| `teskatl-pi_<version>.tar.gz` | Pi extension as source, with `LICENSE`: `tar xzf`, then `pi install ./teskatl-pi_<version>` |
 | `teskatl_<version>_android.apk` | signed Android app (arm64-v8a and x86_64) |
 | `SHA256SUMS` | SHA-256 sums of all these files |
 

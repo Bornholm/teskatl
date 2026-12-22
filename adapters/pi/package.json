@@ -4,7 +4,7 @@
   "description": "Adaptateur Teskatl pour Pi : relie une session Pi au démon Teskatl",
   "private": true,
   "type": "module",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "pi": {
     "extensions": ["./index.ts"]
   },

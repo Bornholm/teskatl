@@ -55,7 +55,7 @@ binary() {
 	mkdir -p "$work/$name"
 	GOOS=$goos GOARCH=$goarch go build -trimpath -ldflags "-s -w -X main.version=$tag" \
 		-o "$work/$name/$1" "./cmd/$1"
-	cp README.md "$work/$name/"
+	cp README.md LICENSE "$work/$name/"
 	if [ "$goos" = linux ]; then
 		cp "deploy/systemd/$2" "$work/$name/"
 	fi
@@ -75,5 +75,5 @@ done
 pi=teskatl-pi_$version
 mkdir -p "$work/$pi"
 cp -R adapters/pi/index.ts adapters/pi/src adapters/pi/package.json \
-	adapters/pi/package-lock.json adapters/pi/tsconfig.json "$work/$pi/"
+	adapters/pi/package-lock.json adapters/pi/tsconfig.json LICENSE "$work/$pi/"
 pack "$pi"

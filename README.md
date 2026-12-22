@@ -75,3 +75,7 @@ See [docs/README.md](docs/README.md) for the full index.
 - [Architecture](docs/architecture.md)
 - [Development](docs/development.md)
 - [Releasing](docs/releasing.md)
+
+## License
+
+Teskatl is free software under the [GNU Affero General Public License](LICENSE), version 3 or any later version (`AGPL-3.0-or-later`).
