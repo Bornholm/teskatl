@@ -278,6 +278,35 @@ describe("PromptHandler et pièces jointes", () => {
 		assert.deepEqual(readdirSync(join(cwd, ".teskatl/inbox")), []);
 	});
 
+	it("n'annonce ni ne garde les pièces d'une instruction que l'agent refuse", async () => {
+		const cwd = tmp("tk-cwd-");
+		const acks: CommandAck[] = [];
+		const received: Event[] = [];
+		const h = new PromptHandler({
+			sendAck: (a) => acks.push(a),
+			agent: {
+				sendUserMessage: () => {
+					throw new Error("agent occupé");
+				},
+			},
+			translator: new Translator(),
+			timeoutMs: 1000,
+			files: {
+				place: (f) => placeInInbox(cwd, f),
+				imagesAllowed: () => false,
+				readBase64: async (abs) => readFileSync(abs).toString("base64"),
+				received: (f) => void received.push({ kind: "file_received", file: f }),
+			},
+		});
+		h.handle({ type: "prompt", command_id: "c1", content: [{ type: "file", file: stored("un", "a.txt") }] });
+		await until(() => acks.length > 0);
+		await new Promise((r) => setTimeout(r, 20));
+		assert.equal(acks[0].status, "rejected");
+		assert.equal(received.length, 0);
+		assert.deepEqual(readdirSync(join(cwd, ".teskatl/inbox")), []);
+		h.dispose();
+	});
+
 	it("rejette une pièce jointe si l'adaptateur ne reçoit pas de fichiers", async () => {
 		const acks: CommandAck[] = [];
 		const h = new PromptHandler({ sendAck: (a) => acks.push(a), agent: { sendUserMessage: () => {} }, translator: new Translator() });
