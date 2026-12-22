@@ -56,6 +56,7 @@ import org.teskatl.app.data.core.WireStorage
 import org.teskatl.app.data.core.WireTransfer
 import org.teskatl.app.data.core.attachmentRef
 import org.teskatl.app.data.core.coreError
+import org.teskatl.app.data.core.instantOf
 import org.teskatl.app.data.core.pairingStepOf
 import org.teskatl.app.data.core.pending
 import org.teskatl.app.data.core.toCommand
@@ -105,18 +106,15 @@ private const val PAGE = 500L
 // une demande de l'utilisateur.
 private val FINAL_FOLLOW = setOf("unknown_session", "session_ended", "unauthorized")
 
+// Moyens de joindre les machines réglés dans l'application, en plus de
+// ceux qu'elles donnent : serveurs de rendez-vous et relais (multiadresses).
+data class Reach(val rendezvous: List<String> = emptyList(), val relays: List<String> = emptyList())
+
 // Code d'appairage saisi, mis sous la forme canonique : minuscules, un
 // tiret entre le numéro et chaque mot. La façade accepte aussi les points
 // et les espaces, mais une seule forme part au cœur.
 fun normalizePairingCode(code: String): String =
     code.trim().lowercase().split(Regex("[-.\\s]+")).filter { it.isNotEmpty() }.joinToString("-")
-
-// Trace d'un fichier reçu puis supprimé : le journal garde le nom et la
-// taille, seule la marque compte.
-private fun removedFile(ref: SessionRef, fileId: String) = Transfer(
-    "removed-$fileId", TransferDirection.TO_DEVICE, ref.machineId, ref.sessionId, "", 0, null,
-    state = TransferState.PROPOSED, createdAt = Instant.EPOCH, fileId = fileId, removed = true,
-)
 
 /**
  * Dépôt branché sur le cœur Go (façade gomobile, mobile/SCHEMA.md).
@@ -153,7 +151,7 @@ class GoTeskatlRepository(
     private val filesDir: File? = null,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Instant = Instant::now,
-    private val open: (deviceName: String, rendezvous: List<String>, listener: CoreListener) -> CoreApi,
+    private val open: (deviceName: String, reach: Reach, listener: CoreListener) -> CoreApi,
 ) : TeskatlRepository, CoreListener {
 
     // Cœur en cours d'ouverture, ouvert, ou impossible à ouvrir.
@@ -218,7 +216,7 @@ class GoTeskatlRepository(
     // Rappel de progression de l'appairage en cours, propre à son flux.
     private val pairingSteps = AtomicReference<((PairingStep) -> Unit)?>(null)
 
-    override val features = Features(files = true, revocation = false)
+    override val features = Features(files = true, revocation = true)
 
     // Ouvre le cœur, relit son état, puis lui transmet le réseau et le
     // premier plan.
@@ -236,9 +234,17 @@ class GoTeskatlRepository(
                 call { it.setForeground(fg) }
             }
         }
-        // Les serveurs de rendez-vous ne se règlent qu'à l'ouverture.
+        // Les serveurs de rendez-vous et les relais ne se règlent qu'à
+        // l'ouverture.
         scope.launch {
-            store.settings.map { it.rendezvous }.distinctUntilChanged().drop(1).collect { reopen(null) }
+            store.settings.map { Reach(it.rendezvous, it.relays) }.distinctUntilChanged().drop(1).collect { reopen(null) }
+        }
+        // Le nom du téléphone change à chaud : chaque machine le reçoit à sa
+        // prochaine connexion.
+        scope.launch {
+            store.settings.map { it.deviceName.ifBlank { defaultDeviceName } }.distinctUntilChanged().drop(1).collect { name ->
+                call { it.setDeviceName(name) }.onFailure { warn("nom du téléphone", it) }
+            }
         }
     }
 
@@ -248,7 +254,7 @@ class GoTeskatlRepository(
         val name = settings?.deviceName.orEmpty().ifBlank { defaultDeviceName }
         val c = withContext(io) {
             try {
-                open(name, settings?.rendezvous.orEmpty(), this@GoTeskatlRepository)
+                open(name, Reach(settings?.rendezvous.orEmpty(), settings?.relays.orEmpty()), this@GoTeskatlRepository)
             } catch (e: Throwable) {
                 warn("ouverture du cœur impossible", e)
                 null
@@ -398,7 +404,6 @@ class GoTeskatlRepository(
             val before = transferWire.value[t.id]
             transferWire.update { it - t.id }
             if ((before ?: t).direction == "to_agent") dropCopy(before?.sourcePath ?: t.sourcePath)
-            before?.let(::markRemoved)
             return@safely
         }
         transferWire.update { it + (t.id to t) }
@@ -444,11 +449,19 @@ class GoTeskatlRepository(
     }
 
     override suspend fun forgetMachine(machineId: String, requestRevocation: Boolean): RevocationResult {
+        // Révocation confirmée : la machine est déjà oubliée.
         val result = if (requestRevocation) requestRevocation(machineId) else RevocationResult.NotRequested
+        if (result != RevocationResult.Confirmed) forgetLocally(machineId, inCore = true)
+        return result
+    }
+
+    // Oubli par le téléphone : le cœur (sauf s'il l'a déjà fait, après une
+    // révocation), puis ce que le dépôt garde de la machine.
+    private suspend fun forgetLocally(machineId: String, inCore: Boolean) {
         // Le cœur arrête et retire les transferts de la machine ; les copies
         // de ses pièces jointes sont à la charge du dépôt.
         val copies = transferWire.value.values.filter { it.machineId == machineId && it.direction == "to_agent" }.mapNotNull { it.sourcePath }
-        call { it.forgetMachine(machineId) }.onFailure { warn("oubli", it) }
+        if (inCore) call { it.forgetMachine(machineId) }.onFailure { warn("oubli", it) }
         copies.forEach(::dropCopy)
         sessionWire.update { it - machineId }
         sessionsLoaded.remove(machineId)
@@ -463,11 +476,18 @@ class GoTeskatlRepository(
         machineWire.update { l -> l?.filterNot { it.id == machineId } }
         store.forgetMachine(machineId)
         withContext(io) { receivedDir(machineId)?.deleteRecursively() }
-        return result
     }
 
+    // La machine révoque ce téléphone et confirme ; le cœur l'oublie alors
+    // de lui-même, le dépôt fait le reste.
     override suspend fun requestRevocation(machineId: String): RevocationResult =
-        call { it.requestRevocation(machineId) }.fold({ RevocationResult.Confirmed }, { RevocationResult.NotConfirmed(failureOf(it)) })
+        call { it.requestRevocation(machineId) }.fold(
+            {
+                forgetLocally(machineId, inCore = false)
+                RevocationResult.Confirmed
+            },
+            { RevocationResult.NotConfirmed(failureOf(it)) },
+        )
 
     override suspend fun setMachineNotifications(machineId: String, enabled: Boolean) = store.setMachineNotifications(machineId, enabled)
 
@@ -633,7 +653,9 @@ class GoTeskatlRepository(
 
     override val pendingApprovals: Flow<List<ApprovalRequest>> = pendingWire.map { list ->
         list.map { p ->
-            val at = approvalSeen.computeIfAbsent(p.approval.id) { clock() }
+            // Date de la machine ; à défaut (machine plus ancienne), celle où
+            // le téléphone a vu la demande.
+            val at = instantOf(p.createdAt) ?: instantOf(p.approval.requestedAt) ?: approvalSeen.computeIfAbsent(p.approval.id) { clock() }
             p.approval.toRequest(p.machineId, p.sessionId, at, p.cwd, ::mine)
         }
     }.distinctUntilChanged()
@@ -789,26 +811,29 @@ class GoTeskatlRepository(
     }
 
     // Retire un transfert du cœur ; une pièce jointe perd aussi sa copie.
-    private suspend fun removeTransfer(transferId: String, deleteLocal: Boolean = false): Boolean {
+    // Un fichier reçu vérifié dont on efface la copie reste connu du cœur,
+    // en `deleted_locally`, et se récupère de nouveau, sauf avec [forget].
+    private suspend fun removeTransfer(transferId: String, deleteLocal: Boolean = false, forget: Boolean = false): Boolean {
         val before = transferWire.value[transferId]
+        val kept = !forget && deleteLocal && before?.direction == "to_client" && before.state == "verified"
         return call { it.removeTransfer(transferId, deleteLocal) }
             .onSuccess {
-                removedTransfers += transferId
-                transferWire.update { it - transferId }
+                if (kept) {
+                    refreshTransfer(transferId)
+                } else {
+                    removedTransfers += transferId
+                    transferWire.update { it - transferId }
+                }
                 if (before?.direction == "to_agent") withContext(io) { dropCopy(before.sourcePath) }
-                before?.let(::markRemoved)
             }
             .onFailure { warn("retrait du transfert", it) }
             .isSuccess
     }
 
-    // Un fichier reçu supprimé n'a plus d'enregistrement dans le cœur : le
-    // fichier offert du journal ne se récupère plus. Une trace gardée le
-    // dit, au lieu d'un téléchargement qui n'aboutirait pas.
-    private fun markRemoved(w: WireTransfer) {
-        val fileId = w.fileId ?: return
-        if (w.direction != "to_client") return
-        scope.launch { store.addRemovedFile(SessionRef(w.machineId, w.sessionId), fileId) }
+    // Relit un transfert dans le cœur, sans attendre son rappel.
+    private suspend fun refreshTransfer(transferId: String) {
+        call { decode(it.transfer(transferId), WireTransfer.serializer()) }
+            .onSuccess { w -> if (!w.deleted) transferWire.update { m -> m + (w.id to w) } }
     }
 
     override suspend fun removeAttachment(transferId: String) {
@@ -826,14 +851,11 @@ class GoTeskatlRepository(
 
     override fun transfers(ref: SessionRef): Flow<List<Transfer>> =
         combine(
-            transferWire, localTransfers, store.settings.map { it.autoDownloadLimit }.distinctUntilChanged(), store.removedFiles(ref),
-        ) { wire, local, limit, removed ->
+            transferWire, localTransfers, store.settings.map { it.autoDownloadLimit }.distinctUntilChanged(),
+        ) { wire, local, limit ->
             val mine = wire.values.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId }
-            // Un fichier de nouveau offert par le cœur redevient récupérable.
-            val offeredAgain = mine.mapNotNullTo(HashSet()) { it.fileId }
             mine.sortedBy { it.createdAt }.map { it.toTransfer(limit) } +
-                local.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId } +
-                (removed - offeredAgain).map { removedFile(ref, it) }
+                local.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId }
         }.distinctUntilChanged()
 
     // Demande un fichier proposé, ou relance une récupération en échec ou
@@ -842,11 +864,12 @@ class GoTeskatlRepository(
         val t = transferWire.value[transferId] ?: return
         when {
             t.direction != "to_client" -> resumeTransfer(transferId)
-            t.state == "offered" -> {
+            // Proposé, ou reçu puis effacé du téléphone.
+            t.state == "offered" || t.state == "deleted_locally" -> {
                 val dir = receivedDir(t.machineId) ?: return
                 withContext(io) { dir.mkdirs() }
                 call { decode(it.downloadFile(t.machineId, transferId, dir.path), WireTransfer.serializer()) }
-                    .onSuccess { w -> transferWire.update { m -> if (m[w.id]?.state == "offered") m + (w.id to w) else m } }
+                    .onSuccess { w -> transferWire.update { m -> if (m[w.id]?.state == t.state) m + (w.id to w) else m } }
                     .onFailure { warn("récupération", it) }
             }
             t.state == "failed" || t.state == "cancelled" -> resumeTransfer(transferId)
@@ -909,7 +932,11 @@ class GoTeskatlRepository(
                 }
                 t.state != "offered" -> {
                     if (t.state in RUNNING) call { it.cancelTransfer(t.id) }
-                    removeTransfer(t.id, deleteLocal = true)
+                    // Un fichier reçu vérifié resterait connu en
+                    // `deleted_locally` : un second retrait l'efface.
+                    if (removeTransfer(t.id, deleteLocal = true, forget = true) && t.direction == "to_client" && t.state == "verified") {
+                        removeTransfer(t.id, forget = true)
+                    }
                 }
             }
         }

@@ -447,7 +447,9 @@ data class Transfer(
     val fileId: String? = null,
     // Un envoi en échec peut être relancé là où il en était.
     val resumable: Boolean = false,
-    // Fichier reçu supprimé de ce téléphone : il ne se récupère plus.
+    // Fichier reçu puis supprimé de ce téléphone (état du cœur
+    // `deleted_locally`) : il se récupère de nouveau tant que la machine le
+    // garde.
     val removed: Boolean = false,
 )
 
@@ -517,6 +519,9 @@ data class Settings(
     // ceux des machines : nécessaires pour un appairage par code hors du
     // réseau local.
     val rendezvous: List<String> = emptyList(),
+    // Relais connus d'avance (multiadresses libp2p), pour joindre une machine
+    // appairée par code hors du réseau local.
+    val relays: List<String> = emptyList(),
     // Maintien du lien en arrière-plan par un service au premier plan
     // (F16-12), et son démarrage avec le téléphone.
     val keepInBackground: Boolean = true,

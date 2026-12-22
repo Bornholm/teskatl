@@ -383,7 +383,8 @@ fun WireStorage.toUsage(): StorageUsage = StorageUsage(historyBytes = databaseBy
 // États d'un transfert (SCHEMA.md, `transfer`). Une récupération annulée
 // redevient un fichier proposé, qu'on peut demander de nouveau.
 fun transferStateOf(direction: String, state: String, failure: WireFailure?): TransferState = when (state) {
-    "offered" -> TransferState.PROPOSED
+    // Reçu puis effacé du téléphone : de nouveau à récupérer.
+    "offered", "deleted_locally" -> TransferState.PROPOSED
     "queued", "in_progress" -> TransferState.IN_PROGRESS
     "suspended" -> TransferState.SUSPENDED
     "verified" -> TransferState.VERIFIED
@@ -410,9 +411,10 @@ fun WireTransfer.toTransfer(autoLimit: Long = Long.MAX_VALUE): Transfer {
         progress = if (size > 0) (transferred.toFloat() / size).coerceIn(0f, 1f) else 0f,
         failure = failure?.toFailure()?.takeIf { st == TransferState.FAILED || st == TransferState.EXPIRED },
         createdAt = instantOf(createdAt) ?: EPOCH,
-        awaitingUser = toDevice && st == TransferState.PROPOSED && size > autoLimit,
+        awaitingUser = toDevice && st == TransferState.PROPOSED && state != "deleted_locally" && size > autoLimit,
         fileId = fileId?.takeIf { it.isNotBlank() },
         resumable = !toDevice && st == TransferState.FAILED && failure?.code !in FINAL_TRANSFER,
+        removed = toDevice && state == "deleted_locally",
     )
 }
 

@@ -441,9 +441,9 @@
     <string name="failure_command_in_flight">L\'instruction est en cours de transmission : attendez son issue.</string>
     <string name="failure_storage">L\'historique local est illisible ou ne peut pas être écrit.</string>
     <string name="failure_bad_code">Ce n\'est pas un code d\'appairage Teskatl valide.</string>
-    <string name="failure_machine_not_found">Aucune machine ne s\'annonce sous ce code. Vérifiez que teskatl pair est lancé et que le téléphone a accès au réseau.</string>
+    <string name="failure_machine_not_found">Machine introuvable ou muette. Vérifiez que teskatl pair est toujours lancé et que le téléphone peut joindre la machine (même réseau, ou relais et rendez-vous réglés). Cet essai n\'a pas été compté.</string>
     <string name="failure_pairing_refused">La machine a refusé l\'appairage.</string>
-    <string name="failure_pairing_failed">L\'échange d\'appairage a échoué. Réessayez.</string>
+    <string name="failure_pairing_failed">L\'échange avec la machine a été coupé après l\'envoi du code : la machine a pu compter cet essai. Réessayez.</string>
     <string name="pairing_error_title">Appairage impossible</string>
     <string name="share_unsupported">L\'envoi de fichiers n\'est pas encore pris en charge : ces fichiers ne peuvent pas être transmis à une session.</string>
     <string name="forget_revoke_on_machine">Pour retirer aussi l\'accès de ce téléphone, révoquez-le depuis la machine : teskatl devices revoke.</string>
@@ -461,8 +461,12 @@
     <string name="rendezvous_none">Réseau local seulement</string>
     <string name="rendezvous_help">Adresses des serveurs de rendez-vous (une par ligne, multiadresse terminée par /p2p/…). Utiles pour un appairage par code hors du réseau local ; le QR code transporte déjà celles de la machine.</string>
     <string name="rendezvous_invalid">Adresse invalide : %1$s</string>
+    <string name="rendezvous_servers">Serveurs de rendez-vous</string>
+    <string name="relays_title">Relais</string>
+    <string name="relays_help">Relais connus d\'avance (une par ligne, multiadresse terminée par /p2p/…), pour joindre une machine appairée par code hors du réseau local. Une fois connectée, la machine donne elle-même les siens.</string>
     <string name="file_no_app">Aucune application n\'ouvre ce type de fichier : utilisez Partager.</string>
     <string name="file_removed">Supprimé de ce téléphone</string>
+    <string name="file_download_again">Récupérer de nouveau</string>
     <!-- Notifications et arrière-plan (F-16) -->
     <string name="channel_approvals">Demandes d\'approbation</string>
     <string name="channel_turn_ended">Fins de tour</string>

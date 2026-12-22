@@ -50,6 +50,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -169,6 +171,12 @@ class PairingViewModel(private val repo: TeskatlRepository, qrPayload: String?) 
     fun cancel() {
         job?.cancel()
         viewModelScope.launch { repo.cancelPairing() }
+    }
+
+    // Écran quitté (retour système) pendant l'échange : le cœur l'abandonne
+    // aussitôt au lieu de le mener seul à son terme.
+    override fun onCleared() {
+        if (_stage.value is PairingStage.Progress) CoroutineScope(Dispatchers.Default).launch { repo.cancelPairing() }
     }
 }
 

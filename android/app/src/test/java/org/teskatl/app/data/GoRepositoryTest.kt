@@ -2,6 +2,7 @@ package org.teskatl.app.data
 
 import androidx.datastore.core.DataStore
 import java.io.File
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -98,7 +99,12 @@ class FakeCore : CoreApi {
     override fun machines() = machinesJson
     override fun renameMachine(machineId: String, name: String): String { calls += "rename:$name"; return machineJson(name = name) }
     override fun forgetMachine(machineId: String) { calls += "forget:$machineId" }
-    override fun requestRevocation(machineId: String) { throw CoreException("not_supported", "révocation") }
+    var revocationError: CoreException? = null
+    override fun requestRevocation(machineId: String) {
+        revocationError?.let { throw it }
+        calls += "revoke:$machineId"
+    }
+    override fun setDeviceName(name: String) { calls += "device:$name" }
     override fun pair(input: String): String {
         calls += "pair:$input"
         pairSteps.forEach { listener.onPairingStep(it) }
@@ -197,10 +203,11 @@ class GoRepositoryTest {
         val repo = GoTeskatlRepository(
             backgroundScope, AppStore(store), "0.1.0", "Pixel 8", network, foreground,
             filesDir = filesDir, io = dispatcher,
-        ) { name, rendezvous, l ->
+        ) { name, reach, l ->
             if (fail) throw CoreException("storage", "historique illisible")
             core.calls += "open:$name"
-            if (rendezvous.isNotEmpty()) core.calls += "rendezvous:" + rendezvous.joinToString(",")
+            if (reach.rendezvous.isNotEmpty()) core.calls += "rendezvous:" + reach.rendezvous.joinToString(",")
+            if (reach.relays.isNotEmpty()) core.calls += "relays:" + reach.relays.joinToString(",")
             core.listener = l
             core
         }
@@ -396,12 +403,29 @@ class GoRepositoryTest {
     // Révocation demandée par le téléphone : pas encore prise en charge,
     // échec typé.
     @Test
-    fun revocationNotSupported() = runTest(dispatcher) {
+    fun revocationUnreachableKeepsTheMachine() = runTest(dispatcher) {
         val s = setup()
         assertTrue(s.repo.features.files)
-        assertFalse(s.repo.features.revocation)
+        assertTrue(s.repo.features.revocation)
+        s.core.revocationError = CoreException("machine_unreachable", "hors ligne")
         val rev = s.repo.requestRevocation(M)
-        assertEquals(RevocationResult.NotConfirmed(Failure.Known(FailureCode.NOT_SUPPORTED, "révocation")), rev)
+        assertEquals(RevocationResult.NotConfirmed(Failure.Known(FailureCode.MACHINE_UNREACHABLE, "hors ligne")), rev)
+        assertEquals(1, s.repo.machines.first().size)
+    }
+
+    // Révocation confirmée : le cœur a déjà oublié la machine, le dépôt
+    // retire ce qu'il en garde sans lui redemander l'oubli.
+    @Test
+    fun confirmedRevocationForgetsTheMachine() = runTest(dispatcher) {
+        val s = setup()
+        s.repo.saveDraft(ref, "brouillon")
+        s.repo.setMachineNotifications(M, false)
+        assertEquals(RevocationResult.Confirmed, s.repo.forgetMachine(M, requestRevocation = true))
+        assertTrue("revoke:$M" in s.core.calls)
+        assertFalse("forget:$M" in s.core.calls)
+        assertEquals("", s.repo.draft(ref).first())
+        assertTrue(s.store.state.value.mutedMachines.isEmpty())
+        assertTrue(s.repo.machines.first().isEmpty())
     }
 
     @Test
@@ -410,6 +434,7 @@ class GoRepositoryTest {
         s.repo.saveDraft(ref, "brouillon")
         s.repo.saveDraft(SessionRef("autre", "s9"), "à garder")
         s.repo.setMachineNotifications(M, false)
+        s.core.revocationError = CoreException("result_unknown", "réponse perdue")
         val r = s.repo.forgetMachine(M, requestRevocation = true)
         assertTrue(r is RevocationResult.NotConfirmed)
         assertTrue("forget:$M" in s.core.calls)
@@ -612,20 +637,24 @@ class GoRepositoryTest {
             s.repo.download("t-big")
             assertTrue("resume:t-big" in s.core.calls)
 
+            val downloads = { s.core.calls.count { it.startsWith("download:t-small:") } }
+            val before = downloads()
             s.repo.deleteReceivedFile("t-small")
             assertTrue("remove:t-small:true" in s.core.calls)
-            // Le cœur n'a plus d'enregistrement : le fichier est marqué
-            // supprimé, sans téléchargement proposé, jusqu'à une nouvelle offre.
+            // Le cœur garde l'enregistrement en `deleted_locally` : le fichier
+            // est marqué supprimé, se récupère de nouveau et ne part pas seul.
+            s.core.listener.onTransfer(transferJson("t-small", "to_client", "deleted_locally", size = 10, fileId = "f-1"))
             runCurrent()
-            val gone = s.repo.transfers(ref).first().single { it.fileId == "f-1" }
+            val gone = s.repo.transfers(ref).first().single { it.id == "t-small" }
             assertTrue(gone.removed)
-            // Gardée d'un démarrage à l'autre, et retirée avec la machine.
-            assertEquals(setOf("f-1"), s.store.state.value.removedFiles[key(ref)])
-            s.core.listener.onTransfer(transferJson("t-again", "to_client", "offered", size = 500, fileId = "f-1"))
-            runCurrent()
-            val now = s.repo.transfers(ref).first()
-            assertTrue(now.none { it.removed })
-            assertTrue(now.any { it.id == "t-again" })
+            assertEquals(TransferState.PROPOSED, gone.state)
+            assertFalse(gone.awaitingUser)
+            assertEquals(before, downloads())
+            s.repo.download("t-small")
+            assertEquals(before + 1, downloads())
+            val back = s.repo.transfers(ref).first().single { it.id == "t-small" }
+            assertFalse(back.removed)
+            assertEquals(TransferState.IN_PROGRESS, back.state)
         } finally {
             dir.deleteRecursively()
         }
@@ -646,6 +675,7 @@ class GoRepositoryTest {
             assertTrue("cancel:t-1" in s.core.calls)
             assertTrue("remove:t-1:false" in s.core.calls)
             assertTrue("remove:t-r:true" in s.core.calls)
+            assertTrue("remove:t-r:false" in s.core.calls)
             assertFalse(s.core.calls.any { it.startsWith("remove:t-o") })
             assertFalse(outgoingDir(dir).exists())
             assertEquals(listOf("t-o"), s.repo.transfers(ref).first().map { it.id })
@@ -659,7 +689,7 @@ class GoRepositoryTest {
     fun forgetMachineDropsAttachmentCopies() = runTest(dispatcher) {
         val dir = tempDir()
         try {
-            val s = setup(filesDir = dir, data = AppData(removedFiles = mapOf(key(ref) to setOf("f-9"))))
+            val s = setup(filesDir = dir)
             val copy = copyIn(dir)
             s.repo.attach(ref, AttachmentSource(copy.path, "a.txt", 7, null))
             File(dir, "received/$M").mkdirs()
@@ -689,6 +719,34 @@ class GoRepositoryTest {
 
     // Les serveurs de rendez-vous ne se règlent qu'à l'ouverture : les
     // changer rouvre le cœur avec eux.
+    @Test
+    fun relaysChangeReopensTheCore() = runTest(dispatcher) {
+        val s = setup()
+        s.repo.updateSettings { it.copy(relays = listOf(" /ip4/203.0.113.5/tcp/4001/p2p/12D3KooWrel ")) }
+        runCurrent()
+        assertTrue("close" in s.core.calls)
+        assertTrue("relays:/ip4/203.0.113.5/tcp/4001/p2p/12D3KooWrel" in s.core.calls)
+    }
+
+    // Le nom du téléphone change à chaud, sans rouvrir le cœur.
+    @Test
+    fun deviceNameChangesWithoutReopening() = runTest(dispatcher) {
+        val s = setup()
+        s.repo.updateSettings { it.copy(deviceName = "Téléphone de poche") }
+        runCurrent()
+        assertTrue("device:Téléphone de poche" in s.core.calls)
+        assertFalse("close" in s.core.calls)
+    }
+
+    // Une demande datée par la machine garde sa date.
+    @Test
+    fun pendingApprovalUsesTheMachineDate() = runTest(dispatcher) {
+        val core = FakeCore()
+        core.pendingJson = core.pendingJson.replace("\"cwd\"", "\"created_at\":\"2026-12-21T09:30:00Z\",\"cwd\"")
+        val s = setup(core)
+        assertEquals(Instant.parse("2026-12-21T09:30:00Z"), s.repo.pendingApprovals.first().single().requestedAt)
+    }
+
     @Test
     fun rendezvousChangeReopensTheCore() = runTest(dispatcher) {
         val s = setup()

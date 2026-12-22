@@ -189,6 +189,13 @@ class WireTest {
         // Récupération en échec : relancée par le bouton de téléchargement.
         assertFalse(failed.resumable)
         assertTrue(transfer("transfer_deleted.json").deleted)
+        // Reçu puis effacé du téléphone : de nouveau proposé, jamais en
+        // attente du seuil (il ne repart pas seul).
+        val local = transfer("transfer_verified.json").copy(state = "deleted_locally").toTransfer(autoLimit = 0)
+        assertTrue(local.removed)
+        assertEquals(TransferState.PROPOSED, local.state)
+        assertFalse(local.awaitingUser)
+        assertFalse(transfer("transfer_verified.json").toTransfer().removed)
 
         // Un fichier expiré sur la machine ne se récupère plus.
         val gone = transfer("transfer_failed.json").copy(failure = WireFailure("unknown_file")).toTransfer()
@@ -317,6 +324,8 @@ class WireTest {
         val r = p.approval.toRequest(p.machineId, p.sessionId, Instant.EPOCH, p.cwd)
         assertEquals("s-7f3a", r.sessionId)
         assertEquals("/home/dev/projet", r.workingDirectory)
+        assertEquals("2026-12-21T09:30:00Z", p.createdAt)
+        assertEquals("2026-12-21T09:30:00Z", p.approval.requestedAt)
         val st = WireJson.decodeFromString(WireStorage.serializer(), read("storage.json")).toUsage()
         assertEquals(524288L, st.historyBytes)
         assertEquals(0L, st.filesBytes)

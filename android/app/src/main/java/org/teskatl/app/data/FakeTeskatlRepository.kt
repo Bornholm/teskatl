@@ -686,7 +686,7 @@ class FakeTeskatlRepository(
         transferState.map { l -> l.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId } }.distinctUntilChanged()
 
     override suspend fun download(transferId: String) {
-        updateTransfer(transferId) { it.copy(state = TransferState.IN_PROGRESS, awaitingUser = false, progress = 0f) }
+        updateTransfer(transferId) { it.copy(state = TransferState.IN_PROGRESS, awaitingUser = false, progress = 0f, removed = false) }
         scope.launch { downloadProgress(transferId) }
     }
 
@@ -695,8 +695,15 @@ class FakeTeskatlRepository(
     }
 
     override suspend fun deleteReceivedFile(transferId: String) {
-        transferState.value.firstOrNull { it.id == transferId }?.let { t -> receivedPath(t)?.delete() }
-        transferState.update { l -> l.filterNot { it.id == transferId } }
+        val t = transferState.value.firstOrNull { it.id == transferId } ?: return
+        receivedPath(t)?.delete()
+        // Comme le cœur : un fichier vérifié reste connu, effacé du
+        // téléphone et récupérable de nouveau.
+        if (t.state == TransferState.VERIFIED) {
+            updateTransfer(transferId) { it.copy(state = TransferState.PROPOSED, removed = true, awaitingUser = false, progress = 0f) }
+        } else {
+            transferState.update { l -> l.filterNot { it.id == transferId } }
+        }
     }
 
     // Répertoire des fichiers reçus d'une machine : un par machine, pour

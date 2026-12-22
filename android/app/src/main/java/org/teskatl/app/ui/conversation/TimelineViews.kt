@@ -446,7 +446,9 @@ fun FileEntry(
             }
         }
         if (t.state == TransferState.IN_PROGRESS) ProgressBar(t.progress)
-        if (!t.removed) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (t.removed) {
+            TextAction(stringResource(R.string.file_download_again), onDownload, TkIcons.Download)
+        } else Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             when (t.state) {
                 TransferState.VERIFIED -> {
                     TextAction(stringResource(R.string.action_open), onOpen, TkIcons.File)

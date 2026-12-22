@@ -22,6 +22,7 @@ interface CoreApi {
     fun renameMachine(machineId: String, name: String): String
     fun forgetMachine(machineId: String)
     fun requestRevocation(machineId: String)
+    fun setDeviceName(name: String)
     fun pair(input: String): String
     fun cancelPairing()
     fun sessions(machineId: String): String
@@ -122,6 +123,7 @@ private class AarCore(private val c: Core) : CoreApi {
     override fun renameMachine(machineId: String, name: String): String = call { c.renameMachine(machineId, name) }
     override fun forgetMachine(machineId: String) = call { c.forgetMachine(machineId) }
     override fun requestRevocation(machineId: String) = call { c.requestRevocation(machineId) }
+    override fun setDeviceName(name: String) = call { c.setDeviceName(name) }
     override fun pair(input: String): String = call { c.pair(input) }
     override fun cancelPairing() = c.cancelPairing()
     override fun sessions(machineId: String): String = call { c.sessions(machineId) }

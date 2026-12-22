@@ -92,10 +92,11 @@ open class TeskatlApplication : Application() {
         return GoTeskatlRepository(
             scope, store, BuildConfig.VERSION_NAME, defaultDeviceName(),
             networkState(this), foreground, filesDir = filesDir,
-        ) { name, rendezvous, listener ->
+        ) { name, reach, listener ->
             val o = coreOptions()
-            val servers = (o.rendezvous.orEmpty() + rendezvous).distinct()
-            openCore(File(filesDir, "core").absolutePath, name, o.copy(rendezvous = servers.ifEmpty { null }), listener)
+            val servers = (o.rendezvous.orEmpty() + reach.rendezvous).distinct()
+            val relays = (o.relays.orEmpty() + reach.relays).distinct()
+            openCore(File(filesDir, "core").absolutePath, name, o.copy(rendezvous = servers.ifEmpty { null }, relays = relays.ifEmpty { null }), listener)
         }.also { it.start() }
     }
 

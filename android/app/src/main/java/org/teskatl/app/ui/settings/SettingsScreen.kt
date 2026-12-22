@@ -240,10 +240,11 @@ fun SettingsScreen(
                 onClick = { dialog = "name" },
             )
             Header(R.string.settings_network)
+            val reach = s.rendezvous + s.relays
             SettingRow(
                 TkIcons.Relay, stringResource(R.string.rendezvous_title),
-                if (s.rendezvous.isEmpty()) stringResource(R.string.rendezvous_none) else s.rendezvous.joinToString("\n"),
-                subtitleMono = s.rendezvous.isNotEmpty(),
+                if (reach.isEmpty()) stringResource(R.string.rendezvous_none) else reach.joinToString("\n"),
+                subtitleMono = reach.isNotEmpty(),
                 onClick = { dialog = "rendezvous" },
             )
             Header(R.string.settings_about)
@@ -260,8 +261,8 @@ fun SettingsScreen(
             onUpdate { it.copy(deviceName = if (v.trim() == defaultName) "" else v.trim()) }
             dialog = null
         }
-        "rendezvous" -> RendezvousDialog(s.rendezvous, { dialog = null }) { v ->
-            onUpdate { it.copy(rendezvous = v) }
+        "rendezvous" -> RendezvousDialog(s.rendezvous, s.relays, { dialog = null }) { r, relays ->
+            onUpdate { it.copy(rendezvous = r, relays = relays) }
             dialog = null
         }
         "limit" -> LimitDialog(s.autoDownloadLimit, { dialog = null }) { v ->
@@ -308,25 +309,38 @@ private fun autoHelp(limit: Long) =
     if (limit <= 0) stringResource(R.string.auto_download_off) else stringResource(R.string.auto_download_help, fileSize(limit))
 
 @Composable
-private fun RendezvousDialog(current: List<String>, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
+private fun RendezvousDialog(rendezvous: List<String>, relays: List<String>, onDismiss: () -> Unit, onSave: (List<String>, List<String>) -> Unit) {
     val c = Teskatl.colors
-    var text by rememberSaveable { mutableStateOf(current.joinToString("\n")) }
-    val list = parseRendezvous(text)
-    val bad = list.firstOrNull { !validRendezvous(it) }
+    var rdvText by rememberSaveable { mutableStateOf(rendezvous.joinToString("\n")) }
+    var relayText by rememberSaveable { mutableStateOf(relays.joinToString("\n")) }
+    val rdv = parseRendezvous(rdvText)
+    val relay = parseRendezvous(relayText)
+    val badRdv = rdv.firstOrNull { !validRendezvous(it) }
+    val badRelay = relay.firstOrNull { !validRendezvous(it) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surfaceContainerHigh,
         title = { Text(stringResource(R.string.rendezvous_title), style = Teskatl.type.screenTitle, color = c.onSurface) },
         text = {
-            LabeledField(
-                stringResource(R.string.rendezvous_title), text, { text = it },
-                supporting = bad?.let { stringResource(R.string.rendezvous_invalid, it) } ?: stringResource(R.string.rendezvous_help),
-                mono = true, error = bad != null, singleLine = false,
-                keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-            )
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LabeledField(
+                    stringResource(R.string.rendezvous_servers), rdvText, { rdvText = it },
+                    supporting = badRdv?.let { stringResource(R.string.rendezvous_invalid, it) } ?: stringResource(R.string.rendezvous_help),
+                    mono = true, error = badRdv != null, singleLine = false,
+                    keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                )
+                LabeledField(
+                    stringResource(R.string.relays_title), relayText, { relayText = it },
+                    supporting = badRelay?.let { stringResource(R.string.rendezvous_invalid, it) } ?: stringResource(R.string.relays_help),
+                    mono = true, error = badRelay != null, singleLine = false,
+                    keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                )
+            }
         },
         dismissButton = { PillButton(stringResource(R.string.action_cancel), onDismiss, kind = BtnKind.TEXT) },
-        confirmButton = { PillButton(stringResource(R.string.action_save), { onSave(list) }, kind = BtnKind.TEXT, enabled = bad == null) },
+        confirmButton = {
+            PillButton(stringResource(R.string.action_save), { onSave(rdv, relay) }, kind = BtnKind.TEXT, enabled = badRdv == null && badRelay == null)
+        },
     )
 }
 

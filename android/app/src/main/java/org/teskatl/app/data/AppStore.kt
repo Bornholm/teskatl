@@ -32,10 +32,6 @@ data class AppData(
     @SerialName("drafts") val drafts: Map<String, String> = emptyMap(),
     // Machines dont les notifications sont coupées.
     @SerialName("muted_machines") val mutedMachines: Set<String> = emptySet(),
-    // Fichiers reçus supprimés de ce téléphone, par session (clé de [key],
-    // puis identifiant du fichier sur la machine) : le cœur n'en garde
-    // plus rien, le journal les montre supprimés.
-    @SerialName("removed_files") val removedFiles: Map<String, Set<String>> = emptyMap(),
     // L'autorisation de notifier a déjà été demandée (Android 13 et plus) :
     // elle ne l'est plus d'elle-même, le réglage reste accessible.
     @SerialName("notification_permission_asked") val notificationPermissionAsked: Boolean = false,
@@ -55,6 +51,7 @@ data class StoredSettings(
     @SerialName("muted_sessions") val mutedSessions: Set<String> = emptySet(),
     @SerialName("device_name") val deviceName: String = "",
     @SerialName("rendezvous") val rendezvous: List<String> = emptyList(),
+    @SerialName("relays") val relays: List<String> = emptyList(),
     @SerialName("keep_in_background") val keepInBackground: Boolean = true,
     @SerialName("start_at_boot") val startAtBoot: Boolean = true,
 ) {
@@ -66,6 +63,7 @@ data class StoredSettings(
         mutedSessions = mutedSessions.mapNotNull(::refOf).toSet(),
         deviceName = deviceName,
         rendezvous = rendezvous,
+        relays = relays,
         keepInBackground = keepInBackground,
         startAtBoot = startAtBoot,
     )
@@ -82,6 +80,7 @@ data class StoredSettings(
             mutedSessions = s.mutedSessions.map(::key).toSet(),
             deviceName = s.deviceName.trim(),
             rendezvous = s.rendezvous.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+            relays = s.relays.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
             keepInBackground = s.keepInBackground,
             startAtBoot = s.startAtBoot,
         )
@@ -128,12 +127,6 @@ class AppStore(private val store: DataStore<AppData>) {
         store.updateData { d -> d.copy(drafts = if (text.isEmpty()) d.drafts - key(ref) else d.drafts + (key(ref) to text)) }
     }
 
-    fun removedFiles(ref: SessionRef): Flow<Set<String>> = store.data.map { it.removedFiles[key(ref)].orEmpty() }.distinctUntilChanged()
-
-    suspend fun addRemovedFile(ref: SessionRef, fileId: String) {
-        store.updateData { d -> d.copy(removedFiles = d.removedFiles + (key(ref) to d.removedFiles[key(ref)].orEmpty() + fileId)) }
-    }
-
     suspend fun update(transform: (AppData) -> AppData) {
         store.updateData(transform)
     }
@@ -152,7 +145,6 @@ class AppStore(private val store: DataStore<AppData>) {
             d.copy(
                 drafts = d.drafts.filterKeys { refOf(it)?.machineId != machineId },
                 mutedMachines = d.mutedMachines - machineId,
-                removedFiles = d.removedFiles.filterKeys { refOf(it)?.machineId != machineId },
                 settings = d.settings.copy(mutedSessions = d.settings.mutedSessions.filterTo(HashSet()) { refOf(it)?.machineId != machineId }),
             )
         }

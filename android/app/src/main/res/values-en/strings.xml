@@ -436,9 +436,9 @@
     <string name="failure_command_in_flight">The instruction is being sent: wait for its outcome.</string>
     <string name="failure_storage">The local history cannot be read or written.</string>
     <string name="failure_bad_code">This is not a valid Teskatl pairing code.</string>
-    <string name="failure_machine_not_found">No machine announces itself with this code. Check that teskatl pair is running and that the phone has network access.</string>
+    <string name="failure_machine_not_found">Machine not found or not answering. Check that teskatl pair is still running and that the phone can reach the machine (same network, or relays and rendezvous set). This attempt was not counted.</string>
     <string name="failure_pairing_refused">The machine refused the pairing.</string>
-    <string name="failure_pairing_failed">The pairing exchange failed. Try again.</string>
+    <string name="failure_pairing_failed">The exchange with the machine was cut after the code was sent: the machine may have counted this attempt. Try again.</string>
     <string name="pairing_error_title">Pairing failed</string>
     <string name="share_unsupported">Sending files is not supported yet: these files cannot be sent to a session.</string>
     <string name="forget_revoke_on_machine">To also remove this phone\'s access, revoke it from the machine: teskatl devices revoke.</string>
@@ -456,8 +456,12 @@
     <string name="rendezvous_none">Local network only</string>
     <string name="rendezvous_help">Rendezvous server addresses (one per line, multiaddress ending in /p2p/…). Needed to pair by code outside the local network; the QR code already carries the machine\'s own.</string>
     <string name="rendezvous_invalid">Invalid address: %1$s</string>
+    <string name="rendezvous_servers">Rendezvous servers</string>
+    <string name="relays_title">Relays</string>
+    <string name="relays_help">Relays known in advance (one per line, multiaddress ending in /p2p/…), to reach a machine paired by code outside the local network. Once connected, the machine gives its own.</string>
     <string name="file_no_app">No app opens this type of file: use Share.</string>
     <string name="file_removed">Deleted from this phone</string>
+    <string name="file_download_again">Download again</string>
     <!-- Notifications and background (F-16) -->
     <string name="channel_approvals">Approval requests</string>
     <string name="channel_turn_ended">Turn ends</string>

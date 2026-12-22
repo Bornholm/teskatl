@@ -93,6 +93,7 @@ data class WireApproval(
     @SerialName("tool_call") val toolCall: WireToolCall? = null,
     @SerialName("source") val source: String = "",
     @SerialName("deadline") val deadline: String? = null,
+    @SerialName("requested_at") val requestedAt: String? = null,
     @SerialName("resolution") val resolution: WireResolution? = null,
     @SerialName("extra") val extra: JsonElement? = null,
 )
@@ -273,6 +274,8 @@ data class WirePendingApproval(
     @SerialName("session_id") val sessionId: String = "",
     @SerialName("cwd") val cwd: String? = null,
     @SerialName("approval") val approval: WireApproval = WireApproval(),
+    // Date de la demande sur la machine ; absente d'une machine plus ancienne.
+    @SerialName("created_at") val createdAt: String? = null,
 )
 
 @Serializable
@@ -299,6 +302,7 @@ data class WireStatus(
 data class WireOptions(
     @SerialName("listen_addrs") val listenAddrs: List<String>? = null,
     @SerialName("rendezvous") val rendezvous: List<String>? = null,
+    @SerialName("relays") val relays: List<String>? = null,
     @SerialName("mdns") val mdns: Boolean? = null,
     @SerialName("force_relay") val forceRelay: Boolean? = null,
     @SerialName("session_poll_ms") val sessionPollMs: Long? = null,

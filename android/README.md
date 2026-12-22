@@ -128,8 +128,18 @@ survenues pendant l'arrêt ne sont pas notifiées après coup.
 L'appairage par QR code suffit : le QR code transporte les adresses, relais
 et serveurs de rendez-vous de la machine, que le cœur garde et réutilise pour
 la retrouver ensuite. L'appairage par code seul cherche la machine par mDNS
-et par les serveurs de rendez-vous réglés dans l'application (Réglages,
-Réseau, « Rendez-vous et relais ») ; un changement rouvre le cœur.
+et par les serveurs de rendez-vous et relais réglés dans l'application
+(Réglages, Réseau, « Rendez-vous et relais ») ; un changement rouvre le cœur.
+À chaque connexion, la machine donne ses relais et serveurs de rendez-vous
+actuels, qui remplacent ceux que le téléphone connaissait d'elle.
+
+## Oublier une machine, révoquer ce téléphone
+
+Les réglages d'une machine proposent « Demander la révocation » quand elle
+est joignable : la machine retire l'accès de ce téléphone seulement, confirme,
+et le téléphone l'oublie (historique, brouillons, fichiers reçus). « Oublier »
+propose la même demande ; hors ligne, la machine est seulement oubliée du
+téléphone et l'accès se retire sur la machine (`teskatl devices revoke`).
 
 ## Données de l'application
 
@@ -141,9 +151,13 @@ Réseau, « Rendez-vous et relais ») ; un changement rouvre le cœur.
   partagés. Une copie est supprimée quand la machine a vérifié l'envoi, quand
   la pièce jointe est retirée ou abandonnée, à la purge et à l'oubli de la
   machine ; un envoi en échec la garde pour être relancé.
-- `files/received/<machine>/` : fichiers reçus des agents.
+- `files/received/<machine>/` : fichiers reçus des agents. Un fichier
+  supprimé du téléphone reste dans la conversation et se récupère de nouveau
+  tant que la machine le garde.
 - `files/core-options.json` (facultatif, pour les essais) : options du cœur
   (objet `options` de `mobile/SCHEMA.md`), qui complètent les réglages.
 
 Le nom de l'appareil proposé aux machines est le modèle du téléphone, sauf
-s'il est changé dans les réglages ; un changement vaut au prochain démarrage.
+s'il est changé dans les réglages. Un changement vaut aussitôt : chaque
+machine le reçoit à sa connexion suivante, sauf si son propriétaire a renommé
+l'appareil de son côté.
