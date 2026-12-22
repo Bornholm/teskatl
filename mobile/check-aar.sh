@@ -51,6 +51,7 @@ for m in \
 	'void close() throws java.lang.Exception' \
 	'java.lang.String status()' \
 	'java.lang.String deviceID()' \
+	'void setDeviceName(java.lang.String) throws java.lang.Exception' \
 	'void setListener(org.teskatl.core.mobile.Listener)' \
 	'void setNetworkAvailable(boolean)' \
 	'void setForeground(boolean)' \

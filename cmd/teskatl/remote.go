@@ -42,7 +42,7 @@ func remoteFlags(fs *flag.FlagSet) *remoteOptions {
 	host, _ := os.Hostname()
 	o := &remoteOptions{
 		state:      fs.String("client-state", clientStateDir(), "répertoire d'état du client distant ($TESKATL_CLIENT_STATE le remplace aussi)"),
-		name:       fs.String("device-name", "teskatl-cli@"+host, "nom proposé aux machines à l'appairage"),
+		name:       fs.String("device-name", "", "nom de cet appareil : proposé à l'appairage (défaut : teskatl-cli@"+host+"), et annoncé aux machines appairées s'il est donné"),
 		forceRelay: fs.Bool("force-relay", false, "ne passer que par les relais de la machine (essai du chemin relayé)"),
 		noMDNS:     fs.Bool("no-mdns", false, "ne pas chercher les machines sur le réseau local"),
 		verbose:    fs.Bool("verbose", false, "journal du client distant sur la sortie d'erreur"),
@@ -57,15 +57,21 @@ func (o *remoteOptions) open() (*client.Client, error) {
 	if *o.verbose {
 		level = slog.LevelDebug
 	}
+	name, announce := *o.name, *o.name != ""
+	if !announce {
+		host, _ := os.Hostname()
+		name = "teskatl-cli@" + host
+	}
 	return client.New(client.Options{
-		StateDir:   *o.state,
-		DeviceName: *o.name,
-		ClientName: "teskatl-cli",
-		Version:    version,
-		Rendezvous: o.rendezvous.values,
-		MDNS:       !*o.noMDNS,
-		ForceRelay: *o.forceRelay,
-		Logger:     slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})),
+		StateDir:     *o.state,
+		DeviceName:   name,
+		AnnounceName: announce,
+		ClientName:   "teskatl-cli",
+		Version:      version,
+		Rendezvous:   o.rendezvous.values,
+		MDNS:         !*o.noMDNS,
+		ForceRelay:   *o.forceRelay,
+		Logger:       slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})),
 	})
 }
 

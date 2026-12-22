@@ -96,6 +96,11 @@ type ClientHello struct {
 	Client   string `json:"client"`
 	// ClientVersion est la version du programme client.
 	ClientVersion string `json:"client_version,omitempty"`
+	// DeviceName : nom actuel de l'appareil, annoncé par un appareil
+	// appairé sur son flux de session. La machine l'applique s'il a changé,
+	// sauf si son propriétaire a renommé l'appareil. Ignoré sur le socket
+	// local.
+	DeviceName string `json:"device_name,omitempty"`
 }
 
 // Welcome accepte une connexion.

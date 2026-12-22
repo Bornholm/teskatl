@@ -19,6 +19,7 @@ Méthodes de `Core` :
 | Nouvelle | `RemoveTransfer(transferID string, deleteLocalFile bool) error` |
 | Nouvelle | `SendInstructionWithFiles(machineID, sessionID, commandID, text, delivery, targetTurn, transferIDsJSON string) (string, error)` |
 | Nouvelle | `SetTransferListener(l TransferListener)` |
+| Nouvelle : change le nom du téléphone à chaud ; annoncé à chaque machine à sa connexion suivante (`client_hello.device_name`), visible dans `teskatl devices list`, sauf si le propriétaire de la machine a renommé l'appareil de son côté. Non gardé par le cœur : le repasser à `open`. | `SetDeviceName(name string) error` |
 | Comportement : aucun rappel après le retour, rappel en cours attendu (5 s au plus) | `Close() error` |
 | Comportement : la nouvelle commande est créée avant le retrait de l'ancienne ; un échec garde l'ancienne | `RetryCommand(commandID, newCommandID string) (string, error)` |
 
@@ -96,6 +97,7 @@ Le paquet Java est `org.teskatl.core.mobile`. Les fonctions de paquet sont des m
 | `(*Core) SetListener(l Listener)` | `setListener(Listener)` | |
 | `(*Core) Status() string` | `status()` | `status` |
 | `(*Core) DeviceID() string` | `deviceID()` | identité réseau du téléphone |
+| `(*Core) SetDeviceName(name string) error` | `setDeviceName(String)` | `bad_request` si vide |
 | `(*Core) SetNetworkAvailable(bool)` | `setNetworkAvailable(boolean)` | |
 | `(*Core) SetForeground(bool)` | `setForeground(boolean)` | |
 | `(*Core) Reconnect(machineID string) error` | `reconnect(String)` | |

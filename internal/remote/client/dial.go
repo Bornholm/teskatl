@@ -139,7 +139,7 @@ func (c *Client) Dial(ctx context.Context, ref string) (*Conn, error) {
 		return nil, fmt.Errorf("%w : %v", ErrUnreachable, err)
 	}
 	mc := &streamConn{st: st, r: proto.NewFrameReader(st), w: proto.NewFrameWriter(st), timeout: 10 * time.Second}
-	cl, err := clientapi.Handshake(ctx, mc, c.opts.ClientName, c.opts.Version)
+	cl, err := clientapi.HandshakeHello(ctx, mc, proto.ClientHello{Client: c.opts.ClientName, ClientVersion: c.opts.Version, DeviceName: c.announcedName()})
 	if err != nil {
 		var re *clientapi.RemoteError
 		if errors.As(err, &re) && re.Code == proto.CodeUnauthorized {

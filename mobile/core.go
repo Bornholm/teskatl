@@ -129,15 +129,16 @@ func Open(stateDir, deviceName, optionsJSON string, listener Listener) (*Core, e
 	}
 	mdns := o.MDNS == nil || *o.MDNS
 	cl, err := client.New(client.Options{
-		StateDir:    filepath.Join(stateDir, "client"),
-		DeviceName:  deviceName,
-		ClientName:  "teskatl-mobile",
-		Version:     strings.TrimSpace(Version + " " + o.AppVersion),
-		ListenAddrs: o.ListenAddrs,
-		Rendezvous:  o.Rendezvous,
-		MDNS:        mdns,
-		ForceRelay:  o.ForceRelay,
-		Logger:      log,
+		StateDir:     filepath.Join(stateDir, "client"),
+		DeviceName:   deviceName,
+		AnnounceName: true,
+		ClientName:   "teskatl-mobile",
+		Version:      strings.TrimSpace(Version + " " + o.AppVersion),
+		ListenAddrs:  o.ListenAddrs,
+		Rendezvous:   o.Rendezvous,
+		MDNS:         mdns,
+		ForceRelay:   o.ForceRelay,
+		Logger:       log,
 	})
 	if err != nil {
 		st.close()
@@ -221,6 +222,28 @@ func (c *Core) checkOpen() error {
 
 // DeviceID rend l'identité réseau du téléphone.
 func (c *Core) DeviceID() string { return c.cl.PeerID() }
+
+// SetDeviceName change le nom du téléphone, à chaud : il est proposé aux
+// prochains appairages et annoncé aux machines appairées à la connexion
+// suivante de chacune (la machine l'affiche dans teskatl devices list, sauf
+// si son propriétaire a renommé l'appareil de son côté). Les connexions
+// ouvertes gardent l'ancien nom jusqu'à leur coupure. Le nom n'est pas
+// gardé par le cœur : l'application le repasse à Open. Un nom vide est
+// refusé (bad_request).
+func (c *Core) SetDeviceName(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errorf(CodeBadRequest, "nom d'appareil vide")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return errorf(CodeClosed, "cœur fermé")
+	}
+	c.name = name
+	c.cl.SetDeviceName(name)
+	return nil
+}
 
 // Status rend l'état du cœur (status).
 func (c *Core) Status() string {

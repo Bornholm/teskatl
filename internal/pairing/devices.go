@@ -19,6 +19,9 @@ type Device struct {
 	LastSeen *time.Time `json:"last_seen,omitempty"`
 	// RevokedAt est la date de révocation ; nil pour un appareil autorisé.
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	// NamedLocally : le nom a été choisi sur la machine (Rename). Le nom
+	// annoncé par l'appareil à la connexion ne le remplace plus.
+	NamedLocally bool `json:"named_locally,omitempty"`
 }
 
 // Authorized indique un appareil autorisé.
@@ -238,11 +241,39 @@ func (d *Devices) Rename(ref, name string) (Device, error) {
 		return Device{}, errors.New("nom vide")
 	}
 	dev.Name = d.uniqueName(dev.ID, name)
+	dev.NamedLocally = true
 	if err := d.store.SaveDevice(dev); err != nil {
 		return Device{}, err
 	}
 	d.byID[dev.ID] = dev
 	return dev, nil
+}
+
+// Announce applique le nom qu'un appareil autorisé annonce à sa connexion
+// (renommé sur le téléphone depuis l'appairage). Sans effet si le nom est
+// vide, déjà le sien, ou si le propriétaire de la machine a choisi un nom
+// (Rename) : ce choix l'emporte. changed indique un nom modifié.
+func (d *Devices) Announce(id, name string) (dev Device, changed bool, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	dev, ok := d.byID[id]
+	if !ok || !dev.Authorized() {
+		return dev, false, ErrUnknownDevice
+	}
+	name = cleanName(name)
+	if name == "" || dev.NamedLocally || name == dev.Name {
+		return dev, false, nil
+	}
+	name = d.uniqueName(dev.ID, name)
+	if name == dev.Name {
+		return dev, false, nil
+	}
+	dev.Name = name
+	if err := d.store.SaveDevice(dev); err != nil {
+		return d.byID[id], false, err
+	}
+	d.byID[dev.ID] = dev
+	return dev, true, nil
 }
 
 // Seen note la dernière connexion d'un appareil.

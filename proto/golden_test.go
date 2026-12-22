@@ -37,6 +37,7 @@ var samples = []struct {
 		Extra:          Extra{"example-agent": json.RawMessage(`{"session_file":"/tmp/s.jsonl"}`)},
 	}},
 	{"client_hello", &ClientHello{Versions: []int{1}, Client: "teskatl-cli", ClientVersion: "dev"}},
+	{"client_hello_device", &ClientHello{Versions: []int{1}, Client: "teskatl-mobile", ClientVersion: "0.1", DeviceName: "Pixel 9"}},
 	{"welcome_adapter", &Welcome{Version: 1, SessionID: "a1b2c3d4e5f6", Resumed: true, Received: 17}},
 	{"welcome_client", &Welcome{Version: 1}},
 	{"refused", &Refused{Code: CodeUnsupportedVersion, Message: "aucune version commune", Versions: []int{1}}},

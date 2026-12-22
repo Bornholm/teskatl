@@ -102,7 +102,7 @@ func (c *Client) PairProgress(ctx context.Context, input string, step func(strin
 		}
 	}
 	step(PairStepMachineFound)
-	info, err := pairing.MarshalDeviceInfo(pairing.DeviceInfo{Name: c.opts.DeviceName})
+	info, err := pairing.MarshalDeviceInfo(pairing.DeviceInfo{Name: c.DeviceName()})
 	if err != nil {
 		return nil, err
 	}

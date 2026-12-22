@@ -95,6 +95,16 @@ func (n *Node) serveDevice(st transport.Stream, protocol string) {
 		_ = ds.Send(&proto.Refused{Code: proto.CodeBadRequest, Message: "premier message inattendu : " + m.MessageType()})
 		return
 	}
+	if protocol == proto.ProtocolSession && h.DeviceName != "" {
+		// Nom changé sur l'appareil depuis l'appairage.
+		if d, changed, err := n.opts.Devices.Announce(peer, h.DeviceName); err != nil {
+			log.Warn("nom annoncé non enregistré", "err", err)
+		} else if changed {
+			log.Info("appareil renommé par lui-même", "name", d.Name)
+			dev = d
+			log = n.opts.Logger.With("peer", peer, "device", dev.Name)
+		}
+	}
 	opts := clientapi.Options{
 		Registry: n.opts.Registry,
 		// Les commandes et les décisions portent le nom de l'appareil.

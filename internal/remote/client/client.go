@@ -50,6 +50,10 @@ type Options struct {
 	StateDir string
 	// DeviceName est le nom que l'appareil propose aux machines.
 	DeviceName string
+	// AnnounceName annonce DeviceName aux machines appairées à chaque
+	// connexion : un nom changé depuis l'appairage y est appliqué. Sans
+	// lui, DeviceName ne sert qu'aux appairages.
+	AnnounceName bool
 	// ClientName et Version présentent le client au démon.
 	ClientName string
 	Version    string
@@ -139,6 +143,34 @@ func (c *Client) Close() error {
 
 // PeerID rend l'identité réseau de l'appareil.
 func (c *Client) PeerID() string { return string(c.tr.LocalPeer()) }
+
+// DeviceName rend le nom que l'appareil propose aux machines.
+func (c *Client) DeviceName() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.opts.DeviceName
+}
+
+// announcedName rend le nom annoncé à la connexion, ou "".
+func (c *Client) announcedName() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.opts.AnnounceName {
+		return ""
+	}
+	return c.opts.DeviceName
+}
+
+// SetDeviceName change le nom de l'appareil : il est proposé aux
+// prochains appairages et annoncé aux machines appairées à chaque
+// connexion (client_hello, AnnounceName devient vrai), les connexions
+// ouvertes gardant l'ancien.
+func (c *Client) SetDeviceName(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.opts.DeviceName = name
+	c.opts.AnnounceName = true
+}
 
 func (c *Client) machinesPath() string { return filepath.Join(c.opts.StateDir, "machines.json") }
 

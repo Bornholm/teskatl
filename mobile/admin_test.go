@@ -43,3 +43,30 @@ func TestRequestRevocationOffline(t *testing.T) {
 		t.Fatal("appareil révoqué hors ligne")
 	}
 }
+
+// Un nouveau nom du téléphone est annoncé à la machine à la connexion
+// suivante.
+func TestSetDeviceName(t *testing.T) {
+	d := newDaemon(t)
+	rec := newRecorder()
+	c := openCore(t, t.TempDir(), rec)
+	m := pair(t, c, d)
+	rec.wait(t, "connexion", func() bool { return connected(rec, m.ID) })
+	if err := c.SetDeviceName("  "); err == nil || CodeOf(err.Error()) != CodeBadRequest {
+		t.Fatalf("nom vide : %v", err)
+	}
+	if err := c.SetDeviceName("Pixel 9"); err != nil {
+		t.Fatal(err)
+	}
+	if st := decode[statusView](t, c.Status()); st.DeviceName != "Pixel 9" {
+		t.Fatalf("état : %+v", st)
+	}
+	d.stop()
+	rec.wait(t, "déconnexion", func() bool { return !connected(rec, m.ID) })
+	d.start(t)
+	rec.wait(t, "reconnexion", func() bool { return connected(rec, m.ID) })
+	dev, ok := d.devices.Authorized(c.DeviceID())
+	if !ok || dev.Name != "Pixel 9" {
+		t.Fatalf("appareil vu de la machine : %+v", dev)
+	}
+}

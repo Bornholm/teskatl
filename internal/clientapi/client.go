@@ -58,9 +58,16 @@ type pending struct {
 // ctx borne l'attente : à son terme, mc est fermée. Un refus du démon rend
 // une *RemoteError ; une connexion perdue, ErrUnreachable.
 func Handshake(ctx context.Context, mc MsgConn, name, version string) (*Client, error) {
+	return HandshakeHello(ctx, mc, proto.ClientHello{Client: name, ClientVersion: version})
+}
+
+// HandshakeHello est Handshake avec une présentation complète ; ses
+// versions sont celles du paquet proto.
+func HandshakeHello(ctx context.Context, mc MsgConn, h proto.ClientHello) (*Client, error) {
+	h.Versions = proto.SupportedVersions
 	stop := context.AfterFunc(ctx, func() { mc.Close() })
 	m, err := func() (proto.Message, error) {
-		if err := mc.Write(&proto.ClientHello{Versions: proto.SupportedVersions, Client: name, ClientVersion: version}); err != nil {
+		if err := mc.Write(&h); err != nil {
 			return nil, err
 		}
 		for {
