@@ -242,6 +242,19 @@ func TestBrokenConfigSymlink(t *testing.T) {
 	}
 }
 
+// Une configuration illisible arrête relay add avant toute requête au site.
+func TestRelayAddBrokenFileAsksNoSite(t *testing.T) {
+	var hits atomic.Int32
+	site := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer site.Close()
+	c := newRelayCLI(t)
+	os.WriteFile(c.config, []byte(`{"relays":`), 0o600)
+	contains(t, c.run(t, exitFailure, "relay", "add", site.URL), "config.json", "rien n'a été écrit")
+	if hits.Load() != 0 {
+		t.Fatalf("%d requêtes", hits.Load())
+	}
+}
+
 func TestOverridesUnknown(t *testing.T) {
 	if _, unknown := daemonOverrides(-1); !unknown {
 		t.Fatal("ligne de commande illisible non signalée")

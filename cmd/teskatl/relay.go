@@ -124,7 +124,10 @@ func relayChange(name, argsUsage string, args []string, change changeFunc) int {
 		}
 		values.values = addrs
 		// Avant le verrou : un site peut tarder à répondre.
-		cfg, _ := loadConfig(path, false)
+		cfg, err := loadConfig(path, false)
+		if err != nil {
+			return failBrokenConfig(err)
+		}
 		var sites []string
 		for _, a := range values.values {
 			if relayurl.IsURL(a) && !slices.ContainsFunc(slices.Concat(cfg.Relays, cfg.Rendezvous), func(b string) bool { return sameAddr(a, b) }) {
@@ -144,7 +147,7 @@ func relayChange(name, argsUsage string, args []string, change changeFunc) int {
 	// annoncerait un succès, et le démon ne redémarrerait pas.
 	cfg, err := loadConfig(path, false)
 	if err != nil {
-		return fail(fmt.Errorf("%w ; corriger ce fichier d'abord, rien n'a été écrit", err))
+		return failBrokenConfig(err)
 	}
 	relays, rendezvous := addrLists(cfg)
 	before := []addrList{relays, rendezvous}
@@ -189,6 +192,10 @@ func relayChange(name, argsUsage string, args []string, change changeFunc) int {
 	fmt.Println()
 	printApply(os.Stdout)
 	return exitOK
+}
+
+func failBrokenConfig(err error) int {
+	return fail(fmt.Errorf("%w ; corriger ce fichier d'abord, rien n'a été écrit", err))
 }
 
 func attention(format string, a ...any) {
