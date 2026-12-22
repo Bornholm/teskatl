@@ -94,7 +94,7 @@ NEUTRAL_DIRS := cmd internal proto mobile
 NEUTRAL_PATTERN := \b[Pp]i\b|pi-coding-agent|earendil|sendUserMessage|deliverAs|agent_settled|agent_end|session_shutdown|session_start|message_update|tool_execution
 
 neutral:
-	@if grep -rnIP '$(NEUTRAL_PATTERN)' $(NEUTRAL_DIRS); then \
+	@if LC_ALL=C.UTF-8 grep -rnIP '$(NEUTRAL_PATTERN)' $(NEUTRAL_DIRS); then \
 		echo "référence à un agent particulier hors de adapters/" ; exit 1 ; \
 	fi
 
