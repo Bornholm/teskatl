@@ -1,7 +1,9 @@
 name: release
 
-# Sur un tag v* : archives des binaires et de l'extension Pi, APK signé,
-# sommes SHA-256, puis version GitHub avec des notes générées.
+# Sur un tag v* : archives des binaires et de l'extension Pi, paquets Debian
+# et pacman, APK signé, sommes SHA-256, puis version GitHub avec des notes
+# générées. Sur un tag final seulement, teskatl-bin est ensuite poussé vers
+# l'AUR, dans un job à part qui se relance seul.
 #
 # Lancé à la main (workflow_dispatch), c'est un essai : tout est construit et
 # gardé en artefacts du run, rien n'est publié. Sans keystore, l'APK d'essai
@@ -12,6 +14,7 @@ name: release
 #   ANDROID_KEYSTORE_PASSWORD  mot de passe du keystore
 #   ANDROID_KEY_ALIAS          alias de la clé
 #   ANDROID_KEY_PASSWORD       mot de passe de la clé (facultatif en PKCS12)
+#   AUR_KEY                    clé privée SSH du compte AUR, sans phrase de passe
 # Variable (onglet Variables) :
 #   ANDROID_SIGNING_CERT_SHA256  empreinte SHA-256 du certificat de release ;
 #                                un APK signé par un autre certificat n'est
@@ -77,10 +80,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Archives
+      - name: Archives et paquets
         env:
           TAG: ${{ needs.version.outputs.tag }}
-        run: make dist VERSION="$TAG"
+        run: make packages VERSION="$TAG"
       - name: Contrôle du binaire linux/amd64
         env:
           TAG: ${{ needs.version.outputs.tag }}
@@ -95,7 +98,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-binaries
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.pkg.tar.zst
           if-no-files-found: error
 
   android:
@@ -221,6 +227,36 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Construit à chaque passage, essais et préversions compris ; l'artefact
+  # « aur » se pousse aussi à la main.
+  aur-package:
+    needs: [version, checksums]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: PKGBUILD
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          sh scripts/aur.sh "$TAG" dist/SHA256SUMS aur
+          cat aur/PKGBUILD
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aur
+          path: aur
+          # .SRCINFO est un fichier caché.
+          include-hidden-files: true
+          if-no-files-found: error
+
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [version, checksums]
@@ -251,3 +287,25 @@ jobs:
             flags+=(--prerelease)
           fi
           gh release create "$TAG" "${flags[@]}" dist/*
+
+  # Après la release, et sans effet sur elle : en cas d'échec, « Re-run failed
+  # jobs » ne relance que ce job. Jamais pour une préversion ni un essai.
+  aur:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.version.outputs.prerelease == 'false'
+    needs: [version, publish, aur-package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aur
+          path: aur
+      - name: Push vers l'AUR
+        env:
+          AUR_KEY: ${{ secrets.AUR_KEY }}
+        run: scripts/aur-push.sh aur
