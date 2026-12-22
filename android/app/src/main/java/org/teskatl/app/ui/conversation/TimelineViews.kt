@@ -54,6 +54,10 @@ import java.time.Duration
 import org.teskatl.app.R
 import org.teskatl.app.ui.failureText
 import org.teskatl.app.conversation.TimelineItem
+import org.teskatl.app.conversation.TimelineRow
+import org.teskatl.app.conversation.failureReason
+import org.teskatl.app.conversation.shortArgument
+import org.teskatl.app.conversation.toolNames
 import org.teskatl.app.markdown.MarkdownView
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
@@ -141,7 +145,7 @@ fun UserMessageView(
             Modifier.semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("$origin · ${eventTime(item.at)}", style = Teskatl.type.label, color = c.onSurfaceVariant)
+            Text(if (item.at != null) "$origin · ${eventTime(item.at)}" else origin, style = Teskatl.type.label, color = c.onSurfaceVariant)
             cmd?.let { commandLook(it.state) }?.let { look ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(look.icon, null, Modifier.size(14.dp), tint = look.color)
@@ -180,7 +184,7 @@ fun UserMessageView(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AgentMessageView(item: TimelineItem.AgentMessage, agentName: String, onCopied: () -> Unit) {
+fun AgentMessageView(item: TimelineItem.AgentMessage, onCopied: () -> Unit) {
     val c = Teskatl.colors
     val clipboard = LocalClipboardManager.current
     val copyLabel = stringResource(R.string.action_copy_message)
@@ -195,9 +199,9 @@ fun AgentMessageView(item: TimelineItem.AgentMessage, agentName: String, onCopie
         ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(agentName, style = Teskatl.type.labelStrong, color = c.onSurfaceVariant)
         val streaming = item.status == MessageStatus.STREAMING
-        MarkdownView(item.text, streaming)
+        // Encore vide, l'indicateur de génération suffit.
+        if (item.text.isNotBlank()) MarkdownView(item.text, streaming)
         when (item.status) {
             MessageStatus.STREAMING -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(TkIcons.Spinner, null, Modifier.size(14.dp), tint = c.primary)
@@ -215,6 +219,11 @@ fun AgentMessageView(item: TimelineItem.AgentMessage, agentName: String, onCopie
         }
     }
 }
+
+// Nom de l'agent, en tête d'une suite de ses éléments.
+@Composable
+fun AgentLabel(agentName: String) =
+    Text(agentName, style = Teskatl.type.labelStrong, color = Teskatl.colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
 
 // --- Appels d'outils ------------------------------------------------------
 
@@ -243,7 +252,7 @@ fun deciderText(d: Decider?): String = when (d) {
 @Composable
 fun toolDetail(call: ToolCall, approval: ApprovalRequest?, stale: Boolean): String? {
     val now = LocalNow.current
-    val elapsed = call.endedAt?.let { Duration.between(call.startedAt, it) }
+    val elapsed = call.elapsed
     return when (call.status) {
         ToolStatus.IN_PROGRESS -> if (stale) stringResource(R.string.tool_stale) else stringResource(R.string.tool_since, org.teskatl.app.ui.countdown(Duration.between(call.startedAt, now)))
         ToolStatus.PENDING_APPROVAL -> stringResource(R.string.tool_requested_at, hhmm(approval?.requestedAt ?: call.startedAt))
@@ -257,68 +266,100 @@ fun toolDetail(call: ToolCall, approval: ApprovalRequest?, stale: Boolean): Stri
     }
 }
 
+// Hauteur d'une ligne d'outil : celle d'une cible tactile.
+private val TOOL_ROW = 48.dp
+
+// Appel d'outil sur une ligne : état, nom, partie utile de l'argument. Un
+// état à surveiller, ou une décision, se lit dessous en toutes lettres.
 @Composable
-fun ToolCallCard(
-    call: ToolCall,
-    approval: ApprovalRequest?,
+fun ToolCallLine(
+    item: TimelineItem.Tool,
+    workingDirectory: String,
     details: Boolean,
     stale: Boolean,
     onOpen: () -> Unit,
 ) {
     val c = Teskatl.colors
+    val call = item.call
     val look = toolLook(call.status)
-    val canExpand = details && !call.output.isNullOrEmpty()
-    var expanded by rememberSaveable(call.id) { mutableStateOf(call.status == ToolStatus.FAILED && canExpand) }
-    val detail = toolDetail(call, approval, stale)
-    val clipboard = LocalClipboardManager.current
-    val expandLabel = stringResource(if (expanded) R.string.action_collapse else R.string.action_expand)
-    CardBox(Modifier.fillMaxWidth(), border = c.outlineVariant, radius = 12.dp, padding = PaddingValues(0.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .then(if (canExpand) Modifier.clickable(role = Role.Button, onClickLabel = expandLabel) { expanded = !expanded } else Modifier)
-                .semantics(mergeDescendants = true) { stateDescription = look.label }
-                .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(look.icon, null, Modifier.size(20.dp), tint = look.color)
-            Column(Modifier.weight(1f)) {
+    val quiet = call.status == ToolStatus.SUCCEEDED
+    val detail = toolDetail(call, item.approval, stale)
+    val accepted = item.approval?.takeIf { it.state == ApprovalState.ACCEPTED }
+    val argument = call.mainArgument?.takeIf { details }?.let { shortArgument(it, workingDirectory) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = TOOL_ROW)
+            .then(if (details) Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.tool_detail_title), onClick = onOpen) else Modifier)
+            .semantics(mergeDescendants = true) { stateDescription = look.label }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(look.icon, null, Modifier.size(16.dp), tint = look.color)
+        Column(Modifier.weight(1f)) {
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = if (quiet) c.onSurfaceVariant else c.onSurface)) { append(call.name) }
+                    if (!argument.isNullOrEmpty()) append("  $argument")
+                },
+                style = Teskatl.type.codeMeta, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (!quiet || accepted != null) {
                 Text(
                     buildAnnotatedString {
-                        withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(call.name) }
-                        if (details && call.mainArgument != null) append("  ${call.mainArgument}")
+                        if (!quiet) {
+                            withStyle(SpanStyle(color = look.color, fontWeight = FontWeight.Medium)) { append(look.label) }
+                            if (detail != null) append(" · $detail")
+                        }
+                        if (accepted != null) {
+                            if (!quiet) append(" · ")
+                            append(stringResource(R.string.approval_accepted) + " " + approvalOrigin(accepted))
+                        }
                     },
-                    style = Teskatl.type.code, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = look.color, fontWeight = FontWeight.Medium)) { append(look.label) }
-                        if (detail != null) append(" · $detail")
-                    },
-                    style = Teskatl.type.label, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = Teskatl.type.label, color = c.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (canExpand) Icon(if (expanded) TkIcons.ChevronUp else TkIcons.ChevronDown, null, Modifier.size(20.dp), tint = c.onSurfaceVariant)
+            if (details) failureReason(call)?.let {
+                Text(it, style = Teskatl.type.label, color = c.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
         }
-        if (expanded && canExpand) {
-            val output = call.output.orEmpty()
-            val preview = output.lines().take(5).joinToString("\n")
-            val scroll = rememberScrollState()
-            Column(Modifier.fillMaxWidth().background(c.surface)) {
-                Text(
-                    preview.replace("\t", "    "), style = Teskatl.type.code, color = c.onSurface, softWrap = false,
-                    modifier = Modifier.horizontalScroll(scroll).padding(12.dp),
-                )
-                ScrollIndicator(scroll)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val total = call.totalLines ?: output.lines().size
-                    TextAction(org.teskatl.app.ui.plural(R.plurals.tool_full_output, total), onOpen, TkIcons.ChevronRight, modifier = Modifier.weight(1f))
-                    TextAction(stringResource(R.string.action_copy), { clipboard.setText(AnnotatedString(output)) }, TkIcons.Copy, small = true)
+        if (quiet && detail != null) Text(detail, style = Teskatl.type.label, color = c.onSurfaceVariant)
+        if (details) Icon(TkIcons.ChevronRight, null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
+    }
+}
+
+// Appels terminés avec succès, repliés en une ligne.
+@Composable
+fun ToolGroupLine(group: TimelineRow.Group, onToggle: () -> Unit) {
+    val c = Teskatl.colors
+    val look = toolLook(ToolStatus.SUCCEEDED)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = TOOL_ROW)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = stringResource(if (group.expanded) R.string.action_collapse else R.string.action_expand), onClick = onToggle,
+            )
+            .semantics(mergeDescendants = true) { stateDescription = look.label }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(look.icon, null, Modifier.size(16.dp), tint = look.color)
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = c.onSurface)) {
+                    append(org.teskatl.app.ui.plural(R.plurals.tool_group, group.calls.size))
                 }
-            }
-        }
+                append("  ")
+                withStyle(SpanStyle(fontFamily = Mono)) { append(toolNames(group.calls.map { it.call })) }
+            },
+            style = Teskatl.type.label, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(if (group.expanded) TkIcons.ChevronUp else TkIcons.ChevronDown, null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
     }
 }
 
@@ -486,7 +527,7 @@ fun ProgressBar(progress: Float, modifier: Modifier = Modifier) {
 
 @Composable
 fun TurnEndView(item: TimelineItem.TurnEnd) {
-    val d = item.startedAt?.let { duration(Duration.between(it, item.at)) }
+    val d = item.startedAt?.let { Duration.between(it, item.at) }?.takeIf { it.toMillis() >= 50 }?.let { duration(it) }
     when (item.reason) {
         TurnEndReason.COMPLETED -> LabeledDivider(
             if (d != null) stringResource(R.string.turn_done_duration, hhmmOrDay(item), d) else stringResource(R.string.turn_done, hhmmOrDay(item)),
@@ -537,7 +578,7 @@ fun GapView(item: TimelineItem.Gap) {
 
 
 @Composable
-fun HistoryStartView() = LabeledDivider(stringResource(R.string.history_start), TkIcons.Clock)
+fun HistoryStartView(whole: Boolean) = LabeledDivider(stringResource(if (whole) R.string.history_start_whole else R.string.history_start), TkIcons.Clock)
 
 @Composable
 fun AgentDisconnectedView(item: TimelineItem.AgentDisconnected) =
@@ -550,3 +591,15 @@ fun SessionEndedView(item: TimelineItem.SessionEnded) =
 @Composable
 fun StaleView(lastEvent: java.time.Instant) =
     LabeledDivider(stringResource(R.string.stale_divider, hhmm(lastEvent)), TkIcons.Retry)
+
+@Composable
+fun OlderLoadingView() {
+    val label = stringResource(R.string.history_loading)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 32.dp).semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(TkIcons.Spinner, null, Modifier.size(14.dp), tint = Teskatl.colors.onSurfaceVariant)
+        Text(label, style = Teskatl.type.label, color = Teskatl.colors.onSurfaceVariant)
+    }
+}

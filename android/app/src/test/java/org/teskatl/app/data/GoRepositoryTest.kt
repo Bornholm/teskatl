@@ -138,6 +138,16 @@ class FakeCore : CoreApi {
         val page = after.take(pageSize)
         return """{"events":[${page.joinToString(",")}],"more":${after.size > page.size}}"""
     }
+    override fun historyBefore(machineId: String, sessionId: String, beforeSeq: Long, limit: Long): String {
+        calls += "before:$beforeSeq"
+        val older = history.filter { beforeSeq == 0L || seqOf(it) < beforeSeq }
+        val page = older.takeLast(minOf(limit.toInt(), pageSize))
+        return """{"events":[${page.joinToString(",")}],"more":${older.size > page.size}}"""
+    }
+    override fun historyContext(machineId: String, sessionId: String, beforeSeq: Long): String {
+        calls += "context:$beforeSeq"
+        return """{"events":[],"more":false}"""
+    }
     override fun sendInstruction(machineId: String, sessionId: String, commandId: String, text: String, delivery: String, targetTurn: String): String {
         sendError?.let { throw it }
         calls += "send:$commandId:$delivery"
@@ -314,6 +324,31 @@ class GoRepositoryTest {
         other.cancel()
         runCurrent()
         assertTrue("unfollow:s1" in core.calls)
+    }
+
+    // La fin de l'historique d'abord, puis le direct après le dernier numéro
+    // lu : ce qui arrive entre les deux n'est ni perdu ni répété.
+    @Test
+    fun lastPageThenLiveWithoutLossOrDuplicate() = runTest(dispatcher) {
+        val core = FakeCore()
+        (1L..9L).forEach { core.history += record(it) }
+        val s = setup(core)
+        val page = s.repo.eventsBefore(ref, 0, 2)!!
+        assertEquals(listOf(8L, 9L), page.events.map { it.seq })
+        assertTrue(page.more)
+        // Gardé pendant la lecture de la page, puis entre lecture et suivi.
+        core.history += record(10)
+        core.onFollow = { core.history += record(11) }
+        val got = mutableListOf<Long>()
+        val job = backgroundScope.launch { s.repo.events(ref, 9).collect { got += it.seq } }
+        runCurrent()
+        core.listener.onEvent(M, "s1", record(11))
+        core.listener.onEvent(M, "s1", record(12))
+        runCurrent()
+        assertEquals(listOf(10L, 11L, 12L), got)
+        assertEquals(listOf(6L, 7L), s.repo.eventsBefore(ref, 8, 2)!!.events.map { it.seq })
+        assertEquals(emptyList<SessionEvent>(), s.repo.openBefore(ref, 8))
+        job.cancel()
     }
 
     @Test

@@ -97,9 +97,10 @@ class LogicTest {
         b.apply(SessionEvent.ApprovalResolved(4, t(6), "a1", ApprovalState.REFUSED, Decider.Expiry))
         val tl = b.build(emptyList(), emptyList())
         assertNull(tl.pendingApproval)
-        val decided = tl.items.filterIsInstance<TimelineItem.ApprovalDecided>().single()
-        assertEquals(ApprovalState.ACCEPTED, decided.request.state)
-        assertEquals(Decider.LocalUi, decided.request.decider)
+        // La décision et son origine se lisent sur l'appel, sans carte à part.
+        val decided = (tl.items.single() as TimelineItem.Tool).approval!!
+        assertEquals(ApprovalState.ACCEPTED, decided.state)
+        assertEquals(Decider.LocalUi, decided.decider)
     }
 
     @Test

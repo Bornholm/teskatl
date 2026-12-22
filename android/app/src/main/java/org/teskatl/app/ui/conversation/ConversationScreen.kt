@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,8 +23,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -33,10 +36,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -44,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -54,25 +59,32 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.launch
 import org.teskatl.app.R
-import org.teskatl.app.ui.failureText
+import org.teskatl.app.conversation.Space
 import org.teskatl.app.conversation.TimelineItem
+import org.teskatl.app.conversation.TimelineRow
+import org.teskatl.app.conversation.shortenPath
+import org.teskatl.app.conversation.timelineRows
 import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.data.deleteCopy
+import org.teskatl.app.data.outgoingDir
 import org.teskatl.app.model.ApprovalDecision
-import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
 import org.teskatl.app.model.AttachmentSource
 import org.teskatl.app.model.Capability
 import org.teskatl.app.model.DeliveryMode
+import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.Transfer
@@ -86,13 +98,11 @@ import org.teskatl.app.ui.Screen
 import org.teskatl.app.ui.TextAction
 import org.teskatl.app.ui.TkIcons
 import org.teskatl.app.ui.agentDisplay
-import org.teskatl.app.ui.importAttachments
-import org.teskatl.app.data.deleteCopy
-import org.teskatl.app.data.outgoingDir
-import java.io.File
 import org.teskatl.app.ui.connectionChip
 import org.teskatl.app.ui.countdown
+import org.teskatl.app.ui.failureText
 import org.teskatl.app.ui.fileSize
+import org.teskatl.app.ui.importAttachments
 import org.teskatl.app.ui.openFile
 import org.teskatl.app.ui.relativeTime
 import org.teskatl.app.ui.sessionStateChip
@@ -127,6 +137,7 @@ class ConversationActions(
     val toggleNotifications: () -> Unit = {},
     val copied: () -> Unit = {},
     val dismiss: () -> Unit = {},
+    val loadOlder: () -> Unit = {},
 )
 
 @Composable
@@ -183,6 +194,7 @@ fun ConversationRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, 
             toggleNotifications = vm::toggleNotifications,
             copied = { vm.show(UiMessage.Copied) },
             dismiss = vm::dismissMessage,
+            loadOlder = vm::loadOlder,
         ),
     )
 }
@@ -235,8 +247,8 @@ private fun ConversationHeader(state: ConversationUiState, machineName: String, 
         ) {
             IconBtn(TkIcons.Back, stringResource(R.string.back_to_sessions), actions.back)
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                Text(machineName, style = Teskatl.type.conversationTitle, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(session.workingDirectory, style = Teskatl.type.codeMeta, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(session.title ?: session.displayName, style = Teskatl.type.conversationTitle, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                MachineAndPath(machineName, session.workingDirectory)
             }
             if (state.filesSupported) IconBtn(TkIcons.File, stringResource(R.string.session_files), actions.files)
             Box {
@@ -263,6 +275,29 @@ private fun ConversationHeader(state: ConversationUiState, machineName: String, 
             sessionStateChip(session.state)
             state.machine?.let { connectionChip(it.connection, state.network) }
         }
+    }
+}
+
+// Machine puis répertoire de la session, raccourci par le début : c'est la
+// fin du chemin qui distingue deux sessions.
+@Composable
+private fun MachineAndPath(machine: String, path: String) {
+    val c = Teskatl.colors
+    val measurer = rememberTextMeasurer()
+    val style = Teskatl.type.label
+    fun line(p: String) = buildAnnotatedString {
+        if (machine.isNotEmpty()) append("$machine · ")
+        withStyle(SpanStyle(fontFamily = Mono)) { append(p) }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = constraints.maxWidth
+        val shown = remember(machine, path, width, style) {
+            shortenPath(path) { measurer.measure(line(it), style, maxLines = 1, softWrap = false).size.width <= width }
+        }
+        Text(
+            line(shown), style = style, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { contentDescription = "$machine, $path" },
+        )
     }
 }
 
@@ -336,15 +371,30 @@ private fun ReadOnlyFooter(link: Link) {
     }
 }
 
+// Nombre d'éléments récents retenus pour compter les nouveaux.
+private const val SEEN_KEYS = 20
+
+// Reste à parcourir vers le haut quand la page précédente est demandée.
+private const val OLDER_AHEAD = 10
+
 // Le fil, ancré en bas : il suit les nouveaux événements tant que
-// l'utilisateur n'a pas remonté l'historique (F07-07, F07-08).
+// l'utilisateur n'a pas remonté l'historique (F07-07, F07-08). Les plus
+// anciens se chargent en remontant ; ils s'ajoutent au-dessus, la position
+// de lecture ne bouge pas (F07-12).
 @Composable
 private fun TimelineList(state: ConversationUiState, composer: ComposerModel, agent: String, autoLimit: Long, actions: ConversationActions) {
     val session = state.session ?: return
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val items = state.timeline.items
+    // Groupes dépliés, par identifiants d'appels : l'état survit à un groupe
+    // qui s'allonge, au détail d'un appel et à une rotation.
+    var expanded by rememberSaveable(stateSaver = listSaver<Set<String>, String>({ it.toList() }, { it.toSet() })) { mutableStateOf(emptySet()) }
+    val rows = remember(items, expanded) { timelineRows(items, expanded) }
     val atBottom by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 48 } }
-    var seen by remember { mutableIntStateOf(state.timeline.items.size) }
+    // Derniers éléments vus : ceux qui les suivent sont nouveaux. Un nombre
+    // d'éléments ne suffit pas, le fil s'allonge aussi par le haut.
+    var seen by remember { mutableStateOf(items.takeLast(SEEN_KEYS).map { it.key }.toSet()) }
     // Suivre le bas est l'intention de l'utilisateur, relevée quand le fil
     // défile, et non la position après coup : un élément ajouté en bas (fin
     // de tour) décale le fil, qui garde son ancre, sans qu'il ait remonté.
@@ -352,51 +402,68 @@ private fun TimelineList(state: ConversationUiState, composer: ComposerModel, ag
     LaunchedEffect(list) {
         snapshotFlow { list.isScrollInProgress to atBottom }.collect { (scrolling, bottom) -> if (scrolling) stick = bottom }
     }
-    LaunchedEffect(state.timeline.lastSeq, state.timeline.items.size, stick) {
+    LaunchedEffect(state.timeline.lastSeq, items.lastOrNull()?.key, stick) {
         if (stick) {
-            seen = state.timeline.items.size
+            seen = items.takeLast(SEEN_KEYS).map { it.key }.toSet()
             list.scrollToItem(0)
         }
     }
     LaunchedEffect(atBottom) {
-        if (atBottom) seen = state.timeline.items.size
+        if (atBottom) seen = items.takeLast(SEEN_KEYS).map { it.key }.toSet()
     }
-    val items = state.timeline.items
+    val nearTop by remember { derivedStateOf { list.layoutInfo.run { (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - OLDER_AHEAD } } }
+    LaunchedEffect(nearTop, state.older, rows.size) {
+        if (nearTop && state.older == Older.AVAILABLE) actions.loadOlder()
+    }
     val details = session.can(Capability.TOOL_DETAILS)
     val stale = composer.link == Link.RECONNECTING || composer.link == Link.OFFLINE || composer.link == Link.UNREACHABLE
     val offline = composer.link != Link.OK
+    val staleAt = state.timeline.lastEventAt?.takeIf { composer.link == Link.RECONNECTING }
+    // Déplie ou replie un groupe sans le déplacer : sa ligne reste sous le
+    // doigt, les appels apparaissent dessous.
+    fun toggle(group: TimelineRow.Group) {
+        val at = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == group.key }
+        expanded = if (group.expanded) expanded - group.ids.toSet() else expanded + group.ids
+        if (at == null) return
+        val after = timelineRows(items, expanded).asReversed().indexOfFirst { it.key == group.key }
+        stick = false
+        list.requestScrollToItem(after + (if (staleAt != null) 1 else 0), -at.offset)
+    }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize(), state = list, reverseLayout = true,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
+            verticalArrangement = Arrangement.Bottom,
         ) {
-            if (composer.link == Link.RECONNECTING && state.timeline.lastEventAt != null) {
-                item(key = "stale") { StaleView(state.timeline.lastEventAt) }
+            if (staleAt != null) {
+                item(key = "stale") { Box(Modifier.padding(top = 12.dp)) { StaleView(staleAt) } }
             }
-            items(items.asReversed(), key = { it.key }) { item ->
-                when (item) {
-                    is TimelineItem.UserMessage -> UserMessageView(item, offline, actions.editFailed, actions.retry, actions.deleteCommand)
-                    is TimelineItem.AgentMessage -> AgentMessageView(item, agent, actions.copied)
-                    is TimelineItem.Tool -> ToolCallCard(
-                        item.call, item.approval, details, stale && item.call.endedAt == null,
-                    ) { actions.toolDetail(item.call.id) }
-                    is TimelineItem.ApprovalDecided -> ApprovalDecidedCard(item.request)
-                    is TimelineItem.File -> FileEntry(
-                        item.transfer, autoLimit, inCard = true, timeLabel = null,
-                        onOpen = { actions.openFile(item.transfer) }, onShare = { actions.shareFile(item.transfer) },
-                        onDownload = { actions.download(item.transfer) }, onCancel = { actions.cancelTransfer(item.transfer) }, onDelete = null,
-                    )
-                    is TimelineItem.TurnEnd -> TurnEndView(item)
-                    is TimelineItem.Gap -> GapView(item)
-                    is TimelineItem.AgentDisconnected -> AgentDisconnectedView(item)
-                    is TimelineItem.SessionEnded -> SessionEndedView(item)
-                    is TimelineItem.Linked -> Unit
+            items(rows.asReversed(), key = { it.key }, contentType = { it::class }) { row ->
+                Column(
+                    Modifier.fillMaxWidth().padding(
+                        top = when (row.space) {
+                            Space.NONE -> 0.dp
+                            Space.ITEM -> 12.dp
+                            Space.TURN -> 32.dp
+                        },
+                    ),
+                ) {
+                    if (row.labeled) AgentLabel(agent)
+                    TimelineRowView(row, session.workingDirectory, details, stale, offline, autoLimit, actions, ::toggle)
                 }
             }
-            if (!session.can(Capability.HISTORY)) item(key = "history-start") { HistoryStartView() }
+            when {
+                state.older != Older.NONE -> item(key = "older") { OlderLoadingView() }
+                // Le journal commence ici : au début de la session si
+                // l'agent transmet son historique, sinon au raccordement.
+                items.isNotEmpty() -> item(key = "history-start") {
+                    Box(Modifier.padding(bottom = 16.dp)) {
+                        HistoryStartView(whole = session.can(Capability.HISTORY) && items.first() !is TimelineItem.Gap)
+                    }
+                }
+            }
         }
-        val fresh = state.timeline.items.size - seen
+        val fresh = remember(items, seen) { items.size - 1 - items.indexOfLast { it.key in seen } }
         if (!atBottom && fresh > 0) {
             NewEventsPill(fresh, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) {
                 scope.launch { list.animateScrollToItem(0) }
@@ -406,6 +473,36 @@ private fun TimelineList(state: ConversationUiState, composer: ComposerModel, ag
                 TkIcons.ArrowDown, stringResource(R.string.jump_to_latest), { scope.launch { list.animateScrollToItem(0) } },
                 Modifier.align(Alignment.BottomEnd).padding(12.dp), container = Teskatl.colors.surfaceContainerHigh,
             )
+        }
+    }
+}
+
+@Composable
+private fun TimelineRowView(
+    row: TimelineRow, workingDirectory: String, details: Boolean, stale: Boolean, offline: Boolean, autoLimit: Long,
+    actions: ConversationActions, onToggle: (TimelineRow.Group) -> Unit,
+) {
+    val tool: @Composable (TimelineItem.Tool) -> Unit = { item ->
+        ToolCallLine(item, workingDirectory, details, stale && item.call.endedAt == null) { actions.toolDetail(item.call.id) }
+    }
+    when (row) {
+        is TimelineRow.Group -> ToolGroupLine(row) { onToggle(row) }
+        is TimelineRow.Member -> Box(Modifier.padding(start = 16.dp)) { tool(row.item) }
+        is TimelineRow.Single -> when (val item = row.item) {
+            is TimelineItem.UserMessage -> UserMessageView(item, offline, actions.editFailed, actions.retry, actions.deleteCommand)
+            is TimelineItem.AgentMessage -> AgentMessageView(item, actions.copied)
+            is TimelineItem.Tool -> tool(item)
+            is TimelineItem.ApprovalDecided -> ApprovalDecidedCard(item.request)
+            is TimelineItem.File -> FileEntry(
+                item.transfer, autoLimit, inCard = true, timeLabel = null,
+                onOpen = { actions.openFile(item.transfer) }, onShare = { actions.shareFile(item.transfer) },
+                onDownload = { actions.download(item.transfer) }, onCancel = { actions.cancelTransfer(item.transfer) }, onDelete = null,
+            )
+            is TimelineItem.TurnEnd -> TurnEndView(item)
+            is TimelineItem.Gap -> GapView(item)
+            is TimelineItem.AgentDisconnected -> AgentDisconnectedView(item)
+            is TimelineItem.SessionEnded -> SessionEndedView(item)
+            is TimelineItem.Linked -> Unit
         }
     }
 }
@@ -502,10 +599,23 @@ fun ApprovalBanner(r: ApprovalRequest, deciding: Boolean, actions: ConversationA
             },
             style = Teskatl.type.label, color = c.onAttentionContainer,
         )
-        Text(
-            r.summary, style = Teskatl.type.code, color = c.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.surface).padding(horizontal = 12.dp, vertical = 10.dp),
-        )
+        // La commande entière, telle quelle : c'est elle qu'on autorise. Au
+        // delà de la hauteur offerte, elle défile.
+        val scroll = rememberScrollState()
+        val tallest = (LocalConfiguration.current.screenHeightDp * 0.3f).dp
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.surface)) {
+            Text(
+                r.summary, style = Teskatl.type.code, color = c.onSurface,
+                modifier = Modifier.fillMaxWidth().heightIn(max = tallest).verticalScroll(scroll).padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+            if (scroll.maxValue > 0 && scroll.maxValue != Int.MAX_VALUE) {
+                Text(
+                    stringResource(if (scroll.canScrollForward) R.string.approval_scroll_more else R.string.approval_scroll_end),
+                    style = Teskatl.type.label, color = c.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().background(c.surfaceContainerHigh).padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(
                 stringResource(R.string.action_refuse), { actions.decide(ApprovalDecision.REFUSE) }, Modifier.weight(1f),

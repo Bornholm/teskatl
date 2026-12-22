@@ -26,8 +26,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.Duration
 import kotlinx.coroutines.launch
 import org.teskatl.app.R
-import org.teskatl.app.ui.failureText
-import org.teskatl.app.ui.Destination
+import org.teskatl.app.conversation.Timeline
 import org.teskatl.app.conversation.TimelineItem
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.ApprovalDecision
@@ -39,6 +38,7 @@ import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.ui.BtnKind
 import org.teskatl.app.ui.CodeCard
+import org.teskatl.app.ui.Destination
 import org.teskatl.app.ui.KeyValue
 import org.teskatl.app.ui.KeyValueText
 import org.teskatl.app.ui.LocalNow
@@ -53,26 +53,29 @@ import org.teskatl.app.ui.conversation.approvalLook
 import org.teskatl.app.ui.conversation.approvalOrigin
 import org.teskatl.app.ui.conversation.formatArguments
 import org.teskatl.app.ui.countdown
+import org.teskatl.app.ui.failureText
 import org.teskatl.app.ui.hhmm
 import org.teskatl.app.ui.theme.Teskatl
 
+private fun Timeline.approval(id: String): ApprovalRequest? = pendingApproval?.takeIf { it.id == id }
+    ?: items.firstNotNullOfOrNull { item ->
+        when (item) {
+            is TimelineItem.ApprovalDecided -> item.request.takeIf { it.id == id }
+            is TimelineItem.Tool -> item.approval?.takeIf { it.id == id }
+            else -> null
+        }
+    }
+
 @Composable
 fun ApprovalDetailRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, approvalId: String) {
-    val vm = viewModel(key = "approval/$approvalId") { TimelineViewModel(repo, ref) }
+    val vm = viewModel(key = "approval/$approvalId") { TimelineViewModel(repo, ref) { it.approval(approvalId) != null } }
     val timeline by vm.timeline.collectAsStateWithLifecycle()
     val session by vm.session.collectAsStateWithLifecycle()
     val machine by vm.machine.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var late by remember { mutableStateOf<ApprovalReplyResult?>(null) }
-    val request = timeline.pendingApproval?.takeIf { it.id == approvalId }
-        ?: timeline.items.firstNotNullOfOrNull { item ->
-            when (item) {
-                is TimelineItem.ApprovalDecided -> item.request.takeIf { it.id == approvalId }
-                is TimelineItem.Tool -> item.approval?.takeIf { it.id == approvalId }
-                else -> null
-            }
-        } ?: return
+    val request = timeline.approval(approvalId) ?: return
     val s = session ?: return
     ApprovalDetailScreen(
         request, s, machine?.localName ?: "", busy, late,

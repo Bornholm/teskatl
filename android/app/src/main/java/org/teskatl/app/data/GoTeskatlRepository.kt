@@ -640,6 +640,22 @@ class GoTeskatlRepository(
         }
     }
 
+    override suspend fun eventsBefore(ref: SessionRef, beforeSeq: Long, limit: Int): EventPage? {
+        loadCommands(ref)
+        return page(ref) { it.historyBefore(ref.machineId, ref.sessionId, beforeSeq, limit.toLong()) }
+    }
+
+    override suspend fun openBefore(ref: SessionRef, beforeSeq: Long): List<SessionEvent> =
+        page(ref) { it.historyContext(ref.machineId, ref.sessionId, beforeSeq) }?.events.orEmpty()
+
+    private suspend fun page(ref: SessionRef, read: (CoreApi) -> String): EventPage? {
+        val cwd = cwdOf(ref)
+        return call {
+            val p = decode(read(it), WireHistoryPage.serializer())
+            EventPage(p.events.map { e -> e.toEvent(::mine, cwd) }, p.more)
+        }.getOrElse { warn("historique", it); null }
+    }
+
     // Lit l'historique local après [after] ; rend le dernier numéro lu.
     private suspend fun readHistory(ref: SessionRef, after: Long, sink: (WireRecord) -> Unit): Long {
         var last = after

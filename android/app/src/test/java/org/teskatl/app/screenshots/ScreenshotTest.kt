@@ -2,8 +2,12 @@ package org.teskatl.app.screenshots
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.Duration
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -129,6 +133,45 @@ class ScreenshotTest {
 
     private fun conv(name: String, state: org.teskatl.app.ui.conversation.ConversationUiState) = capture(rule, name) {
         ConversationScreen(state, 10_000_000, ConversationActions())
+    }
+
+    // Longue série d'outils reprise de l'historique, puis réponse en
+    // Markdown : la réponse se lit d'un coup d'œil.
+    private fun toolsThenAnswer(upTo: Int = Int.MAX_VALUE): org.teskatl.app.ui.conversation.ConversationUiState {
+        val b = org.teskatl.app.conversation.TimelineBuilder()
+        LongTools.events(now.minusSeconds(3600)).take(upTo).forEach(b::apply)
+        return conversation(ATLAS, session = { it.copy(state = SessionState.IDLE, workingDirectory = LongTools.CWD) })
+            .copy(timeline = b.build(emptyList(), emptyList()))
+    }
+
+    @Test
+    fun conversationTools() = conv("conversation_tools", toolsThenAnswer())
+
+    @Test
+    fun conversationToolsExpanded() {
+        capture(rule, "conversation_tools_expanded") { ConversationScreen(toolsThenAnswer(), 10_000_000, ConversationActions()) }
+        val group = rule.onNodeWithText("5 appels d'outils", substring = true)
+        val before = group.fetchSemanticsNode().boundsInRoot.top
+        group.performClick()
+        rule.waitForIdle()
+        // Le groupe reste sous le doigt.
+        assertEquals(before, group.fetchSemanticsNode().boundsInRoot.top, 1f)
+        rule.onRoot().captureRoboImage("src/test/screenshots/conversation_tools_expanded.png")
+    }
+
+    // Commande longue à approuver : montrée en entier, défilement compris.
+    @Test
+    fun conversationApprovalLong() {
+        val s = toolsThenAnswer(LongTools.BEFORE_ANSWER)
+        val command = "cd /home/dev/workspace/xolo-wt-287 && sed -n 1,140p internal/http/handler/webui/org/model_import.go; " +
+            (1..14).joinToString("; ") { "grep -n 'case $it' internal/http/handler/webui/org/model_import_$it.go" }
+        val request = ApprovalRequest("a", "m", "s", "last", "bash", command, workingDirectory = LongTools.CWD, requestedAt = now)
+        val b = org.teskatl.app.conversation.TimelineBuilder()
+        LongTools.events(now.minusSeconds(3600)).take(LongTools.BEFORE_ANSWER).forEach(b::apply)
+        val n = LongTools.BEFORE_ANSWER.toLong()
+        b.apply(org.teskatl.app.model.SessionEvent.ToolCallStarted(n + 1, now, org.teskatl.app.model.ToolCall("last", "t", "bash", command, status = org.teskatl.app.model.ToolStatus.IN_PROGRESS, startedAt = now)))
+        b.apply(org.teskatl.app.model.SessionEvent.ApprovalRequested(n + 2, now, request))
+        conv("conversation_approval_long", s.copy(session = s.session!!.copy(state = SessionState.AWAITING_APPROVAL), timeline = b.build(emptyList(), emptyList())))
     }
 
     @Test

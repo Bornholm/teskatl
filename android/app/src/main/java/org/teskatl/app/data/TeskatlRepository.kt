@@ -125,6 +125,20 @@ interface TeskatlRepository {
     fun events(ref: SessionRef, afterSeq: Long = 0): Flow<SessionEvent>
 
     /**
+     * Page de l'historique local qui précède [beforeSeq] (0 : la fin), dans
+     * l'ordre, d'au plus [limit] événements ; null si la lecture échoue.
+     * La conversation s'ouvre sur la fin, puis collecte [events] à partir du
+     * dernier numéro lu : ni trou ni doublon.
+     */
+    suspend fun eventsBefore(ref: SessionRef, beforeSeq: Long, limit: Int): EventPage?
+
+    /**
+     * Ce qui est ouvert juste avant [beforeSeq] (tour, demande d'approbation,
+     * appel d'outil, message), à replier avant une page qui commence là.
+     */
+    suspend fun openBefore(ref: SessionRef, beforeSeq: Long): List<SessionEvent>
+
+    /**
      * État du suivi en direct d'une session pendant que [events] est
      * collecté : un arrêt définitif côté machine est signalé ici, avec la
      * reprise prévue, plutôt que de laisser la conversation se figer.
@@ -287,6 +301,9 @@ interface TeskatlRepository {
 
     fun setVisibleSession(ref: SessionRef?)
 }
+
+/** Page d'historique ; [more] : il reste des événements plus anciens. */
+data class EventPage(val events: List<SessionEvent>, val more: Boolean)
 
 private val READY: StateFlow<CoreHealth> = MutableStateFlow(CoreHealth.Ready)
 

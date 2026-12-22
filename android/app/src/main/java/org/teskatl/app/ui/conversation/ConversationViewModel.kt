@@ -17,11 +17,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.teskatl.app.conversation.Timeline
-import org.teskatl.app.conversation.TimelineBuilder
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.ApprovalDecision
 import org.teskatl.app.model.ApprovalReplyResult
@@ -153,7 +153,7 @@ data class ConversationUiState(
     val session: Session? = null,
     val machine: Machine? = null,
     val network: NetworkState = NetworkState.ONLINE,
-    val timeline: Timeline = Timeline(emptyList(), 0, null, null, null),
+    val timeline: Timeline = EMPTY_TIMELINE,
     val text: String = "",
     val chosenMode: DeliveryMode? = null,
     val attachments: List<Transfer> = emptyList(),
@@ -167,29 +167,11 @@ data class ConversationUiState(
     // Suivi en direct de la session : arrêté par la machine, le fil ne
     // bouge plus et l'écran le dit.
     val follow: FollowStatus = FollowStatus.Live,
+    // Événements plus anciens que le début du fil.
+    val older: Older = Older.NONE,
 ) {
     val composer: ComposerModel?
         get() = session?.let { composerModel(it, machine, network, timeline, text, chosenMode, attachments, filesSupported) }
-}
-
-// TimelineSource replie les événements d'une session en fil, à mesure qu'ils
-// arrivent, en y joignant les commandes et les transferts.
-class TimelineSource(repo: TeskatlRepository, ref: SessionRef, scope: CoroutineScope) {
-    private val builder = TimelineBuilder()
-    private val version = MutableStateFlow(0L)
-
-    init {
-        scope.launch {
-            repo.events(ref, 0).collect {
-                builder.apply(it)
-                version.value = builder.lastSeq
-            }
-        }
-    }
-
-    val timeline: StateFlow<Timeline> = combine(version, repo.commands(ref), repo.transfers(ref)) { _, commands, transfers ->
-        builder.build(commands, transfers)
-    }.stateIn(scope, SharingStarted.Eagerly, Timeline(emptyList(), 0, null, null, null))
 }
 
 @OptIn(FlowPreview::class)
@@ -235,10 +217,11 @@ class ConversationViewModel(
     private val local = combine(text, mode, attachmentIds, interruptTurn, deciding) { t, m, a, i, d -> Local(t, m, a, i, d, null) }
         .combine(message) { l, msg -> l.copy(message = msg) }
 
-    val state: StateFlow<ConversationUiState> = combine(context, source.timeline, local, repo.transfers(ref), draftLoaded) { ctx, tl, l, transfers, loaded ->
+    val state: StateFlow<ConversationUiState> = combine(context, source.view, local, repo.transfers(ref), draftLoaded) { ctx, view, l, transfers, loaded ->
+        val tl = view.timeline
         val byId = transfers.associateBy { it.id }
         ConversationUiState(
-            loaded = loaded && ctx.session != null,
+            loaded = loaded && view.ready && ctx.session != null,
             session = ctx.session,
             machine = ctx.machine,
             network = ctx.network,
@@ -255,6 +238,7 @@ class ConversationViewModel(
             notificationsMuted = ctx.muted,
             filesSupported = repo.features.files,
             follow = ctx.follow,
+            older = view.older,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ConversationUiState())
 
@@ -266,6 +250,9 @@ class ConversationViewModel(
         }
         initialAttachments.forEach { attach(it) }
     }
+
+    // Charge des événements plus anciens, demandés en remontant le fil.
+    fun loadOlder() = source.loadOlder()
 
     fun edit(value: String) {
         text.value = value
@@ -423,10 +410,11 @@ class ConversationViewModel(
     }
 }
 
-// Détail d'un appel d'outil et détail d'une approbation : même source.
-class TimelineViewModel(repo: TeskatlRepository, ref: SessionRef) : ViewModel() {
-    private val source = TimelineSource(repo, ref, viewModelScope)
-    val timeline: StateFlow<Timeline> = source.timeline
+// Détail d'un appel d'outil et détail d'une approbation : même source. Le
+// fil est remonté jusqu'à ce que [found] y trouve l'élément cherché.
+class TimelineViewModel(repo: TeskatlRepository, ref: SessionRef, found: (Timeline) -> Boolean) : ViewModel() {
+    private val source = TimelineSource(repo, ref, viewModelScope, found)
+    val timeline: StateFlow<Timeline> = source.view.map { it.timeline }.stateIn(viewModelScope, SharingStarted.Eagerly, EMPTY_TIMELINE)
     val session = repo.session(ref).stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val machine = repo.machine(ref.machineId).stateIn(viewModelScope, SharingStarted.Eagerly, null)
 }

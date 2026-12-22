@@ -175,6 +175,7 @@ data class WireEvent(
     @SerialName("title") val title: String? = null,
     @SerialName("missing") val missing: Long = 0,
     @SerialName("key") val key: String? = null,
+    @SerialName("at") val at: String? = null,
     @SerialName("origin") val origin: WireOrigin? = null,
     @SerialName("file") val file: WireFileInfo? = null,
 )

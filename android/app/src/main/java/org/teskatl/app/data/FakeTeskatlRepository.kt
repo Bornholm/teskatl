@@ -270,6 +270,16 @@ class FakeTeskatlRepository(
         }
     }
 
+    override suspend fun eventsBefore(ref: SessionRef, beforeSeq: Long, limit: Int): EventPage {
+        val older = journal(ref).value.filter { beforeSeq == 0L || it.seq < beforeSeq }
+        return EventPage(older.takeLast(limit), older.size > limit)
+    }
+
+    // Les journaux de démonstration sont courts : ce qui précède est rendu
+    // tel quel.
+    override suspend fun openBefore(ref: SessionRef, beforeSeq: Long): List<SessionEvent> =
+        journal(ref).value.filter { it.seq < beforeSeq }
+
     private fun journal(ref: SessionRef): MutableStateFlow<List<SessionEvent>> =
         journals.computeIfAbsent(ref) { MutableStateFlow(emptyList()) }
 

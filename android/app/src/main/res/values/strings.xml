@@ -510,4 +510,14 @@
     <string name="core_unavailable">Stockage local indisponible : historique, file d\'envoi et fichiers ne répondent pas.</string>
     <string name="core_next_attempt">Nouvelle tentative à %1$s.</string>
     <string name="failure_pairing_in_progress">Un appairage est déjà en cours sur ce téléphone. Attendez sa fin ou annulez-le.</string>
+    <string name="approval_scroll_end">Fin de la commande</string>
+    <string name="approval_scroll_more">Faites défiler pour lire la suite</string>
+    <string name="history_loading">Chargement des échanges plus anciens</string>
+    <string name="history_start_whole">Début de la session</string>
+    <string name="kv_approval">Approbation</string>
+    <plurals name="tool_group">
+        <item quantity="one">%1$d appel d\'outil</item>
+        <item quantity="many">%1$d appels d\'outils</item>
+        <item quantity="other">%1$d appels d\'outils</item>
+    </plurals>
 </resources>

@@ -1,5 +1,6 @@
 package org.teskatl.app.model
 
+import java.time.Duration
 import java.time.Instant
 
 // Modèle du domaine, calqué sur la section 13 de la spécification. Il ne
@@ -87,6 +88,8 @@ data class Session(
     val capabilities: Set<Capability>,
     val workingDirectory: String,
     val model: String? = null,
+    // Nom donné à la session par son agent ou son utilisateur.
+    val title: String? = null,
     val state: SessionState,
     val origin: SessionLink? = null,
     val endReason: String? = null,
@@ -137,6 +140,11 @@ sealed interface SessionEvent {
     val seq: Long
     val at: Instant
 
+    // [at] est la date de l'événement. Fausse, il vient d'un historique
+    // importé sans dates : [at] n'est que celle de l'import, à ne pas
+    // montrer.
+    val dated: Boolean get() = true
+
     data class StateChanged(override val seq: Long, override val at: Instant, val state: SessionState) : SessionEvent
 
     data class SessionEnded(override val seq: Long, override val at: Instant, val reason: String?) : SessionEvent
@@ -165,6 +173,7 @@ sealed interface SessionEvent {
         val text: String = "",
         val attachments: List<AttachmentRef> = emptyList(),
         val commandId: String? = null,
+        override val dated: Boolean = true,
     ) : SessionEvent
 
     data class MessageDelta(override val seq: Long, override val at: Instant, val messageId: String, val text: String) : SessionEvent
@@ -177,9 +186,12 @@ sealed interface SessionEvent {
         val messageId: String,
         val status: MessageStatus,
         val text: String? = null,
+        override val dated: Boolean = true,
     ) : SessionEvent
 
-    data class ToolCallStarted(override val seq: Long, override val at: Instant, val call: ToolCall) : SessionEvent
+    data class ToolCallStarted(override val seq: Long, override val at: Instant, val call: ToolCall) : SessionEvent {
+        override val dated get() = call.dated
+    }
 
     // Mise à jour partielle : seuls les champs non nuls changent.
     data class ToolCallUpdated(
@@ -202,6 +214,7 @@ sealed interface SessionEvent {
         val truncated: Boolean = false,
         val totalLines: Int? = null,
         val exitCode: Int? = null,
+        override val dated: Boolean = true,
     ) : SessionEvent
 
     data class ApprovalRequested(override val seq: Long, override val at: Instant, val request: ApprovalRequest) : SessionEvent
@@ -254,7 +267,15 @@ data class ToolCall(
     val exitCode: Int? = null,
     val startedAt: Instant,
     val endedAt: Instant? = null,
-)
+    // Faux : [startedAt] ou [endedAt] est la date d'un import, pas celle de
+    // l'appel.
+    val dated: Boolean = true,
+) {
+    // Durée d'un appel terminé, null si elle est inconnue ou trop courte
+    // pour dire quelque chose.
+    val elapsed: Duration?
+        get() = endedAt?.takeIf { dated }?.let { Duration.between(startedAt, it) }?.takeIf { it.toMillis() >= 50 }
+}
 
 // --- Approbations (13.7, 10.4) ---------------------------------------------
 

@@ -505,4 +505,13 @@
     <string name="core_unavailable">Local storage unavailable: history, outbox and files are not responding.</string>
     <string name="core_next_attempt">Next attempt at %1$s.</string>
     <string name="failure_pairing_in_progress">A pairing is already in progress on this phone. Wait for it to end or cancel it.</string>
+    <string name="approval_scroll_end">End of the command</string>
+    <string name="approval_scroll_more">Scroll to read the rest</string>
+    <string name="history_loading">Loading earlier exchanges</string>
+    <string name="history_start_whole">Start of the session</string>
+    <string name="kv_approval">Approval</string>
+    <plurals name="tool_group">
+        <item quantity="one">%1$d tool call</item>
+        <item quantity="other">%1$d tool calls</item>
+    </plurals>
 </resources>

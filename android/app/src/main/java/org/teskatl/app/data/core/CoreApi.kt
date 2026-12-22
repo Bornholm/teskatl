@@ -31,6 +31,8 @@ interface CoreApi {
     fun follow(machineId: String, sessionId: String)
     fun unfollow(machineId: String, sessionId: String)
     fun history(machineId: String, sessionId: String, afterSeq: Long, limit: Long): String
+    fun historyBefore(machineId: String, sessionId: String, beforeSeq: Long, limit: Long): String
+    fun historyContext(machineId: String, sessionId: String, beforeSeq: Long): String
     fun sendInstruction(machineId: String, sessionId: String, commandId: String, text: String, delivery: String, targetTurn: String): String
     fun commands(machineId: String, sessionId: String): String
     fun outbox(): String
@@ -131,6 +133,10 @@ private class AarCore(private val c: Core) : CoreApi {
     override fun pendingApprovals(): String = call { c.pendingApprovals() }
     override fun follow(machineId: String, sessionId: String) = call { c.follow(machineId, sessionId) }
     override fun unfollow(machineId: String, sessionId: String) = call { c.unfollow(machineId, sessionId) }
+    override fun historyBefore(machineId: String, sessionId: String, beforeSeq: Long, limit: Long): String =
+        call { c.historyBefore(machineId, sessionId, beforeSeq, limit) }
+    override fun historyContext(machineId: String, sessionId: String, beforeSeq: Long): String =
+        call { c.historyContext(machineId, sessionId, beforeSeq) }
     override fun history(machineId: String, sessionId: String, afterSeq: Long, limit: Long): String =
         call { c.history(machineId, sessionId, afterSeq, limit) }
     override fun sendInstruction(machineId: String, sessionId: String, commandId: String, text: String, delivery: String, targetTurn: String): String =

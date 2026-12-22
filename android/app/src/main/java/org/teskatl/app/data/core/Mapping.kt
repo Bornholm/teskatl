@@ -112,6 +112,7 @@ fun WireSession.toSession(machine: String = machineId): Session = Session(
     capabilities = Capability.parse(capabilities),
     workingDirectory = cwd,
     model = model?.takeIf { it.isNotBlank() },
+    title = title?.takeIf { it.isNotBlank() },
     state = if (gone) SessionState.ENDED else sessionStateOf(state),
     origin = link?.toLink(),
     endReason = endReason?.takeIf { it.isNotBlank() },
@@ -158,7 +159,7 @@ fun toolStatusOf(s: String?): ToolStatus? = when (s) {
     else -> null
 }
 
-private fun WireToolCall.toToolCall(turn: String?, at: Instant): ToolCall {
+private fun WireToolCall.toToolCall(turn: String?, at: Instant, dated: Boolean): ToolCall {
     val args = argumentsOf(arguments)
     return ToolCall(
         id = id,
@@ -170,8 +171,14 @@ private fun WireToolCall.toToolCall(turn: String?, at: Instant): ToolCall {
         output = output?.takeIf { it.isNotEmpty() },
         truncated = truncated,
         startedAt = at,
+        dated = dated,
     )
 }
+
+// Une entrée d'historique porte une clé et n'appartient à aucun tour : sans
+// date d'origine, celle de son enregistrement est la date de l'import.
+private fun WireEvent.importedUndated() =
+    at == null && key != null && turnId == null && (kind.startsWith("message_") || kind.startsWith("tool_call_"))
 
 fun approvalStateOf(outcome: String): ApprovalState = when (outcome) {
     "accepted" -> ApprovalState.ACCEPTED
@@ -233,8 +240,12 @@ private fun messageStatusOf(s: String?): MessageStatus = when (s) {
 // Traduit un événement gardé. [mine] reconnaît les commandes de ce
 // téléphone ; [cwd] complète les demandes d'approbation.
 fun WireRecord.toEvent(mine: (String) -> Boolean = { false }, cwd: String? = null): SessionEvent {
-    val at = instantOf(time) ?: EPOCH
     val e = event
+    val recorded = instantOf(time) ?: EPOCH
+    // La date d'origine précède l'enregistrement ; une horloge fausse ne
+    // place pas un événement dans le futur.
+    val at = instantOf(e.at)?.coerceAtMost(recorded) ?: recorded
+    val dated = !e.importedUndated()
     val unknown = SessionEvent.Unknown(seq, at, e.kind)
     return when (e.kind) {
         "state_changed" -> SessionEvent.StateChanged(seq, at, sessionStateOf(e.state.orEmpty()))
@@ -253,6 +264,7 @@ fun WireRecord.toEvent(mine: (String) -> Boolean = { false }, cwd: String? = nul
                 seq, at, id, e.turnId, role, e.origin.toOrigin(role, mine),
                 text = textOf(e.content), attachments = attachmentsOf(e.content),
                 commandId = e.origin?.commandId?.takeIf { it.isNotBlank() },
+                dated = dated,
             )
         }
         "message_delta" -> {
@@ -263,14 +275,14 @@ fun WireRecord.toEvent(mine: (String) -> Boolean = { false }, cwd: String? = nul
         "message_ended" -> {
             val id = e.messageId ?: return unknown
             val text = if (e.content.any { it.type == "text" }) textOf(e.content) else null
-            SessionEvent.MessageEnded(seq, at, id, messageStatusOf(e.status), text)
+            SessionEvent.MessageEnded(seq, at, id, messageStatusOf(e.status), text, dated)
         }
-        "tool_call_started" -> e.toolCall?.let { SessionEvent.ToolCallStarted(seq, at, it.toToolCall(e.turnId, at)) } ?: unknown
+        "tool_call_started" -> e.toolCall?.let { SessionEvent.ToolCallStarted(seq, at, it.toToolCall(e.turnId, at, dated)) } ?: unknown
         "tool_call_updated" -> e.toolCall?.let {
             SessionEvent.ToolCallUpdated(seq, at, it.id, toolStatusOf(it.status), it.output?.takeIf { o -> o.isNotEmpty() }, if (it.truncated) true else null)
         } ?: unknown
         "tool_call_ended" -> e.toolCall?.let {
-            SessionEvent.ToolCallEnded(seq, at, it.id, toolStatusOf(it.status) ?: ToolStatus.SUCCEEDED, it.output?.takeIf { o -> o.isNotEmpty() }, it.truncated)
+            SessionEvent.ToolCallEnded(seq, at, it.id, toolStatusOf(it.status) ?: ToolStatus.SUCCEEDED, it.output?.takeIf { o -> o.isNotEmpty() }, it.truncated, dated = dated)
         } ?: unknown
         "approval_requested" -> e.approval?.let {
             SessionEvent.ApprovalRequested(seq, at, it.copy(resolution = null).toRequest(machineId, sessionId, at, cwd, mine))

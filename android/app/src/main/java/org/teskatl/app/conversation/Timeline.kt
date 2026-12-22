@@ -26,7 +26,8 @@ sealed interface TimelineItem {
         val text: String,
         val attachments: List<AttachmentRef>,
         val origin: Origin,
-        val at: Instant,
+        // Null si la date est inconnue (historique importé sans dates).
+        val at: Instant?,
         // Commande de ce téléphone qui a produit le message, avec son état.
         val command: OutgoingCommand?,
     ) : TimelineItem
@@ -40,7 +41,8 @@ sealed interface TimelineItem {
 
     data class Tool(override val key: String, val call: ToolCall, val approval: ApprovalRequest?) : TimelineItem
 
-    // Demande d'approbation résolue, avec sa décision et son origine.
+    // Demande d'approbation résolue dont l'appel est inconnu, avec sa
+    // décision et son origine ; sinon la décision est sur l'appel.
     data class ApprovalDecided(override val key: String, val request: ApprovalRequest) : TimelineItem
 
     data class File(override val key: String, val transfer: Transfer) : TimelineItem
@@ -94,11 +96,28 @@ class TimelineBuilder {
             val role: MessageRole,
             val origin: Origin,
             val at: Instant,
-            val text: StringBuilder,
+            private val text: StringBuilder,
             var status: MessageStatus,
             val attachments: List<AttachmentRef>,
             val commandId: String?,
-        ) : Entry
+            val dated: Boolean,
+        ) : Entry {
+            // Texte complet, refait seulement quand il a changé : un fil est
+            // reconstruit à chaque événement.
+            private var full: String? = null
+
+            fun append(s: String) {
+                text.append(s)
+                full = null
+            }
+
+            fun replace(s: String) {
+                text.setLength(0)
+                append(s)
+            }
+
+            fun full() = full ?: text.toString().also { full = it }
+        }
 
         data class ToolRef(val id: String) : Entry
         data class Approval(val id: String) : Entry
@@ -127,8 +146,8 @@ class TimelineBuilder {
         if (e.seq <= lastSeq) return
         val before = lastEventAt
         lastSeq = e.seq
-        lastEventAt = e.at
-        if (e !is SessionEvent.HistoryGap) closeGap(e.at)
+        if (e.dated) lastEventAt = e.at
+        if (e !is SessionEvent.HistoryGap && e.dated) closeGap(e.at)
         when (e) {
             is SessionEvent.TurnStarted -> {
                 currentTurn = e.turnId
@@ -145,16 +164,13 @@ class TimelineBuilder {
             is SessionEvent.MessageStarted -> {
                 if (messages.containsKey(e.messageId)) return
                 val status = if (e.role == MessageRole.USER) MessageStatus.COMPLETE else MessageStatus.STREAMING
-                val m = Entry.Msg(e.messageId, e.role, e.origin, e.at, StringBuilder(e.text), status, e.attachments, e.commandId)
+                val m = Entry.Msg(e.messageId, e.role, e.origin, e.at, StringBuilder(e.text), status, e.attachments, e.commandId, e.dated)
                 messages[e.messageId] = m
                 entries += m
             }
-            is SessionEvent.MessageDelta -> messages[e.messageId]?.let { if (it.status == MessageStatus.STREAMING) it.text.append(e.text) }
+            is SessionEvent.MessageDelta -> messages[e.messageId]?.let { if (it.status == MessageStatus.STREAMING) it.append(e.text) }
             is SessionEvent.MessageEnded -> messages[e.messageId]?.let {
-                if (e.text != null) {
-                    it.text.setLength(0)
-                    it.text.append(e.text)
-                }
+                if (e.text != null) it.replace(e.text)
                 it.status = e.status
             }
             is SessionEvent.ToolCallStarted -> {
@@ -178,6 +194,7 @@ class TimelineBuilder {
                     totalLines = e.totalLines ?: c.totalLines,
                     exitCode = e.exitCode ?: c.exitCode,
                     endedAt = e.at,
+                    dated = c.dated && e.dated,
                 )
             }
             is SessionEvent.ApprovalRequested -> {
@@ -189,9 +206,9 @@ class TimelineBuilder {
                 if (r.state.isTerminal) return@let
                 val resolved = r.copy(state = e.state, decider = e.decider, decidedAt = e.at)
                 approvals[r.id] = resolved
-                // Un refus se lit déjà sur la carte de l'appel ; sinon la
-                // décision et son origine ont leur propre carte (F11-10).
-                if (e.state != ApprovalState.REFUSED || !tools.containsKey(r.toolCallId)) entries += Entry.Approval(r.id)
+                // La décision et son origine se lisent sur l'appel, sauf s'il
+                // est inconnu : la demande a alors sa propre carte.
+                if (!tools.containsKey(r.toolCallId)) entries += Entry.Approval(r.id)
                 tools[r.toolCallId]?.let { c ->
                     if (c.status == ToolStatus.PENDING_APPROVAL) {
                         tools[c.id] = c.copy(status = if (e.state == ApprovalState.ACCEPTED) ToolStatus.IN_PROGRESS else ToolStatus.REFUSED)
@@ -231,21 +248,26 @@ class TimelineBuilder {
     // Construit le fil. [commands] sont les commandes de ce téléphone : celles
     // déjà vues dans le journal donnent leur état au message, les autres
     // suivent, dans l'ordre de création. [transfers] donnent l'état courant
-    // des fichiers de l'agent.
-    fun build(commands: List<OutgoingCommand>, transfers: List<Transfer>): Timeline {
+    // des fichiers de l'agent. [since] est la date du début du fil quand des
+    // événements plus anciens ne sont pas chargés : une instruction acceptée
+    // avant cette date a son message parmi eux, elle ne suit pas le fil.
+    fun build(commands: List<OutgoingCommand>, transfers: List<Transfer>, since: Instant? = null): Timeline {
         val byCommand = commands.associateBy { it.id }
         val transferById = transfers.associateBy { it.id }
         val transferByFile = transfers.filter { it.fileId != null }.associateBy { it.fileId }
         val seenCommands = mutableSetOf<String>()
         val items = ArrayList<TimelineItem>(entries.size + commands.size)
         for (e in entries) {
+            // Un message d'agent fini sans texte (il n'a fait qu'appeler un
+            // outil) n'a rien à montrer.
+            if (e is Entry.Msg && e.role != MessageRole.USER && e.status == MessageStatus.COMPLETE && e.full().isBlank()) continue
             items += when (e) {
                 is Entry.Msg -> if (e.role == MessageRole.USER) {
                     val cmd = e.commandId?.let { byCommand[it] }
                     if (cmd != null) seenCommands += cmd.id
-                    TimelineItem.UserMessage("msg-${e.id}", e.text.toString(), e.attachments, e.origin, e.at, cmd)
+                    TimelineItem.UserMessage("msg-${e.id}", e.full(), e.attachments, e.origin, e.at.takeIf { _ -> e.dated }, cmd)
                 } else {
-                    TimelineItem.AgentMessage("msg-${e.id}", e.text.toString(), e.status, e.at)
+                    TimelineItem.AgentMessage("msg-${e.id}", e.full(), e.status, e.at)
                 }
                 is Entry.ToolRef -> {
                     val call = tools.getValue(e.id)
@@ -261,6 +283,7 @@ class TimelineBuilder {
             }
         }
         commands.filter { it.id !in seenCommands && it.state != CommandState.DRAFT }
+            .filterNot { since != null && it.state == CommandState.ACCEPTED_BY_AGENT && it.createdAt.isBefore(since) }
             .sortedBy { it.createdAt }
             .forEach { c ->
                 items += TimelineItem.UserMessage(
