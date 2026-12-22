@@ -11,8 +11,12 @@ test:
 test-race:
 	go test -race ./...
 
+# Sources Go du module ; .claude/ et les autres répertoires cachés (copies
+# de travail d'autres branches) n'en font pas partie.
+GO_DIRS := cmd internal proto adapters
+
 lint: neutral
-	@test -z "$$(gofmt -l .)" || (gofmt -l . && echo "fichiers à formater avec gofmt" && exit 1)
+	@test -z "$$(gofmt -l $(GO_DIRS))" || (gofmt -l $(GO_DIRS) && echo "fichiers à formater avec gofmt" && exit 1)
 	go vet ./...
 
 # Le démon, le contrat, le CLI et la façade mobile ne connaissent aucun agent (PF-09) : aucun

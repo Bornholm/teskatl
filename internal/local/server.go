@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bornholm/teskatl/internal/clientapi"
+	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -22,6 +23,9 @@ type Options struct {
 	// Path est le chemin du socket.
 	Path     string
 	Registry *session.Registry
+	// Files garde les fichiers échangés. Sans lui, les requêtes de fichiers
+	// sont refusées et les offres de l'agent rejetées.
+	Files *files.Store
 	// Version est la version du démon, rendue par get_status.
 	Version string
 	Logger  *slog.Logger
@@ -272,6 +276,14 @@ func (s *Server) serveAdapter(c *conn, r *proto.Reader, h *proto.Hello) {
 			opErr = reg.RequestApproval(info.ID, c, m.Approval, m.Seq)
 		case *proto.ApprovalResult:
 			opErr = reg.ResolveApproval(info.ID, c, m.ApprovalID, m.Resolution, m.Seq)
+		case *proto.FileOffer:
+			// La copie peut prendre du temps : la lecture continue.
+			offer := *m
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				s.offer(c, info.ID, offer)
+			}()
 		case *proto.Bye:
 			if m.Reason == proto.EndReload {
 				reg.Detach(info.ID, c)

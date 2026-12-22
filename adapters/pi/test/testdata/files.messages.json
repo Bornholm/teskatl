@@ -1,0 +1,27 @@
+[
+  {
+    "type": "file_offer",
+    "offer_id": "offer-1",
+    "path": "/projet/rapport.md",
+    "name": "rapport.md",
+    "caption": "le rapport",
+    "size": 10,
+    "sha256": "e70d11a8ce0a00da7187bb11a620f00fd9c8f1ac77fcb08be0fbb8a240dca472"
+  },
+  {
+    "type": "event",
+    "seq": 1,
+    "event": {
+      "kind": "file_received",
+      "key": "file-f-9cec0af5",
+      "file": {
+        "id": "f-9cec0af5",
+        "name": "note.txt",
+        "size": 8,
+        "mime_type": "text/plain",
+        "sha256": "9cec0af545144159bac85c7b908d5e0b9b0ef961497401c5ad8da26f065ad926",
+        "path": ".teskatl/inbox/note.txt"
+      }
+    }
+  }
+]

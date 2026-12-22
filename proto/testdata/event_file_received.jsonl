@@ -1,0 +1,1 @@
+{"type":"event","seq":30,"event":{"kind":"file_received","turn_id":"t2","file":{"id":"f-3c9a01d2e4b5","name":"app.log","size":812,"mime_type":"text/plain","path":".teskatl/inbox/app.log"},"key":"f-3c9a01d2e4b5"}}

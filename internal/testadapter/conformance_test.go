@@ -34,11 +34,13 @@ func scripted(o conformance.Options) conformance.Options {
 	o.ExpiryPrompt = "approve expire"
 	o.CancelPrompt = "slow, très lentement"
 	o.Repeat = 20
+	o.ReadPrompt = "read le fichier joint"
+	o.OfferPrompt = "offer %s"
 	return o
 }
 
 func TestConformance(t *testing.T) {
-	conformance.Run(t, launcher(testadapter.Config{Cwd: "/tmp/projet"}), scripted(conformance.Options{Timeout: 5 * time.Second, Prompt: "dis bonjour avec un tool"}))
+	conformance.Run(t, launcher(testadapter.Config{Cwd: t.TempDir()}), scripted(conformance.Options{Timeout: 5 * time.Second, Prompt: "dis bonjour avec un tool"}))
 }
 
 // Les demandes venues du mécanisme de l'agent suivent le même chemin.
@@ -46,31 +48,31 @@ func TestConformanceAgentApprovals(t *testing.T) {
 	o := scripted(conformance.Options{Timeout: 5 * time.Second})
 	o.ApprovalPrompt = "agent-approval"
 	o.ExpiryPrompt = "agent-approval expire"
-	conformance.Run(t, launcher(testadapter.Config{Cwd: "/tmp/projet"}), o)
+	conformance.Run(t, launcher(testadapter.Config{Cwd: t.TempDir()}), o)
 }
 
 // Avec une conversation gardée, l'agent fermé puis relancé transmet
 // l'historique à sa nouvelle session.
 func TestConformanceHistory(t *testing.T) {
-	cfg := testadapter.Config{Cwd: "/tmp/projet", AgentSessionID: "conv-1", ByeOnStop: true, Transcript: filepath.Join(t.TempDir(), "conv.jsonl")}
+	cfg := testadapter.Config{Cwd: t.TempDir(), AgentSessionID: "conv-1", ByeOnStop: true, Transcript: filepath.Join(t.TempDir(), "conv.jsonl")}
 	conformance.Run(t, launcher(cfg), conformance.Options{Timeout: 5 * time.Second, Prompt: "dis bonjour avec un tool", Relaunch: launcher(cfg)})
 }
 
 // Un adaptateur qui disparaît puis revient (rechargement) retrouve sa
 // session ; l'historique qu'il renvoie n'y est pas dupliqué.
 func TestConformanceReattachHistory(t *testing.T) {
-	cfg := testadapter.Config{Cwd: "/tmp/projet", AgentSessionID: "conv-2", Transcript: filepath.Join(t.TempDir(), "conv.jsonl")}
+	cfg := testadapter.Config{Cwd: t.TempDir(), AgentSessionID: "conv-2", Transcript: filepath.Join(t.TempDir(), "conv.jsonl")}
 	conformance.Run(t, launcher(cfg), conformance.Options{Timeout: 5 * time.Second, Prompt: "dis bonjour avec un tool", Relaunch: launcher(cfg)})
 }
 
 // Une session qui déclare peu de capacités passe la même suite : les
 // commandes qui visent une capacité absente sont rejetées.
 func TestConformanceMinimalCapabilities(t *testing.T) {
-	conformance.Run(t, launcher(testadapter.Config{Cwd: "/tmp/projet", Capabilities: []string{}}), conformance.Options{Timeout: 5 * time.Second})
+	conformance.Run(t, launcher(testadapter.Config{Cwd: t.TempDir(), Capabilities: []string{}}), conformance.Options{Timeout: 5 * time.Second})
 }
 
 // Un agent d'un autre nom passe la même suite : rien ne dépend de l'agent.
 func TestConformanceOtherAgent(t *testing.T) {
-	cfg := testadapter.Config{Cwd: "/srv/x", Agent: proto.Agent{Name: "another-agent", Version: "9"}}
+	cfg := testadapter.Config{Cwd: t.TempDir(), Agent: proto.Agent{Name: "another-agent", Version: "9"}}
 	conformance.Run(t, launcher(cfg), conformance.Options{Timeout: 5 * time.Second})
 }

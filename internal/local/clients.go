@@ -118,6 +118,7 @@ func (s *Server) serveClient(c *conn, r *proto.Reader, h *proto.ClientHello) {
 	}
 	clientapi.Serve(&lineServerConn{c: c, r: r}, h, clientapi.Options{
 		Registry: s.opts.Registry,
+		Files:    s.opts.Files,
 		Origin:   proto.Origin{Kind: proto.OriginClient, Client: h.Client},
 		Logger:   s.opts.Logger,
 		Status:   s.status,

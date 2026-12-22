@@ -205,6 +205,12 @@ func (c *Client) dispatch(m proto.Message) {
 		c.reply(m.ID, m)
 	case *proto.DeviceMsg:
 		c.reply(m.ID, m)
+	case *proto.FileStatus:
+		c.reply(m.ID, m)
+	case *proto.FileData:
+		c.reply(m.ID, m)
+	case *proto.Files:
+		c.reply(m.ID, m)
 	case *proto.PairUpdate:
 		if c.onPair != nil {
 			c.onPair(*m)

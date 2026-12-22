@@ -92,10 +92,53 @@
 // session sans la capacité correspondante ("approvals", "cancel") est
 // rejetée (capability_missing).
 //
+// # Fichiers
+//
+// Un fichier circule par morceaux, avec sa taille et son empreinte SHA-256
+// (FileInfo). Ses états sont "announced", "in_progress", "verified",
+// "refused", "failed" et "expired" ; seul un fichier "verified" est remis ou
+// proposé (RG-017). Les capacités "file_upload" (la session reçoit des
+// fichiers), "file_offer" (l'agent en envoie) et "images" (une image peut
+// voyager dans l'instruction) sont déclarées par session.
+//
+// Du client vers l'agent. Le client annonce le fichier (file_announce : nom,
+// taille, type, empreinte), puis l'écrit par file_write, chaque morceau à la
+// suite des octets reçus. Le démon assainit le nom (nom de base seul, sans
+// "..", séparateur ni caractère nul), refuse un fichier trop grand, hors
+// quota ou sans place (file_too_large, quota_exceeded, no_space), et une
+// session sans "file_upload" (capability_missing). Le dernier morceau fait
+// vérifier taille et empreinte : un écart supprime le contenu (failed,
+// checksum_mismatch). Un envoi coupé reprend par un file_announce qui nomme
+// le fichier : la réponse donne Received, l'octet où reprendre. Le client
+// joint ensuite le fichier à une instruction par un bloc de contenu "file"
+// qui ne porte que son identifiant ; une instruction peut ne contenir que
+// des fichiers. Le démon complète le bloc pour l'adaptateur (nom, taille,
+// type, empreinte, chemin local du fichier vérifié). L'adaptateur dépose le
+// fichier à portée de l'agent, vérifie la copie, puis transmet l'instruction
+// avec la référence du fichier, ou l'image elle-même si l'agent la lit
+// (F14-10). Il émet un événement file_received par fichier déposé, avec son
+// chemin relatif au répertoire de travail.
+//
+// De l'agent vers les clients. L'adaptateur fournit à l'agent un moyen
+// d'envoyer un fichier, contrôle le périmètre (répertoire de travail après
+// résolution des liens, fichier ordinaire, taille bornée) et envoie un
+// "file_offer" avec le chemin, la taille et l'empreinte. Le démon copie le
+// fichier dans son stockage, vérifie taille et empreinte, journalise
+// file_offered (clé : identifiant du fichier) et répond par
+// "file_offer_result", accepté ou refusé avec son motif (F15-15). Un client
+// local peut aussi offrir un fichier de la machine aux clients : il
+// l'annonce avec le sens "to_client" et l'écrit comme ci-dessus. Les
+// clients lisent un fichier vérifié par file_read, morceau par morceau, et
+// vérifient l'empreinte ; list_files donne les fichiers d'une session.
+//
+// Les fichiers vivent dans le répertoire d'état du démon, sous un nom tiré
+// au hasard, jusqu'à leur expiration ou la fin de la session.
+//
 // # Client
 //
 // Un client envoie des requêtes portant un identifiant "id", que la réponse
-// reprend : "get_status", "list_sessions", "subscribe", "unsubscribe". Il
+// reprend : "get_status", "list_sessions", "subscribe", "unsubscribe", et
+// pour les fichiers "file_announce", "file_write", "file_read", "list_files". Il
 // envoie aussi des commandes visant une session ("prompt", "approval_reply",
 // "cancel"), que le démon accuse par "command_ack" : reçue, puis acceptée
 // par l'agent ou rejetée.

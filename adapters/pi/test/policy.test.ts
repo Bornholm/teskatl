@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isDestructive, loadPolicy, needsApproval } from "../src/policy.ts";
+import { MAX_TIMEOUT_MS, isDestructive, loadPolicy, needsApproval } from "../src/policy.ts";
 
 describe("politique d'approbation", () => {
 	it("vaut destructive par défaut, sans échéance", () => {
@@ -22,6 +22,15 @@ describe("politique d'approbation", () => {
 		assert.equal(p.mode, "destructive");
 		assert.equal(p.timeoutMs, undefined);
 		assert.equal(warnings.length, 2);
+	});
+
+	it("plafonne une échéance trop longue pour un minuteur", () => {
+		const warnings: string[] = [];
+		const p = loadPolicy({ TESKATL_APPROVAL_TIMEOUT: "3000000" }, (w) => warnings.push(w));
+		assert.equal(p.timeoutMs, MAX_TIMEOUT_MS);
+		assert.ok(MAX_TIMEOUT_MS <= 2 ** 31 - 1);
+		assert.equal(warnings.length, 1);
+		assert.equal(loadPolicy({ TESKATL_APPROVAL_TIMEOUT: "1e400" }).timeoutMs, undefined);
 	});
 
 	it("applique la règle des outils destructeurs dans l'ordre documenté", () => {

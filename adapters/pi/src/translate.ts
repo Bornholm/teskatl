@@ -244,6 +244,7 @@ export class Translator {
 	private expected: Expected[] = [];
 	/** Appels annoncés en attente d'approbation, puis refusés. */
 	private awaiting = new Set<string>();
+	/** Appels refusés dont la fin est déjà émise. */
 	private refused = new Set<string>();
 	private readonly prefix: string;
 
@@ -439,9 +440,17 @@ export class Translator {
 		return [{ kind: "tool_call_updated", turn_id: this.turnId, tool_call: { id: toolCallId, status: "in_progress" } }];
 	}
 
-	/** L'appel en attente est refusé : sa fin sera « refusé ». */
-	toolRefused(toolCallId: string): void {
-		if (this.awaiting.delete(toolCallId)) this.refused.add(toolCallId);
+	/**
+	 * L'appel en attente est refusé : sa fin « refusé » part aussitôt, avec
+	 * le motif, sans dépendre de l'événement de fin que l'agent émettrait
+	 * pour l'appel bloqué ; cette fin-là, si elle vient, est ignorée.
+	 */
+	toolRefused(toolCallId: string, reason?: string): Event[] {
+		if (!this.awaiting.delete(toolCallId)) return [];
+		this.refused.add(toolCallId);
+		const call: ToolCall = { id: toolCallId, status: "refused" };
+		if (reason) call.output = reason;
+		return [{ kind: "tool_call_ended", turn_id: this.turnId, tool_call: call, key: toolKey(toolCallId) }];
 	}
 
 	toolUpdate(e: PiToolEvent): Event[] {
@@ -452,9 +461,11 @@ export class Translator {
 	}
 
 	toolEnd(e: PiToolEvent): Event[] {
+		// Appel refusé : sa fin est déjà partie (toolRefused).
+		if (this.refused.delete(e.toolCallId)) return [];
 		let status: ToolCall["status"] = e.isError ? "failed" : "completed";
-		// Bloqué faute d'approbation, ou abandonné avant la décision.
-		if (this.refused.delete(e.toolCallId) || this.awaiting.delete(e.toolCallId)) status = "refused";
+		// Abandonné avant la décision.
+		if (this.awaiting.delete(e.toolCallId)) status = "refused";
 		return [
 			{
 				kind: "tool_call_ended",

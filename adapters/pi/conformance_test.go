@@ -35,7 +35,7 @@ func TestPiConformance(t *testing.T) {
 		return func(t testing.TB, socket string) func() {
 			work := t.TempDir()
 			cmd := exec.Command("script", "-q", "-f", "-c",
-				"stty cols 120 rows 40; exec pi -ne -nc --tools bash --session-dir "+sessions+" "+extra+" -e "+ext, filepath.Join(work, "tui.log"))
+				"stty cols 120 rows 40; exec pi -ne -nc --tools bash,read,send_to_phone --session-dir "+sessions+" "+extra+" -e "+ext, filepath.Join(work, "tui.log"))
 			cmd.Dir = sessions
 			// Politique « toujours » : chaque appel de bash attend une
 			// décision, qui expire au bout de 25 s sans réponse.
@@ -76,5 +76,7 @@ func TestPiConformance(t *testing.T) {
 		ApprovalPrompt: approval,
 		ExpiryPrompt:   approval,
 		CancelPrompt:   "Écris les nombres de 1 à 400 en toutes lettres, un par ligne, sans rien d'autre.",
+		ReadPrompt:     "Lis le fichier joint avec l'outil read, puis recopie exactement son contenu, sans rien d'autre.",
+		OfferPrompt:    "Envoie-moi le fichier %s avec l'outil send_to_phone, puis réponds seulement : envoyé.",
 	})
 }

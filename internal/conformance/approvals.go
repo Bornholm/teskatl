@@ -170,10 +170,14 @@ func (s *scenario) endTurn(t *testing.T, ap proto.Approval, res proto.Resolution
 	t.Helper()
 	start := len(s.col.all)
 	end := s.col.until(t, s.opts.Timeout, "fin du tour", kindIs(proto.EventTurnEnded))
+	ended := false
 	for _, r := range s.col.all[start:] {
 		tc := r.Event.ToolCall
 		if tc == nil || tc.ID != ap.ToolCall.ID {
 			continue
+		}
+		if r.Event.Kind == proto.EventToolCallEnded {
+			ended = true
 		}
 		if res.Outcome != proto.OutcomeAccepted && (tc.Status == proto.ToolInProgress || tc.Status == proto.ToolCompleted) {
 			t.Errorf("appel %s à l'état %s malgré l'issue %s", tc.ID, tc.Status, res.Outcome)
@@ -184,6 +188,11 @@ func (s *scenario) endTurn(t *testing.T, ap proto.Approval, res proto.Resolution
 		if res.Outcome == proto.OutcomeAccepted && tc.Status == proto.ToolRefused {
 			t.Errorf("appel %s refusé malgré l'acceptation", tc.ID)
 		}
+	}
+	// Un appel refusé se termine dans le journal avant la fin du tour : il
+	// ne reste jamais en attente.
+	if res.Outcome != proto.OutcomeAccepted && !ended {
+		t.Errorf("appel %s refusé (%s) sans fin d'appel journalisée avant la fin du tour", ap.ToolCall.ID, res.Outcome)
 	}
 	s.col.drain(100 * time.Millisecond)
 	return end

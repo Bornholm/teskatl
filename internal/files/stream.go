@@ -1,0 +1,131 @@
+package files
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/bornholm/teskatl/proto"
+)
+
+// ChunkWriter écrit un morceau d'un fichier annoncé, à un décalage donné,
+// et rend l'état du fichier. Le stockage du démon l'implémente, le client
+// du contrat local aussi ; le protocole distant le fera de même.
+type ChunkWriter interface {
+	WriteChunk(ctx context.Context, fileID string, offset int64, data []byte) (proto.FileInfo, error)
+}
+
+// ChunkReader lit au plus n octets d'un fichier vérifié, à un décalage
+// donné. eof signale la fin du fichier.
+type ChunkReader interface {
+	ReadChunk(ctx context.Context, fileID string, offset int64, n int) (data []byte, eof bool, err error)
+}
+
+// WriteChunk implémente ChunkWriter.
+func (s *Store) WriteChunk(_ context.Context, fileID string, offset int64, data []byte) (proto.FileInfo, error) {
+	info, _, err := s.WriteAt(fileID, offset, data)
+	return info, err
+}
+
+// ReadChunk implémente ChunkReader.
+func (s *Store) ReadChunk(_ context.Context, fileID string, offset int64, n int) ([]byte, bool, error) {
+	return s.ReadAt(fileID, offset, n)
+}
+
+// Send écrit le contenu de r dans le fichier annoncé info, à partir de
+// info.Received (reprise), par morceaux de chunk octets. Il suit le point
+// de reprise que rend chaque écriture et rend l'état final : vérifié, ou
+// une *Error si le destinataire a rejeté le contenu (empreinte, taille).
+// progress, s'il est fourni, reçoit le nombre d'octets reçus.
+func Send(ctx context.Context, w ChunkWriter, info proto.FileInfo, r io.ReaderAt, chunk int, progress func(int64)) (proto.FileInfo, error) {
+	if chunk <= 0 || chunk > MaxChunk {
+		chunk = ChunkSize
+	}
+	if info.State == proto.FileVerified {
+		return info, nil
+	}
+	buf := make([]byte, chunk)
+	offset := info.Received
+	for {
+		if err := ctx.Err(); err != nil {
+			return info, err
+		}
+		n := int(min(int64(chunk), info.Size-offset))
+		k, err := r.ReadAt(buf[:n], offset)
+		if err != nil && !(errors.Is(err, io.EOF) && k == n) {
+			return info, fmt.Errorf("lecture du fichier à envoyer : %w", err)
+		}
+		st, err := w.WriteChunk(ctx, info.ID, offset, buf[:k])
+		if err != nil {
+			return info, err
+		}
+		info = st
+		if progress != nil {
+			progress(st.Received)
+		}
+		switch st.State {
+		case proto.FileVerified:
+			return st, nil
+		case proto.FileFailed, proto.FileRefused, proto.FileExpired:
+			return st, &Error{Code: st.Code, Message: fmt.Sprintf("fichier %s %s : %s", st.Name, st.State, st.Error)}
+		}
+		if st.Received <= offset && k > 0 {
+			return st, errorf(proto.CodeBadOffset, "le destinataire n'avance pas : %d octets reçus", st.Received)
+		}
+		offset = st.Received
+		if offset >= info.Size {
+			return st, errorf(proto.CodeSizeMismatch, "fichier complet mais non vérifié : %s", st.State)
+		}
+	}
+}
+
+// Fetch lit tout le fichier vérifié info par morceaux et l'écrit dans w, en
+// contrôlant taille et empreinte. Une empreinte fausse rend une *Error
+// checksum_mismatch : ce qui a été écrit dans w ne doit pas servir.
+func Fetch(ctx context.Context, rd ChunkReader, info proto.FileInfo, w io.Writer, chunk int) error {
+	if chunk <= 0 || chunk > MaxChunk {
+		chunk = ChunkSize
+	}
+	h := sha256.New()
+	var offset int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		data, eof, err := rd.ReadChunk(ctx, info.ID, offset, chunk)
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(data); err != nil {
+			return err
+		}
+		h.Write(data)
+		offset += int64(len(data))
+		if offset > info.Size {
+			return errorf(proto.CodeSizeMismatch, "plus de %d octets reçus", info.Size)
+		}
+		if eof {
+			break
+		}
+		if len(data) == 0 {
+			return errorf(proto.CodeSizeMismatch, "lecture vide avant la fin du fichier")
+		}
+	}
+	if offset != info.Size {
+		return errorf(proto.CodeSizeMismatch, "%d octets reçus, %d annoncés", offset, info.Size)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); info.SHA256 != "" && got != info.SHA256 {
+		return errorf(proto.CodeChecksumMismatch, "empreinte reçue %s, annoncée %s", got, info.SHA256)
+	}
+	return nil
+}
+
+// Digest calcule la taille et l'empreinte SHA-256 d'un contenu.
+func Digest(r io.Reader) (size int64, sha string, err error) {
+	h := sha256.New()
+	size, err = io.Copy(h, r)
+	return size, hex.EncodeToString(h.Sum(nil)), err
+}

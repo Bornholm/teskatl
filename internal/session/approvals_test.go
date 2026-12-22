@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bornholm/teskatl/proto"
 )
@@ -410,5 +411,51 @@ func TestCancelUnknownTurnForwarded(t *testing.T) {
 	cancel(r, s.ID, "k1", "t9")
 	if n := len(a.cancels()); n != 1 {
 		t.Fatalf("%d interruptions transmises", n)
+	}
+}
+
+// failingAppend fait échouer la journalisation d'un type d'événement.
+type failingAppend struct {
+	Store
+	mu   sync.Mutex
+	kind string
+}
+
+func (f *failingAppend) Append(sessionID string, at time.Time, ev proto.Event, src *Source) (proto.Record, error) {
+	f.mu.Lock()
+	kind := f.kind
+	f.mu.Unlock()
+	if ev.Kind == kind {
+		return proto.Record{}, fmt.Errorf("disque plein")
+	}
+	return f.Store.Append(sessionID, at, ev, src)
+}
+
+// Une demande que le journal n'a pas reçue n'existe pas : ni la
+// description de la session ni un client ne la voient, et elle reste
+// recevable une fois le journal rétabli.
+func TestApprovalNotKeptWhenJournalFails(t *testing.T) {
+	st := &failingAppend{Store: NewMemoryStore(), kind: proto.EventApprovalRequested}
+	r := newRegistry(t, Options{Store: st})
+	a := &fakeAdapter{}
+	s, _, err := r.Open(approvalHello("x", "flux-1"), a)
+	must(t, err)
+	must(t, r.Publish(s.ID, a, proto.Event{Kind: proto.EventTurnStarted, TurnID: "t1"}))
+	if err := r.RequestApproval(s.ID, a, approval("ap1"), 0); err == nil {
+		t.Fatal("journalisation en échec acceptée")
+	}
+	got, _ := r.Get(s.ID)
+	if len(got.Approvals) != 0 || got.State == proto.StateAwaitingApproval {
+		t.Fatalf("demande non journalisée visible : %+v", got)
+	}
+	if l := reply(r, s.ID, "c1", "ap1", proto.DecisionAccept, "tel"); l.last().Status != proto.AckRejected {
+		t.Fatalf("décision sur une demande non journalisée : %+v", l.last())
+	}
+	st.mu.Lock()
+	st.kind = ""
+	st.mu.Unlock()
+	must(t, r.RequestApproval(s.ID, a, approval("ap1"), 0))
+	if got, _ := r.Get(s.ID); len(got.Approvals) != 1 {
+		t.Fatalf("demande renvoyée non enregistrée : %+v", got)
 	}
 }

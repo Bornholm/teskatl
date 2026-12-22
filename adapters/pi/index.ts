@@ -18,6 +18,16 @@
 //   TESKATL_APPROVAL_TIMEOUT   échéance d'une demande, en secondes (défaut : aucune)
 //   TESKATL_DESTRUCTIVE_TOOLS  outils toujours soumis à approbation (liste séparée par des virgules)
 //   TESKATL_SAFE_TOOLS         outils jamais soumis à approbation en politique destructive
+//   TESKATL_SEND_MAX_SIZE      taille maximale d'un fichier envoyé par send_to_phone, en octets (défaut : 64 Mio)
+//   TESKATL_SEND_ANYWHERE      send_to_phone accepte un fichier hors du répertoire de travail (1)
+//
+// Fichiers. Un fichier joint par un client est déposé, vérifié, dans
+// .teskatl/inbox/ du répertoire de travail (.teskatl reçoit un .gitignore
+// qui l'exclut du dépôt) ; l'instruction le cite par son chemin relatif.
+// Une image est en outre passée en ligne si le modèle lit les images.
+// L'outil send_to_phone offre un fichier du répertoire de travail aux
+// clients : l'extension le contrôle (chemin résolu, fichier ordinaire,
+// taille), le démon le copie, le vérifie et l'annonce.
 //
 // Approbations. Pi n'a pas de mécanisme d'approbation : l'extension en
 // ajoute un selon la politique (voir src/policy.ts). Dans le gestionnaire
@@ -33,17 +43,32 @@
 // personne ne peut décider : l'appel est refusé aussitôt.
 
 import { appendFileSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { Type } from "typebox";
 import { VERSION, type ExtensionAPI, type ExtensionContext, type ToolCallEvent, type ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 import { ApprovalManager } from "./src/approvals.ts";
 import { DeltaCoalescer } from "./src/coalesce.ts";
 import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "./src/connection.ts";
+import { DEFAULT_MAX_OFFER, FileError, placeInInbox } from "./src/files.ts";
+import { OfferManager, offeredText } from "./src/offers.ts";
 import { PromptHandler } from "./src/prompts.ts";
 import { loadPolicy, needsApproval, type ApprovalPolicy, type ToolHints } from "./src/policy.ts";
 import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type Resolution } from "./src/protocol.ts";
 import { EXTRA_KEY, Translator, historyEvents, toolArguments, type PiEntry, type PiMessage, type PiStreamEvent, type PiToolEvent } from "./src/translate.ts";
 
 const AGENT_NAME = "pi";
+const SEND_TOOL = "send_to_phone";
+
+/** Taille maximale d'un fichier offert, d'après TESKATL_SEND_MAX_SIZE. */
+function maxOfferSize(): number {
+	const raw = process.env.TESKATL_SEND_MAX_SIZE;
+	if (!raw) return DEFAULT_MAX_OFFER;
+	const n = Number(raw);
+	if (Number.isInteger(n) && n > 0) return n;
+	log(`TESKATL_SEND_MAX_SIZE=${raw} invalide : ${DEFAULT_MAX_OFFER} octets`);
+	return DEFAULT_MAX_OFFER;
+}
 const STATUS_KEY = "teskatl";
 
 // Session quittée, gardée d'une instance de l'extension à la suivante (même
@@ -102,6 +127,7 @@ class Runtime {
 	readonly translator: Translator;
 	readonly prompts: PromptHandler;
 	readonly approvals: ApprovalManager;
+	readonly offers: OfferManager;
 	private readonly policy: ApprovalPolicy;
 	/** Décision de la politique prise au début de chaque appel. */
 	private readonly gatedCalls = new Map<string, boolean>();
@@ -127,7 +153,11 @@ class Runtime {
 			onPrompt: (p) => this.prompts.handle(p),
 			onApprovalReply: (r) => this.approvals.onReply(r),
 			onCancel: (c) => this.cancel(c),
-			onStatus: (s, detail) => this.showStatus(s, detail),
+			onFileOfferResult: (r) => this.offers.onResult(r),
+			onStatus: (s, detail) => {
+				if (s === "disconnected" || s === "closed") this.offers?.failAll("connexion au démon Teskatl perdue");
+				this.showStatus(s, detail);
+			},
 			log,
 		});
 		this.deltas = new DeltaCoalescer((ev) => this.link.event(ev));
@@ -143,11 +173,27 @@ class Runtime {
 			connected: () => this.link.connected,
 			log,
 		});
+		this.offers = new OfferManager({
+			send: (msg) => {
+				this.deltas.flush();
+				this.link.send(msg);
+				return this.link.connected;
+			},
+			connected: () => this.link.connected,
+			allowOutside: process.env.TESKATL_SEND_ANYWHERE === "1",
+			maxSize: maxOfferSize(),
+		});
 		this.prompts = new PromptHandler({
 			sendAck: (ack) => this.link.send(ack),
 			agent: { sendUserMessage: (content, options) => this.pi.sendUserMessage(content, options) },
 			translator: this.translator,
 			log,
+			files: {
+				place: (f) => placeInInbox(this.ctx.cwd, f),
+				imagesAllowed: () => this.imagesAllowed(),
+				readBase64: async (abs) => (await readFile(abs)).toString("base64"),
+				received: (f) => this.emit([{ kind: "file_received", file: f, key: `file-${f.id}` }]),
+			},
 		});
 		// L'historique ouvre le flux : la conversation telle qu'elle est à
 		// l'ouverture, avant tout événement relayé en direct (F12-05). Le
@@ -239,8 +285,9 @@ class Runtime {
 			this.emit(this.translator.toolApproved(event.toolCallId));
 			return undefined;
 		}
-		this.translator.toolRefused(event.toolCallId);
-		return { block: true, reason: blockReason(res), terminate: true };
+		const reason = blockReason(res);
+		this.emit(this.translator.toolRefused(event.toolCallId, reason));
+		return { block: true, reason, terminate: true };
 	}
 
 	/** Interrompt le tour visé s'il est en cours (F09-07, F09-11). */
@@ -263,6 +310,15 @@ class Runtime {
 		this.link.send({ type: "command_ack", command_id: c.command_id, status: "accepted" });
 	}
 
+	/** Le modèle courant lit-il les images ? */
+	private imagesAllowed(): boolean {
+		try {
+			return this.ctx.model?.input?.includes("image") ?? false;
+		} catch {
+			return false;
+		}
+	}
+
 	private model(): string | undefined {
 		const m = this.ctx.model;
 		return m ? `${m.provider}/${m.id}` : undefined;
@@ -278,6 +334,8 @@ class Runtime {
 			Capabilities.sessionLinks,
 			Capabilities.history,
 			Capabilities.cancel,
+			Capabilities.fileUpload,
+			Capabilities.fileOffer,
 		];
 		if (this.policy.mode !== "never") caps.push(Capabilities.approvals);
 		if (this.ctx.mode === "tui") caps.push(Capabilities.localUI);
@@ -330,6 +388,7 @@ class Runtime {
 
 	async shutdown(reason: string): Promise<void> {
 		this.approvals.cancelAll("session fermée");
+		this.offers.failAll("session fermée");
 		this.deltas.flush();
 		this.prompts.dispose();
 		const sm = this.ctx.sessionManager;
@@ -359,6 +418,37 @@ export default function teskatl(pi: ExtensionAPI): void {
 		}
 		return undefined;
 	}
+
+	// Outil d'envoi d'un fichier aux clients (téléphone) de la session.
+	pi.registerTool({
+		name: SEND_TOOL,
+		label: "Envoyer au téléphone",
+		description:
+			"Envoie un fichier du répertoire de travail à la personne, sur son téléphone ou tout client Teskatl de la session. " +
+			"Le fichier doit être un fichier ordinaire du répertoire de travail.",
+		promptSnippet: "Envoyer un fichier du répertoire de travail au téléphone de la personne",
+		promptGuidelines: [
+			`Utilise ${SEND_TOOL} quand la personne demande de lui envoyer, transmettre ou partager un fichier (rapport, image, archive).`,
+		],
+		parameters: Type.Object({
+			path: Type.String({ description: "Chemin du fichier, relatif au répertoire de travail" }),
+			note: Type.Optional(Type.String({ description: "Courte légende montrée avec le fichier" })),
+		}),
+		// Envoyer un fichier à la personne ne modifie pas l'environnement.
+		annotations: { readOnlyHint: true, openWorldHint: true },
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			const rt = runtime;
+			if (!rt) throw new Error("Teskatl inactif dans cette session : fichier non envoyé");
+			try {
+				const offered = await rt.offers.offer(ctx.cwd, params.path, params.note, signal);
+				return { content: [{ type: "text", text: offeredText(offered) }], details: { file: offered.file } };
+			} catch (err) {
+				const reason = err instanceof FileError ? `${err.message} (${err.code})` : err instanceof Error ? err.message : String(err);
+				log(`${SEND_TOOL} ${params.path} : ${reason}`);
+				throw new Error(`Fichier non envoyé : ${reason}`);
+			}
+		},
+	});
 
 	pi.on("session_start", (event, ctx) => {
 		try {

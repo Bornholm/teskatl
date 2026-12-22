@@ -39,6 +39,7 @@ func init() {
 		{name: "status", summary: "affiche l'état du démon", run: runStatus},
 		{name: "sessions", summary: "liste les sessions, avec leur agent et leur état", run: runSessions},
 		{name: "attach", summary: "suit une session et envoie chaque ligne saisie comme instruction (--remote : sur une machine appairée)", run: runAttach},
+		{name: "send", summary: "offre un fichier aux clients d'une session, ou l'envoie à l'agent (--to-agent)", run: runSend},
 		{name: "pair", summary: "ouvre une procédure d'appairage : code court et QR code", run: runPair},
 		{name: "devices", summary: "liste, révoque ou renomme les appareils appairés", run: runDevices},
 		{name: "remote", summary: "client distant : appairage avec une machine, machines connues", run: runRemote},

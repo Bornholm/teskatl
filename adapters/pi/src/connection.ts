@@ -17,7 +17,7 @@ import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { createConnection as nodeCreateConnection, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { PROTOCOL_VERSIONS, type ApprovalReply, type Bye, type Cancel, type Event, type Hello, type Incoming, type Outgoing, type Prompt } from "./protocol.ts";
+import { PROTOCOL_VERSIONS, type ApprovalReply, type Bye, type Cancel, type Event, type FileOfferResult, type Hello, type Incoming, type Outgoing, type Prompt } from "./protocol.ts";
 
 export type LinkStatus = "connecting" | "connected" | "disconnected" | "refused" | "closed";
 
@@ -32,6 +32,7 @@ export interface LinkOptions {
 	onPrompt: (p: Prompt) => void;
 	onApprovalReply?: (r: ApprovalReply) => void;
 	onCancel?: (c: Cancel) => void;
+	onFileOfferResult?: (r: FileOfferResult) => void;
 	onStatus?: (status: LinkStatus, detail?: string) => void;
 	log?: (msg: string) => void;
 	/** Identifiant du flux de messages numérotés de cette instance. */
@@ -107,8 +108,8 @@ export const MAX_HISTORY_CHUNK = 1 << 20;
 export const MAX_PENDING = 1000;
 
 export class DaemonLink {
-	private readonly opts: Required<Omit<LinkOptions, "daemonLog" | "onStatus" | "log" | "onApprovalReply" | "onCancel">> &
-		Pick<LinkOptions, "daemonLog" | "onStatus" | "log" | "onApprovalReply" | "onCancel">;
+	private readonly opts: Required<Omit<LinkOptions, "daemonLog" | "onStatus" | "log" | "onApprovalReply" | "onCancel" | "onFileOfferResult">> &
+		Pick<LinkOptions, "daemonLog" | "onStatus" | "log" | "onApprovalReply" | "onCancel" | "onFileOfferResult">;
 	private state: State = "idle";
 	private socket: Socket | undefined;
 	/** Messages numérotés envoyés ou à envoyer, non confirmés. */
@@ -500,6 +501,9 @@ export class DaemonLink {
 				return;
 			case "cancel":
 				if (this.state === "ready") this.opts.onCancel?.(msg as Cancel);
+				return;
+			case "file_offer_result":
+				if (this.state === "ready") this.opts.onFileOfferResult?.(msg as FileOfferResult);
 				return;
 			case "error": {
 				const e = msg as Extract<Incoming, { type: "error"; code: string }>;

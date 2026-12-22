@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -32,6 +33,9 @@ type Conn interface {
 // Options règle le service d'un client.
 type Options struct {
 	Registry *session.Registry
+	// Files garde les fichiers échangés. Sans lui, les requêtes de fichiers
+	// sont refusées (capability_missing).
+	Files *files.Store
 	// Origin est l'origine des commandes du client : son nom (client
 	// local, ou nom de l'appareil distant).
 	Origin proto.Origin
@@ -44,11 +48,12 @@ type Options struct {
 	Handle func(m proto.Message) bool
 }
 
-// CodeOf rend le code du contrat d'une erreur.
+// CodeOf rend le code du contrat d'une erreur : celui de toute erreur qui
+// en porte un (session, fichiers).
 func CodeOf(err error) string {
-	var e *session.Error
+	var e interface{ ErrorCode() string }
 	if errors.As(err, &e) {
-		return e.Code
+		return e.ErrorCode()
 	}
 	return proto.CodeInternal
 }
@@ -201,6 +206,9 @@ func Serve(c Conn, h *proto.ClientHello, opts Options) {
 			log.Debug("type de message inconnu ignoré", "type", m.Type)
 
 		default:
+			if fileRequest(c, m, opts) {
+				continue
+			}
 			if opts.Handle != nil && opts.Handle(m) {
 				continue
 			}

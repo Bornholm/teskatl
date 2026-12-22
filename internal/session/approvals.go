@@ -156,16 +156,21 @@ func (r *Registry) RequestApproval(sessionID string, a Adapter, ap proto.Approva
 		return nil
 	}
 	ap.Resolution = nil
-	e.approvals[ap.ID] = &pendingApproval{approval: ap}
-	e.approvalOrder = append(e.approvalOrder, ap.ID)
-	e.syncApprovals()
 	cp := ap
+	// La demande n'existe qu'une fois journalisée : en cas d'échec, ni la
+	// description de la session ni les clients ne la voient, et le flux
+	// n'avance pas (même règle que PublishSeq).
 	if _, err := r.append(e, proto.Event{
 		Kind: proto.EventApprovalRequested, TurnID: ap.TurnID, Key: ap.ID, Approval: &cp,
 		Origin: &proto.Origin{Kind: proto.OriginDaemon},
 	}, src); err != nil {
 		return errorf(proto.CodeInternal, "journalisation impossible : %v", err)
 	}
+	// Le verrou est tenu depuis le début : aucun abonné ne peut lire la
+	// description entre l'écriture et l'enregistrement en mémoire.
+	e.approvals[ap.ID] = &pendingApproval{approval: ap}
+	e.approvalOrder = append(e.approvalOrder, ap.ID)
+	e.syncApprovals()
 	r.save(e)
 	r.refreshState(e)
 	return nil
@@ -244,6 +249,21 @@ func (r *Registry) ResolveApproval(sessionID string, a Adapter, approvalID strin
 // settle clôt une demande en attente sous le verrou : il journalise l'issue,
 // met à jour l'état et finalise les décisions des clients. L'appelant livre
 // les accusés des commandes rendues.
+//
+// Coût sous le verrou : outre l'issue et la description de la session,
+// chaque décision finalisée (celle en vol et chaque décision en attente
+// derrière elle) est enregistrée par finalize, soit une écriture de
+// stockage de plus par décision, verrou tenu. Le verrou étant commun à
+// toutes les sessions (voir Store), un stockage lent retarde alors les
+// autres sessions. C'est assumé, comme pour remember : en cours de vie, un
+// renvoi de la commande lit l'accusé en mémoire, mais l'accusé enregistré
+// est celui que retrouve le démon après un redémarrage ; l'écrire dans la
+// même section critique que l'issue journalisée garde les écritures d'une
+// commande dans l'ordre (reçue, puis finale) et cohérentes avec le journal,
+// sans course avec la suppression de la session. Sortir ces écritures du
+// verrou demanderait de garantir cet ordre autrement. Le nombre de
+// décisions en attente sur une demande est petit en pratique (une par
+// client).
 func (r *Registry) settle(e *entry, approvalID string, res proto.Resolution, src *Source) ([]*command, error) {
 	pa := e.approvals[approvalID]
 	delete(e.approvals, approvalID)

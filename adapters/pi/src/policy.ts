@@ -58,6 +58,12 @@ function list(value: string | undefined): Set<string> {
 }
 
 /**
+ * Échéance la plus longue qu'un minuteur sait attendre (2^31-1 ms, environ
+ * 24,8 jours) : au-delà, setTimeout se déclenche aussitôt.
+ */
+export const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
+/**
  * Lit la politique dans l'environnement :
  *   TESKATL_APPROVALS          never, destructive ou always (défaut destructive)
  *   TESKATL_APPROVAL_TIMEOUT   échéance en secondes (défaut : aucune)
@@ -77,8 +83,15 @@ export function loadPolicy(env: NodeJS.ProcessEnv = process.env, warn?: (msg: st
 	const t = env.TESKATL_APPROVAL_TIMEOUT?.trim();
 	if (t) {
 		const n = Number(t);
-		if (Number.isFinite(n) && n > 0) timeoutMs = Math.round(n * 1000);
-		else warn?.(`TESKATL_APPROVAL_TIMEOUT=${t} invalide : sans échéance`);
+		if (Number.isFinite(n) && n > 0) {
+			timeoutMs = Math.round(n * 1000);
+			// Plafonnée plutôt qu'écartée : la demande expire (refus) au
+			// plus tard au plafond, jamais aussitôt ni jamais acceptée.
+			if (timeoutMs > MAX_TIMEOUT_MS) {
+				warn?.(`TESKATL_APPROVAL_TIMEOUT=${t} trop grand : échéance ramenée à ${Math.floor(MAX_TIMEOUT_MS / 1000)} s`);
+				timeoutMs = MAX_TIMEOUT_MS;
+			}
+		} else warn?.(`TESKATL_APPROVAL_TIMEOUT=${t} invalide : sans échéance`);
 	}
 	return { mode, timeoutMs, destructive: list(env.TESKATL_DESTRUCTIVE_TOOLS), safe: list(env.TESKATL_SAFE_TOOLS) };
 }
