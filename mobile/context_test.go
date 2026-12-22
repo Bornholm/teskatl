@@ -180,16 +180,44 @@ func TestOpenBeforeEveryCut(t *testing.T) {
 	if journal[11].Event.Kind != proto.EventApprovalResolved || last != 13 {
 		t.Fatalf("demande tranchée rendue jusqu'à la coupure %d, après la fin de son appel", last)
 	}
+	writeGolden(t, "history_cuts.json", golden)
+
+	// Le même journal une fois rangé : des fragments et des mises à jour en
+	// moins, et un contexte qui se replie toujours pareil, même quand la
+	// coupure tombe dans un trou.
+	if err := st.pack(logKey{"m", "s"}); err != nil {
+		t.Fatal(err)
+	}
+	packed, err := st.history("m", "s", 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(packed.Events) >= len(journal) {
+		t.Fatal("rien de rangé")
+	}
+	golden.Events, golden.Cuts = packed.Events, nil
+	for _, e := range journal {
+		page, err := st.openBefore("m", "s", e.Seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		golden.Cuts = append(golden.Cuts, cut{e.Seq, page.Events})
+	}
+	writeGolden(t, "history_packed.json", golden)
+}
+
+// writeGolden compare une référence à ses deux copies. L'application lit la
+// sienne dans ses ressources de test : les deux restent identiques.
+func writeGolden(t *testing.T, name string, golden any) {
+	t.Helper()
 	js, err := json.MarshalIndent(golden, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	js = append(js, '\n')
-	// L'application lit sa propre copie, dans ses ressources de test : les
-	// deux restent identiques.
 	for _, file := range []string{
-		filepath.Join("testdata", "history_cuts.json"),
-		filepath.Join("..", "android", "app", "src", "test", "resources", "journal", "history_cuts.json"),
+		filepath.Join("testdata", name),
+		filepath.Join("..", "android", "app", "src", "test", "resources", "journal", name),
 	} {
 		if *update {
 			if err := os.WriteFile(file, js, 0o644); err != nil {

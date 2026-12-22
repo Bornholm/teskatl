@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bornholm/teskatl/internal/conformance"
+	"github.com/bornholm/teskatl/internal/journal/journaltest"
 	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/internal/remote"
 	"github.com/bornholm/teskatl/internal/testadapter"
@@ -385,17 +386,16 @@ func history(t *testing.T, c *Core, machine, session string) []eventView {
 	}
 }
 
-// checkContiguous vérifie des numéros 1, 2, 3… sans trou ni doublon.
+// checkContiguous vérifie un historique depuis 1, sans doublon ni autre trou
+// que ceux que laisse le rangement du journal.
 func checkContiguous(t *testing.T, what string, evs []eventView) {
 	t.Helper()
+	recs := make([]proto.Record, len(evs))
 	for i, e := range evs {
-		if e.Seq != uint64(i+1) {
-			seqs := make([]uint64, len(evs))
-			for j := range evs {
-				seqs[j] = evs[j].Seq
-			}
-			t.Fatalf("%s : trou ou doublon à %d : %v", what, i, seqs)
-		}
+		recs[i] = proto.Record{Seq: e.Seq, Event: e.Event}
+	}
+	if err := journaltest.Holes(recs, 0); err != nil {
+		t.Fatalf("%s : %v", what, err)
 	}
 }
 
@@ -465,7 +465,7 @@ func TestPairFollowAndInstruct(t *testing.T) {
 		t.Fatalf("événements : %+v", evs)
 	}
 	h := history(t, c, m.ID, d.session)
-	if len(h) != len(evs) {
+	if len(h) > len(evs) || h[len(h)-1].Seq != evs[len(evs)-1].Seq {
 		t.Fatalf("historique : %d événements, %d livrés", len(h), len(evs))
 	}
 	checkContiguous(t, "historique", h)
@@ -795,7 +795,7 @@ func TestOfflineQueueAndResume(t *testing.T) {
 	d.waitIdle(t)
 
 	h := history(t, c, m.ID, d.session)
-	if len(h) != int(before) {
+	if h[len(h)-1].Seq != before {
 		t.Fatalf("historique hors ligne : %d événements", len(h))
 	}
 	checkContiguous(t, "historique hors ligne", h)
@@ -859,8 +859,8 @@ func TestOfflineQueueAndResume(t *testing.T) {
 	}
 	h = history(t, c2, m.ID, d.session)
 	checkContiguous(t, "historique repris", h)
-	if uint64(len(h)) != final.LastSeq {
-		t.Fatalf("historique repris : %d sur %d", len(h), final.LastSeq)
+	if h[len(h)-1].Seq != final.LastSeq {
+		t.Fatalf("historique repris jusqu'à %d sur %d", h[len(h)-1].Seq, final.LastSeq)
 	}
 	if q1.Attempts != 1 {
 		t.Fatalf("tentatives : %d", q1.Attempts)
@@ -946,7 +946,7 @@ func TestPurgeAndForget(t *testing.T) {
 	info := d.waitIdle(t)
 	r.wait(t, "événements", func() bool { return r.lastSeq(key) == info.LastSeq })
 	full := decode[storageView](t, must(c.StorageUsage()))
-	if full.Events != int64(info.LastSeq) || full.HistoryBytes < 6000 || full.DatabaseBytes == 0 {
+	if full.Events == 0 || full.Events > int64(info.LastSeq) || full.HistoryBytes == 0 || full.DatabaseBytes == 0 {
 		t.Fatalf("place occupée : %+v", full)
 	}
 	if err := c.Unfollow(m.ID, d.session); err != nil {

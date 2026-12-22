@@ -350,7 +350,8 @@ type pendingApproval struct {
 
 // storageView est la place occupée sur le téléphone.
 type storageView struct {
-	// HistoryBytes : taille des événements gardés (clés et valeurs).
+	// HistoryBytes : place des événements gardés (clés et valeurs), une
+	// fois compressés.
 	HistoryBytes int64 `json:"history_bytes"`
 	// Events : nombre d'événements gardés.
 	Events int64 `json:"events"`

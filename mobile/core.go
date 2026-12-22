@@ -69,6 +69,7 @@ type Core struct {
 	st    *store
 	disp  *dispatcher
 	wr    *writer
+	up    *upkeep
 	poll  time.Duration
 	cmdTO time.Duration
 
@@ -177,10 +178,16 @@ func Open(stateDir, deviceName, optionsJSON string, listener Listener) (*Core, e
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.disp = newDispatcher(listener)
 	c.wr = &writer{wake: make(chan struct{}, 1)}
+	c.up = &upkeep{wake: make(chan struct{}, 1), added: map[logKey]int{}}
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
 		c.writeLoop()
+	}()
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		c.upkeepLoop()
 	}()
 	for _, m := range cl.Machines() {
 		c.ensureLink(m.ID)
@@ -976,6 +983,7 @@ func (w *writer) flush(c *Core) {
 		c.restartFollowsOf(batch)
 		return
 	}
+	c.up.note(added)
 	for _, p := range added {
 		ev := eventView{MachineID: p.machine, SessionID: p.session, Seq: p.ev.Seq, Time: p.ev.Time, Event: p.ev.Event, Gap: p.ev.Gap}
 		js := mustJSON(ev)

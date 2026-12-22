@@ -304,14 +304,18 @@ type followSub struct {
 }
 
 func (ml *machineLink) follow(session string) error {
+	ml.c.up.evict.Lock()
 	ml.mu.Lock()
-	if ml.follows[session] != nil {
-		ml.mu.Unlock()
+	known := ml.follows[session] != nil
+	fo := &follow{ml: ml, session: session}
+	if !known {
+		ml.follows[session] = fo
+	}
+	ml.mu.Unlock()
+	ml.c.up.evict.Unlock()
+	if known {
 		return nil
 	}
-	fo := &follow{ml: ml, session: session}
-	ml.follows[session] = fo
-	ml.mu.Unlock()
 	if err := fo.start(); err != nil {
 		ml.unfollow(session)
 		return err

@@ -113,14 +113,38 @@ class TimelineSourceTest {
     // comme le journal entier, tour en cours et demande en attente compris.
     @Test
     fun everyCutFoldsLikeTheWholeJournal() {
-        val json = javaClass.classLoader!!.getResource("journal/history_cuts.json")!!.readText()
-        val golden = WireJson.decodeFromString(Cuts.serializer(), json)
+        val golden = cuts("history_cuts.json")
         val events = golden.events.map { it.toEvent() }
         val whole = fold(events)
         assertEquals("t2", whole.currentTurn)
         assertEquals("ap1", whole.pendingApproval?.id)
         assertEquals("part0 part1 part2 ", (whole.items.last() as TimelineItem.AgentMessage).text)
         assertEquals(events.size, golden.cuts.size)
+        checkCuts(golden, events, whole)
+    }
+
+    // Le même journal rangé (mobile/testdata/history_packed.json) : les
+    // fragments des messages terminés n'y sont plus. Le fil est le même, à
+    // toute coupure, et pour un lecteur qui en avait déjà reçu le début.
+    @Test
+    fun packedJournalFoldsLikeTheWholeJournal() {
+        val full = cuts("history_cuts.json").events.map { it.toEvent() }
+        val golden = cuts("history_packed.json")
+        val events = golden.events.map { it.toEvent() }
+        val whole = fold(full)
+        assertTrue(events.size < full.size)
+        checkCuts(golden, events, whole)
+        for (n in 0..full.size) {
+            val have = full.take(n)
+            val last = have.lastOrNull()?.seq ?: 0
+            assertEquals("reprise après $last", whole, fold(have + events.filter { it.seq > last }))
+        }
+    }
+
+    private fun cuts(name: String) =
+        WireJson.decodeFromString(Cuts.serializer(), javaClass.classLoader!!.getResource("journal/$name")!!.readText())
+
+    private fun checkCuts(golden: Cuts, events: List<SessionEvent>, whole: Timeline) {
         for (cut in golden.cuts) {
             val page = events.filter { it.seq >= cut.before }
             val tl = fold(cut.context.map { it.toEvent() } + page)

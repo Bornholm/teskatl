@@ -15,12 +15,14 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
+	"github.com/bornholm/teskatl/internal/journal"
 	"github.com/bornholm/teskatl/proto"
 )
 
 // store est l'historique local du téléphone, dans un fichier bbolt :
 //
-//	events/<machine>/<session>/<seq sur 8 octets> → storedEvent
+//	events/<machine>/<session>/<seq sur 8 octets> → storedEvent, les récents
+//	blocks/<machine>/<session>/<seq sur 8 octets> → bloc de storedEvent
 //	sessions/<machine>/<session>                   → sessionView
 //	commands/<rang sur 8 octets>                   → commandView
 //	command_ids/<identifiant de commande>          → rang
@@ -28,6 +30,11 @@ import (
 //
 // Les numéros de séquence sont ceux de la machine : un événement n'est
 // gardé qu'une fois, et la reprise repart du plus grand numéro gardé.
+//
+// Les événements anciens passent dans des blocs compressés (internal/journal,
+// et upkeep.go). Le plus récent d'une session reste toujours parmi les
+// récents : une version de l'application qui ne connaît pas les blocs y lit où
+// reprendre, au lieu de tout redemander.
 type store struct {
 	path string
 	// mu protège db : une compaction le remplace.
@@ -45,6 +52,7 @@ type store struct {
 
 var (
 	bucketEvents     = []byte("events")
+	bucketBlocks     = []byte("blocks")
 	bucketSessions   = []byte("sessions")
 	bucketCommands   = []byte("commands")
 	bucketCommandIDs = []byte("command_ids")
@@ -64,8 +72,9 @@ func openBolt(path string) (*bolt.DB, error) {
 	if err != nil {
 		return nil, errorf(CodeStorage, "historique local %s : %v", path, err)
 	}
+	journal.Tune(db)
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketEvents, bucketSessions, bucketCommands, bucketCommandIDs, bucketTransfers} {
+		for _, b := range [][]byte{bucketEvents, bucketBlocks, bucketSessions, bucketCommands, bucketCommandIDs, bucketTransfers} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -126,28 +135,38 @@ func storageErr(err error) error {
 	return errorf(CodeStorage, "historique local : %v", err)
 }
 
-func seqKey(n uint64) []byte {
-	k := make([]byte, 8)
-	binary.BigEndian.PutUint64(k, n)
-	return k
+func seqKey(n uint64) []byte { return journal.Key(n) }
+
+// sessionLog rend le journal d'une session, et faux s'il n'existe pas.
+func sessionLog(tx *bolt.Tx, machine, session string) (journal.Log, bool) {
+	sub := func(root []byte) *bolt.Bucket {
+		if m := tx.Bucket(root).Bucket([]byte(machine)); m != nil {
+			return m.Bucket([]byte(session))
+		}
+		return nil
+	}
+	l := journal.Log{Recent: sub(bucketEvents), Blocks: sub(bucketBlocks)}
+	return l, l.Recent != nil
 }
 
-// sessionBucket rend le compartiment des événements d'une session, nil
-// s'il n'existe pas et que create est faux.
-func sessionBucket(tx *bolt.Tx, machine, session string, create bool) (*bolt.Bucket, error) {
-	root := tx.Bucket(bucketEvents)
-	if !create {
-		m := root.Bucket([]byte(machine))
-		if m == nil {
-			return nil, nil
+// createLog rend le journal d'une session, compartiment des récents créé au
+// besoin, et celui des blocs avec blocks.
+func createLog(tx *bolt.Tx, machine, session string, blocks bool) (journal.Log, error) {
+	roots := [][]byte{bucketEvents}
+	if blocks {
+		roots = append(roots, bucketBlocks)
+	}
+	for _, root := range roots {
+		m, err := tx.Bucket(root).CreateBucketIfNotExists([]byte(machine))
+		if err != nil {
+			return journal.Log{}, err
 		}
-		return m.Bucket([]byte(session)), nil
+		if _, err := m.CreateBucketIfNotExists([]byte(session)); err != nil {
+			return journal.Log{}, err
+		}
 	}
-	m, err := root.CreateBucketIfNotExists([]byte(machine))
-	if err != nil {
-		return nil, err
-	}
-	return m.CreateBucketIfNotExists([]byte(session))
+	l, _ := sessionLog(tx, machine, session)
+	return l, nil
 }
 
 // pendingEvent est un événement à garder.
@@ -166,19 +185,22 @@ func (s *store) appendEvents(list []pendingEvent) ([]pendingEvent, error) {
 	err := s.update(func(tx *bolt.Tx) error {
 		added = added[:0]
 		for _, p := range list {
-			b, err := sessionBucket(tx, p.machine, p.session, true)
+			l, err := createLog(tx, p.machine, p.session, false)
 			if err != nil {
 				return err
 			}
-			k := seqKey(p.ev.Seq)
-			if b.Get(k) != nil {
+			packed, err := l.Packed()
+			if err != nil {
+				return err
+			}
+			if p.ev.Seq <= packed || l.Recent.Get(seqKey(p.ev.Seq)) != nil {
 				continue
 			}
 			v, err := json.Marshal(p.ev)
 			if err != nil {
 				return err
 			}
-			if err := b.Put(k, v); err != nil {
+			if err := l.Append(p.ev.Seq, v); err != nil {
 				return err
 			}
 			added = append(added, p)
@@ -192,14 +214,13 @@ func (s *store) appendEvents(list []pendingEvent) ([]pendingEvent, error) {
 func (s *store) lastSeq(machine, session string) (uint64, error) {
 	var last uint64
 	err := s.view(func(tx *bolt.Tx) error {
-		b, _ := sessionBucket(tx, machine, session, false)
-		if b == nil {
+		l, ok := sessionLog(tx, machine, session)
+		if !ok {
 			return nil
 		}
-		if k, _ := b.Cursor().Last(); k != nil {
-			last = binary.BigEndian.Uint64(k)
-		}
-		return nil
+		c := l.Cursor()
+		last, _ = c.Last()
+		return c.Err()
 	})
 	return last, err
 }
@@ -217,12 +238,12 @@ func decodeEvent(machine, session string, v []byte) (eventView, error) {
 func (s *store) history(machine, session string, after uint64, limit int) (historyPage, error) {
 	page := historyPage{Events: []eventView{}}
 	err := s.view(func(tx *bolt.Tx) error {
-		b, _ := sessionBucket(tx, machine, session, false)
-		if b == nil {
+		l, ok := sessionLog(tx, machine, session)
+		if !ok {
 			return nil
 		}
-		c := b.Cursor()
-		for k, v := c.Seek(seqKey(after + 1)); k != nil; k, v = c.Next() {
+		c := l.Cursor()
+		for _, v := c.Seek(after + 1); v != nil; _, v = c.Next() {
 			if len(page.Events) == limit {
 				page.More = true
 				return nil
@@ -233,7 +254,7 @@ func (s *store) history(machine, session string, after uint64, limit int) (histo
 			}
 			page.Events = append(page.Events, ev)
 		}
-		return nil
+		return c.Err()
 	})
 	return page, err
 }
@@ -244,23 +265,18 @@ func (s *store) history(machine, session string, after uint64, limit int) (histo
 func (s *store) historyBefore(machine, session string, before uint64, limit int) (historyPage, error) {
 	page := historyPage{Events: []eventView{}}
 	err := s.view(func(tx *bolt.Tx) error {
-		b, _ := sessionBucket(tx, machine, session, false)
-		if b == nil {
+		l, ok := sessionLog(tx, machine, session)
+		if !ok {
 			return nil
 		}
-		c := b.Cursor()
-		var k, v []byte
+		c := l.Cursor()
+		var v []byte
 		if before == 0 {
-			k, v = c.Last()
+			_, v = c.Last()
 		} else {
-			k, v = c.Seek(seqKey(before))
-			if k == nil {
-				k, v = c.Last()
-			} else {
-				k, v = c.Prev()
-			}
+			_, v = previousOf(c, before)
 		}
-		for ; k != nil; k, v = c.Prev() {
+		for ; v != nil; _, v = c.Prev() {
 			if len(page.Events) == limit {
 				page.More = true
 				break
@@ -272,9 +288,17 @@ func (s *store) historyBefore(machine, session string, before uint64, limit int)
 			page.Events = append(page.Events, ev)
 		}
 		slices.Reverse(page.Events)
-		return nil
+		return c.Err()
 	})
 	return page, err
+}
+
+// previousOf va au dernier événement de numéro inférieur à before.
+func previousOf(c *journal.Cursor, before uint64) (uint64, []byte) {
+	if _, v := c.Seek(before); v == nil {
+		return c.Last()
+	}
+	return c.Prev()
 }
 
 // kindOf rend le type d'un événement gardé sans le décoder : une remontée
@@ -337,33 +361,27 @@ func (s *store) openBefore(machine, session string, before uint64) (historyPage,
 		return page, nil
 	}
 	err := s.view(func(tx *bolt.Tx) error {
-		b, _ := sessionBucket(tx, machine, session, false)
-		if b == nil {
+		l, ok := sessionLog(tx, machine, session)
+		if !ok {
 			return nil
 		}
-		c := b.Cursor()
-		previous := func() (k, v []byte) {
-			if k, _ := c.Seek(seqKey(before)); k == nil {
-				return c.Last()
-			}
-			return c.Prev()
-		}
+		c := l.Cursor()
 		// D'abord la limite du tour, sans rien décoder.
-		var from []byte
+		from := uint64(0)
 		inTurn := false
 		imported, seen := 0, 0
-		for k, v := previous(); k != nil && imported < importedScan && seen < maxTurnScan; k, v = c.Prev() {
+		for seq, v := previousOf(c, before); v != nil && imported < importedScan && seen < maxTurnScan; seq, v = c.Prev() {
 			seen++
 			kind := kindOf(v)
 			if kind == proto.EventTurnStarted || kind == proto.EventTurnEnded {
-				from, inTurn = slices.Clone(k), kind == proto.EventTurnStarted
+				from, inTurn = seq, kind == proto.EventTurnStarted
 				break
 			}
 			imported = countImported(imported, v, kind)
 		}
 		o := openScan{closed: map[string]bool{}, resolved: map[string]eventView{}, fragments: map[string]*fragment{}}
 		n := 0
-		for k, v := previous(); k != nil && bytes.Compare(k, from) >= 0; k, v = c.Prev() {
+		for seq, v := previousOf(c, before); v != nil && seq >= from; seq, v = c.Prev() {
 			if n++; !inTurn && n > contextScan {
 				break
 			}
@@ -377,7 +395,7 @@ func (s *store) openBefore(machine, session string, before uint64) (historyPage,
 			o.visit(ev)
 		}
 		page.Events = append(page.Events, o.events()...)
-		return nil
+		return c.Err()
 	})
 	return page, err
 }
@@ -680,18 +698,21 @@ func (s *store) deleteCommands(drop func(*commandView) bool) error {
 // est vide.
 func (s *store) purgeEvents(machine string) error {
 	return s.update(func(tx *bolt.Tx) error {
-		if machine == "" {
-			if err := tx.DeleteBucket(bucketEvents); err != nil {
+		for _, root := range [][]byte{bucketEvents, bucketBlocks} {
+			if machine == "" {
+				if err := tx.DeleteBucket(root); err != nil {
+					return err
+				}
+				if _, err := tx.CreateBucket(root); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := tx.Bucket(root).DeleteBucket([]byte(machine)); err != nil && !errors.Is(err, bolt.ErrBucketNotFound) {
 				return err
 			}
-			_, err := tx.CreateBucket(bucketEvents)
-			return err
 		}
-		err := tx.Bucket(bucketEvents).DeleteBucket([]byte(machine))
-		if errors.Is(err, bolt.ErrBucketNotFound) {
-			return nil
-		}
-		return err
+		return nil
 	})
 }
 
@@ -798,15 +819,11 @@ func (s *store) usage() (storageView, error) {
 	var u storageView
 	err := s.view(func(tx *bolt.Tx) error {
 		u.DatabaseBytes = tx.Size()
-		return tx.Bucket(bucketEvents).ForEachBucket(func(mk []byte) error {
-			m := tx.Bucket(bucketEvents).Bucket(mk)
-			return m.ForEachBucket(func(sk []byte) error {
-				return m.Bucket(sk).ForEach(func(k, v []byte) error {
-					u.HistoryBytes += int64(len(k) + len(v))
-					u.Events++
-					return nil
-				})
-			})
+		return eachLog(tx, func(_, _ string, l journal.Log) error {
+			n, err := l.Usage()
+			u.HistoryBytes += n.Stored
+			u.Events += n.Events
+			return err
 		})
 	})
 	return u, err
@@ -821,7 +838,7 @@ func (s *store) compact() error {
 	// verrou exclusif n'est pris que pour l'échange des fichiers.
 	s.compactMu.Lock()
 	defer s.compactMu.Unlock()
-	tmp := s.path + ".compact"
+	tmp := s.path + journal.CompactSuffix
 	s.mu.RLock()
 	if s.db == nil {
 		s.mu.RUnlock()
@@ -854,6 +871,7 @@ func (s *store) compact() error {
 		os.Remove(tmp)
 		return s.reopenLocked(storageErr(err))
 	}
+	journal.SyncDir(s.path)
 	return s.reopenLocked(nil)
 }
 
@@ -865,17 +883,11 @@ var openDBHook func(path string) (*bolt.DB, error)
 
 // copyTo copie la base compactée dans tmp.
 func (s *store) copyTo(tmp string) error {
-	_ = os.Remove(tmp)
-	dst, err := bolt.Open(tmp, 0o600, &bolt.Options{Timeout: 2 * time.Second})
-	if err != nil {
-		return storageErr(err)
-	}
 	if h := compactCopyHook; h != nil {
 		h()
 	}
-	if err := bolt.Compact(dst, s.db, 1<<20); err != nil {
-		dst.Close()
-		os.Remove(tmp)
+	dst, err := journal.CopyCompact(s.db, tmp)
+	if err != nil {
 		return storageErr(err)
 	}
 	if err := dst.Close(); err != nil {
