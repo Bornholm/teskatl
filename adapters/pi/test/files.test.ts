@@ -227,8 +227,10 @@ describe("PromptHandler et pièces jointes", () => {
 		const text = sent[0] as string;
 		assert.equal(text, "lis ceci\n[Fichier joint : .teskatl/inbox/d.csv (text/csv, 8 o)]");
 		assert.equal(readFileSync(join(cwd, ".teskatl/inbox/d.csv"), "utf8"), "données");
-		assert.equal(received[0].file?.path, ".teskatl/inbox/d.csv");
+		// Annoncé quand l'agent prend l'instruction, avant son message.
+		assert.equal(received.length, 0);
 		h.onInput(text, "extension");
+		assert.equal(received[0].file?.path, ".teskatl/inbox/d.csv");
 		assert.equal(acks[0].status, "accepted");
 		h.dispose();
 	});
@@ -337,6 +339,44 @@ describe("PromptHandler et pièces jointes", () => {
 		assert.equal(acks[0].status, "rejected");
 		assert.equal(received.length, 0);
 		assert.deepEqual(readdirSync(join(cwd, ".teskatl/inbox")), []);
+		h.dispose();
+	});
+
+	// Pi refuse en différé (compaction en cours) sans le dire à l'extension :
+	// l'instruction expire. Ses pièces ne sont annoncées qu'à la
+	// confirmation, et retirées si aucune confirmation tardive ne vient.
+	it("retire les pièces d'une instruction jamais confirmée, garde celles d'une confirmation tardive", async () => {
+		const cwd = tmp("tk-cwd-");
+		const acks: CommandAck[] = [];
+		const sent: PiUserContent[] = [];
+		const received: Event[] = [];
+		const h = new PromptHandler({
+			sendAck: (a) => acks.push(a),
+			agent: { sendUserMessage: (c) => void sent.push(c) },
+			translator: new Translator(),
+			timeoutMs: 20,
+			lateMs: 60,
+			files: {
+				place: (f) => placeInInbox(cwd, f),
+				imagesAllowed: () => false,
+				readBase64: async (abs) => readFileSync(abs).toString("base64"),
+				received: (f) => void received.push({ kind: "file_received", file: f }),
+			},
+		});
+		h.handle({ type: "prompt", command_id: "c1", content: [{ type: "file", file: stored("un", "a.txt") }] });
+		await until(() => acks.length > 0);
+		assert.equal(acks[0].code, "not_confirmed");
+		assert.equal(received.length, 0);
+		await new Promise((r) => setTimeout(r, 120));
+		assert.deepEqual(readdirSync(join(cwd, ".teskatl/inbox")).filter((n) => n !== ".gitignore"), []);
+
+		// Confirmée après l'expiration : la pièce reste et est annoncée.
+		h.handle({ type: "prompt", command_id: "c2", content: [{ type: "file", file: stored("deux", "b.txt") }] });
+		await until(() => acks.length > 1);
+		h.onInput(sent[1] as string, "extension");
+		await new Promise((r) => setTimeout(r, 120));
+		assert.equal(received.length, 1);
+		assert.deepEqual(readdirSync(join(cwd, ".teskatl/inbox")).filter((n) => n !== ".gitignore"), ["b.txt"]);
 		h.dispose();
 	});
 

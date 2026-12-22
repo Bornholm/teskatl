@@ -13,6 +13,11 @@
 // Une confirmation tardive ne produit pas de second accusé, le démon ayant
 // tranché, mais relie le message à sa commande pour que le client
 // réconcilie.
+//
+// Les pièces jointes d'une instruction ne sont annoncées qu'à sa
+// confirmation. Expirée, elle garde ses pièces le temps d'une confirmation
+// tardive ; sans elle, elles quittent la boîte de réception : Pi refuse en
+// différé sans le dire à l'extension (son erreur ne lui parvient pas).
 
 import { rm } from "node:fs/promises";
 import { formatSize, inlineImage, type Placed } from "./files.ts";
@@ -49,10 +54,24 @@ export function attachmentLine(p: Placed, inline: boolean): string {
 	return `[${what} : ${p.rel}${details ? ` (${details})` : ""}]`;
 }
 
+/** Pièces déposées pour une instruction : annoncées à la confirmation. */
+interface Attached {
+	announce(): void;
+	discard(): Promise<void>;
+}
+
 interface Pending {
 	commandId: string;
 	text: string;
 	timer: ReturnType<typeof setTimeout>;
+	attached?: Attached;
+}
+
+interface Expired {
+	commandId: string;
+	text: string;
+	attached?: Attached;
+	timer?: ReturnType<typeof setTimeout>;
 }
 
 /**
@@ -86,11 +105,12 @@ export function toPiContent(p: Prompt): { content: PiUserContent; text: string }
 export class PromptHandler {
 	private pending: Pending[] = [];
 	/** Instructions expirées dont une confirmation tardive reste possible. */
-	private expired: { commandId: string; text: string }[] = [];
+	private expired: Expired[] = [];
 	private readonly sendAck: (ack: CommandAck) => void;
 	private readonly agent: AgentControls;
 	private readonly translator: Translator;
 	private readonly timeoutMs: number;
+	private readonly lateMs: number;
 	private readonly log?: (msg: string) => void;
 	private readonly files?: AttachmentHandler;
 
@@ -99,6 +119,8 @@ export class PromptHandler {
 		agent: AgentControls;
 		translator: Translator;
 		timeoutMs?: number;
+		/** Délai laissé à une confirmation tardive avant de retirer les pièces. */
+		lateMs?: number;
 		log?: (msg: string) => void;
 		files?: AttachmentHandler;
 	}) {
@@ -106,6 +128,7 @@ export class PromptHandler {
 		this.agent = opts.agent;
 		this.translator = opts.translator;
 		this.timeoutMs = opts.timeoutMs ?? 10_000;
+		this.lateMs = opts.lateMs ?? 10 * 60_000;
 		this.log = opts.log;
 		this.files = opts.files;
 	}
@@ -188,27 +211,29 @@ export class PromptHandler {
 						})
 					: undefined;
 			const content: PiUserContent = images.length > 0 ? [{ type: "text", text }, ...images] : text;
-			// L'agent reçoit l'instruction avant que ses pièces soient
-			// annoncées : une instruction refusée n'annonce rien et ne
-			// laisse rien dans la boîte de réception.
-			if (!this.inject(p, { content, text, shown })) {
+			// Les pièces sont annoncées quand l'agent prend l'instruction :
+			// une instruction refusée n'annonce rien et ne laisse rien dans
+			// la boîte de réception.
+			const announce = () => {
+				for (const got of placed) {
+					try {
+						files.received({
+							id: got.file.id,
+							name: got.file.name,
+							size: got.file.size,
+							mime_type: got.file.mime_type,
+							sha256: got.file.sha256,
+							path: got.rel,
+						});
+					} catch (err) {
+						// L'instruction est partie : elle n'est plus rejetée.
+						this.log?.(`annonce de ${got.rel} : ${String(err)}`);
+					}
+				}
+			};
+			if (!this.inject(p, { content, text, shown }, { announce, discard })) {
 				await discard();
 				return;
-			}
-			for (const got of placed) {
-				try {
-					files.received({
-						id: got.file.id,
-						name: got.file.name,
-						size: got.file.size,
-						mime_type: got.file.mime_type,
-						sha256: got.file.sha256,
-						path: got.rel,
-					});
-				} catch (err) {
-					// L'instruction est partie : elle n'est plus rejetée.
-					this.log?.(`annonce de ${got.rel} : ${String(err)}`);
-				}
 			}
 		} catch (err) {
 			this.log?.(`instruction ${p.command_id} : ${String(err)}`);
@@ -218,12 +243,12 @@ export class PromptHandler {
 	}
 
 	/** Transmet l'instruction à l'agent ; false si l'agent l'a refusée (déjà rejetée). */
-	private inject(p: Prompt, prepared: { content: PiUserContent; text: string; shown?: Content[] }): boolean {
+	private inject(p: Prompt, prepared: { content: PiUserContent; text: string; shown?: Content[] }, attached?: Attached): boolean {
 		const reject = (code: string, message: string) => this.reject(p.command_id, code, message);
 		this.translator.expect(p.command_id, prepared.text, prepared.shown);
 		const timer = setTimeout(() => this.expire(p.command_id), this.timeoutMs);
 		timer.unref?.();
-		this.pending.push({ commandId: p.command_id, text: prepared.text, timer });
+		this.pending.push({ commandId: p.command_id, text: prepared.text, timer, attached });
 		try {
 			this.agent.sendUserMessage(prepared.content, { deliverAs: deliverAs(p.delivery) });
 			return true;
@@ -242,21 +267,29 @@ export class PromptHandler {
 			const j = this.expired.findIndex((x) => x.text === text);
 			if (j < 0) return;
 			const [late] = this.expired.splice(j, 1);
+			clearTimeout(late.timer);
 			this.log?.(`instruction ${late.commandId} confirmée après l'expiration de son délai`);
+			late.attached?.announce();
 			// L'événement d'entrée précède le message : il sera relié.
 			this.translator.expect(late.commandId, late.text);
 			return;
 		}
 		const [p] = this.pending.splice(i, 1);
 		clearTimeout(p.timer);
+		p.attached?.announce();
 		this.sendAck({ type: "command_ack", command_id: p.commandId, status: "accepted" });
 	}
 
 	private expire(commandId: string): void {
 		const p = this.pending.find((x) => x.commandId === commandId);
 		if (!p || !this.drop(commandId)) return;
-		this.expired.push({ commandId, text: p.text });
-		if (this.expired.length > 100) this.expired.shift();
+		const late: Expired = { commandId, text: p.text, attached: p.attached };
+		if (p.attached) {
+			late.timer = setTimeout(() => this.abandon(late), this.lateMs);
+			late.timer.unref?.();
+		}
+		this.expired.push(late);
+		if (this.expired.length > 100) this.abandon(this.expired[0]);
 		this.log?.(`instruction ${commandId} non confirmée par l'agent`);
 		this.sendAck({
 			type: "command_ack",
@@ -265,6 +298,14 @@ export class PromptHandler {
 			code: Codes.notConfirmed,
 			message: "l'agent n'a pas confirmé la prise en compte de l'instruction à temps : résultat inconnu",
 		});
+	}
+
+	/** Plus de confirmation tardive attendue : les pièces sont retirées. */
+	private abandon(late: Expired): void {
+		const i = this.expired.indexOf(late);
+		if (i >= 0) this.expired.splice(i, 1);
+		clearTimeout(late.timer);
+		void late.attached?.discard();
 	}
 
 	private drop(commandId: string): boolean {
@@ -279,6 +320,7 @@ export class PromptHandler {
 	/** Abandonne les instructions en attente, sans accusé. */
 	dispose(): void {
 		for (const p of this.pending) clearTimeout(p.timer);
+		for (const e of this.expired) clearTimeout(e.timer);
 		this.pending = [];
 		this.expired = [];
 	}
