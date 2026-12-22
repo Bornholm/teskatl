@@ -25,6 +25,7 @@ import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.data.core.WireJson
 import org.teskatl.app.data.core.WireRecord
 import org.teskatl.app.data.core.toEvent
+import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.CommandState
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.MessageRole
@@ -61,7 +62,9 @@ class TimelineSourceTest {
             during()
             return EventPage(older.takeLast(limit), older.size > limit)
         }
-        override suspend fun openBefore(ref: SessionRef, beforeSeq: Long) = journal.filter { it.seq < beforeSeq && it is SessionEvent.TurnStarted }.takeLast(1)
+        var failContext = false
+        override suspend fun openBefore(ref: SessionRef, beforeSeq: Long): List<SessionEvent>? =
+            if (failContext) null else journal.filter { it.seq < beforeSeq && (it is SessionEvent.TurnStarted || it is SessionEvent.ApprovalRequested) }.takeLast(1)
         override fun events(ref: SessionRef, afterSeq: Long): Flow<SessionEvent> = flow {
             var last = afterSeq
             journal.toList().forEach { if (it.seq > last) { emit(it); last = it.seq } }
@@ -126,7 +129,10 @@ class TimelineSourceTest {
             // Les éléments montrés sont ceux du fil entier, à l'identique et
             // dans l'ordre, et rien de ce que la page commence ne manque.
             assertEquals(where, whole.items.filter { i -> tl.items.any { it.key == i.key } }, tl.items)
-            assertTrue(where, tl.items.map { it.key }.containsAll(fold(page).items.map { it.key }))
+            // (Une demande dont l'appel est hors de la page aurait sa carte à
+            // elle, sans le contexte.)
+            val shown = whole.items.map { it.key }.toSet()
+            assertTrue(where, tl.items.map { it.key }.containsAll(fold(page).items.map { it.key }.filter { it in shown }))
         }
     }
 
@@ -190,12 +196,80 @@ class TimelineSourceTest {
         s.loadOlder()
         advanceTimeBy(200)
         runCurrent()
-        assertEquals(Older.AVAILABLE, s.view.value.older)
+        assertEquals(Older.FAILED, s.view.value.older)
         r.fail = false
         s.loadOlder()
         advanceTimeBy(200)
         runCurrent()
         assertTrue(s.view.value.timeline.items.size > before)
+    }
+
+    // Sans le contexte d'une page, le fil serait faux : la page est refusée
+    // et redemandée, plutôt que repliée comme si rien n'était ouvert.
+    @Test
+    fun pageWithoutItsContextIsNotShown() = runTest {
+        val w = Writer(t0)
+        repeat(60) { w.turn(it, tools = 3, deltas = 20) }
+        val r = repo(w.out)
+        val s = TimelineSource(r, ref, backgroundScope)
+        runCurrent()
+        val before = s.view.value.timeline.items
+        r.failContext = true
+        s.loadOlder()
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(Older.FAILED, s.view.value.older)
+        assertEquals(before, s.view.value.timeline.items)
+        r.failContext = false
+        s.loadOlder()
+        advanceTimeBy(200)
+        runCurrent()
+        assertTrue(s.view.value.timeline.items.size > before.size)
+    }
+
+    // Première page illisible : l'échec se voit, la lecture reprend seule ou
+    // sur demande, et rien du direct arrivé entre-temps ne manque.
+    @Test
+    fun firstPageIsReadAgainAfterAFailure() = runTest {
+        val w = Writer(t0)
+        repeat(60) { w.turn(it, tools = 3, deltas = 20) }
+        val r = repo(w.out)
+        r.fail = true
+        val s = TimelineSource(r, ref, backgroundScope)
+        runCurrent()
+        assertEquals(Older.FAILED, s.view.value.older)
+        assertTrue(s.view.value.ready)
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(2, r.reads.size)
+        r.fail = false
+        s.loadOlder()
+        runCurrent()
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(Older.AVAILABLE, s.view.value.older)
+        assertEquals(w.out.last().seq, s.view.value.timeline.lastSeq)
+        val at = w.out.size
+        w.turn(99, tools = 0, deltas = 1)
+        w.out.drop(at).forEach { r.live.trySend(it) }
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(w.out.last().seq, s.view.value.timeline.lastSeq)
+    }
+
+    // La cible d'un écran de détail peut n'être que dans le contexte de la
+    // page : il est replié avant d'être cherché, la montée s'arrête là.
+    @Test
+    fun targetFoundInTheContextOfThePage() = runTest {
+        val w = Writer(t0)
+        w.add { n, t -> SessionEvent.ApprovalRequested(n, t, ApprovalRequest("ap", "m", "s", "c", "bash", "rm", requestedAt = t)) }
+        repeat(300) { i -> w.add { n, t -> SessionEvent.MessageStarted(n, t, "u$i", "t", MessageRole.USER, Origin.LocalUi, "Question") } }
+        repeat(100) { w.add { n, t -> SessionEvent.Unknown(n, t, "bruit") } }
+        val r = repo(w.out)
+        val s = TimelineSource(r, ref, backgroundScope) { it.pendingApproval?.id == "ap" }
+        runCurrent()
+        assertEquals("ap", s.view.value.timeline.pendingApproval?.id)
+        assertEquals(Older.AVAILABLE, s.view.value.older)
     }
 
     // Le détail d'un appel ancien est trouvé en remontant.
@@ -221,6 +295,20 @@ class TimelineSourceTest {
         val s = TimelineSource(r, ref, backgroundScope)
         runCurrent()
         assertEquals(listOf("cmd-attente"), s.view.value.timeline.items.map { it.key }.filter { it.startsWith("cmd-") })
+    }
+
+    // Historique importé sans aucune date : la date de l'import suffit à
+    // reconnaître une instruction plus ancienne que la page.
+    @Test
+    fun acceptedCommandStaysOutOfAnUndatedPage() = runTest {
+        val w = Writer(t0)
+        repeat(300) { i -> w.add { n, t -> SessionEvent.MessageStarted(n, t, "u$i", null, MessageRole.USER, Origin.LocalUi, "Question", dated = false) } }
+        val r = repo(w.out)
+        r.sent = listOf(OutgoingCommand("ancienne", "m", "s", "x", DeliveryMode.STANDARD, state = CommandState.ACCEPTED_BY_AGENT, createdAt = t0.minusSeconds(60)))
+        val s = TimelineSource(r, ref, backgroundScope)
+        runCurrent()
+        assertEquals(Older.AVAILABLE, s.view.value.older)
+        assertTrue(s.view.value.timeline.items.none { it.key == "cmd-ancienne" })
     }
 
     // Un rattrapage de milliers d'événements ne refait pas le fil à chacun.

@@ -136,9 +136,10 @@ interface TeskatlRepository {
 
     /**
      * Ce qui est ouvert juste avant [beforeSeq] (tour, demande d'approbation,
-     * appel d'outil, message), à replier avant une page qui commence là.
+     * appel d'outil, message), à replier avant une page qui commence là ;
+     * null si la lecture échoue, ce qui n'est pas « rien d'ouvert ».
      */
-    suspend fun openBefore(ref: SessionRef, beforeSeq: Long): List<SessionEvent>
+    suspend fun openBefore(ref: SessionRef, beforeSeq: Long): List<SessionEvent>?
 
     /**
      * État du suivi en direct d'une session pendant que [events] est

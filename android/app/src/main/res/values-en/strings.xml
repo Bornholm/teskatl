@@ -596,4 +596,5 @@
     <string name="question_add_note_all">Add an overall note</string>
     <string name="question_not_sent_draft">What you entered, not sent</string>
     <string name="question_kept">Answer kept</string>
+    <string name="history_failed">The history on this phone cannot be read.</string>
 </resources>

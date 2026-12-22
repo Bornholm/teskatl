@@ -86,6 +86,7 @@ import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.SessionRef
+import org.teskatl.app.model.SessionState
 import org.teskatl.app.model.Transfer
 import org.teskatl.app.model.TransferState
 import org.teskatl.app.ui.BtnKind
@@ -224,7 +225,7 @@ fun ConversationScreen(state: ConversationUiState, autoLimit: Long, actions: Con
         val waiting = state.waiting
         if (waiting.isNotEmpty()) {
             QuestionBanner(waiting, composer.link == Link.OK && session.can(Capability.QUESTIONS)) { actions.questions(it.id) }
-        } else if (session.isActive) {
+        } else if (session.isActive && session.state != SessionState.UNAVAILABLE) {
             session.localPrompt?.let { LocalPromptBanner(it) }
         }
         if (composer.link == Link.UNAVAILABLE) UnavailableStrip()
@@ -455,7 +456,11 @@ private fun TimelineList(state: ConversationUiState, composer: ComposerModel, ag
                 }
             }
             when {
-                state.older != Older.NONE -> item(key = "older") { OlderLoadingView() }
+                state.older == Older.LOADING -> item(key = "older") { OlderLoadingView() }
+                state.older == Older.FAILED -> item(key = "older-failed") { OlderFailedView(actions.loadOlder) }
+                // Une page est à demander : rien ne charge encore, et le
+                // journal ne commence pas ici.
+                state.older == Older.AVAILABLE -> Unit
                 // Le journal commence ici : au début de la session si
                 // l'agent transmet son historique, sinon au raccordement.
                 items.isNotEmpty() -> item(key = "history-start") {

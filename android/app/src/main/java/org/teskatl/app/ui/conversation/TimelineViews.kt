@@ -605,6 +605,17 @@ fun SessionEndedView(item: TimelineItem.SessionEnded) =
 fun StaleView(lastEvent: java.time.Instant) =
     LabeledDivider(stringResource(R.string.stale_divider, hhmm(lastEvent)), TkIcons.Retry)
 
+// Lecture de l'historique en échec : dit, et à redemander.
+@Composable
+fun OlderFailedView(onRetry: () -> Unit) {
+    val c = Teskatl.colors
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(TkIcons.Warning, null, Modifier.size(16.dp), tint = c.attention)
+        Text(stringResource(R.string.history_failed), style = Teskatl.type.label, color = c.onSurface, modifier = Modifier.weight(1f))
+        TextAction(stringResource(R.string.action_retry), onRetry, TkIcons.Retry)
+    }
+}
+
 @Composable
 fun OlderLoadingView() {
     val label = stringResource(R.string.history_loading)

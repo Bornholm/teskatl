@@ -604,4 +604,5 @@
     <string name="question_add_note_all">Ajouter une note d\'ensemble</string>
     <string name="question_not_sent_draft">Votre saisie, non envoyée</string>
     <string name="question_kept">Réponse retenue</string>
+    <string name="history_failed">L\'historique de ce téléphone ne se lit pas.</string>
 </resources>

@@ -650,8 +650,8 @@ class GoTeskatlRepository(
         return page(ref) { it.historyBefore(ref.machineId, ref.sessionId, beforeSeq, limit.toLong()) }
     }
 
-    override suspend fun openBefore(ref: SessionRef, beforeSeq: Long): List<SessionEvent> =
-        page(ref) { it.historyContext(ref.machineId, ref.sessionId, beforeSeq) }?.events.orEmpty()
+    override suspend fun openBefore(ref: SessionRef, beforeSeq: Long): List<SessionEvent>? =
+        page(ref) { it.historyContext(ref.machineId, ref.sessionId, beforeSeq) }?.events
 
     private suspend fun page(ref: SessionRef, read: (CoreApi) -> String): EventPage? {
         val cwd = cwdOf(ref)

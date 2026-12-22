@@ -2,6 +2,7 @@ package org.teskatl.app.ui.conversation
 
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.teskatl.app.conversation.Timeline
 import org.teskatl.app.conversation.TimelineBuilder
 import org.teskatl.app.conversation.timelineRows
@@ -21,9 +23,10 @@ import org.teskatl.app.model.SessionRef
 
 val EMPTY_TIMELINE = Timeline(emptyList(), 0, null, null, null)
 
-// Ce qui précède le début du fil : rien, une page à demander, ou une page en
-// cours de lecture.
-enum class Older { NONE, AVAILABLE, LOADING }
+// Ce qui précède le début du fil : rien, une page à demander, une page en
+// cours de lecture, ou une lecture qui a échoué et que l'utilisateur peut
+// redemander.
+enum class Older { NONE, AVAILABLE, LOADING, FAILED }
 
 data class TimelineView(val timeline: Timeline, val older: Older, val ready: Boolean)
 
@@ -41,6 +44,10 @@ private const val PAGE_EVENTS = 4000
 // Écart minimal entre deux reconstructions du fil : un rattrapage livre des
 // milliers d'événements, et une réponse en flux des dizaines par seconde.
 private const val REFRESH_MS = 50L
+
+// Délais entre deux lectures de la première page après un échec.
+private const val FIRST_RETRY_MS = 1_000L
+private const val MAX_RETRY_MS = 30_000L
 
 /**
  * TimelineSource replie les événements d'une session en fil, en y joignant
@@ -73,28 +80,43 @@ class TimelineSource(
     private data class Progress(val version: Long = 0, val older: Older = Older.NONE, val ready: Boolean = false)
 
     private val progress = MutableStateFlow(Progress())
+    private val retry = Channel<Unit>(Channel.CONFLATED)
 
     init {
         scope.launch {
-            var last = 0L
-            var more = false
-            val page = readPage(0)
-            if (page != null) {
-                last = page.last
-                more = page.more
-                prepend(page)
-                while (more && !until(builder.build(emptyList(), emptyList()))) {
-                    val older = readPage(firstSeq) ?: break
-                    more = older.more
-                    prepend(older)
+            val page = firstPage()
+            var more = page.more
+            prepend(page)
+            var older = if (more) Older.AVAILABLE else Older.NONE
+            while (more && !until(builder.build(emptyList(), emptyList()))) {
+                val p = readPage(firstSeq)
+                if (p == null) {
+                    older = Older.FAILED
+                    break
                 }
+                more = p.more
+                older = if (more) Older.AVAILABLE else Older.NONE
+                prepend(p)
             }
-            publish(if (more) Older.AVAILABLE else Older.NONE)
-            repo.events(ref, last).collect {
+            publish(older)
+            repo.events(ref, page.last).collect {
                 add(it)
                 builder.apply(it)
                 publish(progress.value.older)
             }
+        }
+    }
+
+    // Fin du journal. Sans elle, suivre le direct rejouerait tout ou
+    // laisserait un trou : elle est redemandée, à délai croissant ou tout de
+    // suite sur [loadOlder], et l'échec se voit en attendant.
+    private suspend fun firstPage(): Page {
+        var wait = FIRST_RETRY_MS
+        while (true) {
+            readPage(0)?.let { return it }
+            publish(Older.FAILED)
+            withTimeoutOrNull(wait) { retry.receive() }
+            wait = (wait * 2).coerceAtMost(MAX_RETRY_MS)
         }
     }
 
@@ -108,15 +130,20 @@ class TimelineSource(
     }
 
     // Demande la page précédente. Sans effet si elle est déjà en lecture ou
-    // si le fil commence au début du journal.
+    // si le fil commence au début du journal. Après un échec, seul
+    // l'utilisateur la redemande.
     fun loadOlder() {
-        if (progress.value.older != Older.AVAILABLE) return
+        val older = progress.value.older
+        if (older != Older.AVAILABLE && older != Older.FAILED) return
         publish(Older.LOADING)
+        if (firstSeq == 0L) {
+            retry.trySend(Unit)
+            return
+        }
         scope.launch {
-            // Un échec de lecture laisse la page à redemander.
             val page = readPage(firstSeq)
             if (page != null) prepend(page)
-            publish(if (page?.more != false) Older.AVAILABLE else Older.NONE)
+            publish(if (page == null) Older.FAILED else if (page.more) Older.AVAILABLE else Older.NONE)
         }
     }
 
@@ -135,7 +162,9 @@ class TimelineSource(
             list = p.events + list
             from = list.firstOrNull()?.seq ?: from
             if (!p.more || p.events.isEmpty()) return Page(list, emptyList(), false)
-            if (list.size >= PAGE_EVENTS || rowsOf(list) >= PAGE_ROWS) return Page(list, repo.openBefore(ref, from), true)
+            if (list.size >= PAGE_EVENTS || rowsOf(list) >= PAGE_ROWS) {
+                return Page(list, repo.openBefore(ref, from) ?: return null, true)
+            }
             limit = (limit * 2).coerceAtMost(MAX_READ)
         }
     }
@@ -156,7 +185,9 @@ class TimelineSource(
         events.addAll(loaded)
         context = page.context
         firstSeq = page.first
-        firstAt = page.events.firstOrNull { it.dated }?.at
+        // Date du premier événement ; à défaut celle de son import, que son
+        // journal ne précède pas non plus.
+        firstAt = page.events.first().at
         builder = TimelineBuilder()
         context.forEach(builder::apply)
         events.forEach(builder::apply)
