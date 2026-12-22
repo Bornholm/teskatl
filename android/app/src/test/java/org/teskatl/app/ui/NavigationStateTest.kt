@@ -247,8 +247,8 @@ class NavigationStateTest {
         assertTrue(handle.get<Bundle>(NavViewModel.PENDING)!!.isEmpty)
     }
 
-    // L'intent de lancement, transmis à chaque création de l'activité, n'est
-    // importé qu'une fois ; un autre partage de lancement l'est.
+    // L'intent de lancement, rendu de nouveau à l'activité recréée, n'est
+    // importé qu'une fois ; un autre partage l'est.
     @Test
     fun launchShareImportedOnce() {
         val context = ApplicationProvider.getApplicationContext<Application>()
@@ -257,10 +257,10 @@ class NavigationStateTest {
         shadowOf(context.contentResolver).registerInputStream(a, ByteArrayInputStream("a".toByteArray()))
         shadowOf(context.contentResolver).registerInputStream(b, ByteArrayInputStream("b".toByteArray()))
         val vm = NavViewModel(context, SavedStateHandle())
-        vm.importShared(listOf(a), launch = true)
+        vm.importShared(listOf(a))
         waitFor("premier partage") { vm.nav.stack.count { it.screen is Screen.Share } == 1 }
-        vm.importShared(listOf(a), launch = true)
-        vm.importShared(listOf(b), launch = true)
+        vm.importShared(listOf(a), redelivered = true)
+        vm.importShared(listOf(b))
         waitFor("second partage") { vm.nav.stack.count { it.screen is Screen.Share } == 2 }
         Thread.sleep(100)
         shadowOf(Looper.getMainLooper()).idle()
@@ -283,5 +283,20 @@ class NavigationStateTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(1, nav!!.stack.count { it.screen is Screen.Share })
         }
+    }
+
+    // Un nouveau partage du même contenu, après celui du lancement, est
+    // importé : seule la redélivrance de l'intent d'origine est écartée.
+    @Test
+    fun sameContentSharedAgainIsImported() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val a = Uri.parse("content://org.example.share/doc/33")
+        shadowOf(context.contentResolver).registerInputStream(a, ByteArrayInputStream("a".toByteArray()))
+        val vm = NavViewModel(context, SavedStateHandle())
+        vm.importShared(listOf(a))
+        waitFor("premier partage") { vm.nav.stack.count { it.screen is Screen.Share } == 1 }
+        shadowOf(context.contentResolver).registerInputStream(a, ByteArrayInputStream("a".toByteArray()))
+        vm.importShared(listOf(a))
+        waitFor("second partage") { vm.nav.stack.count { it.screen is Screen.Share } == 2 }
     }
 }

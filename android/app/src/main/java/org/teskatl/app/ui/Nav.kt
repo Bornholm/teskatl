@@ -207,15 +207,16 @@ class NavViewModel(application: Application, private val handle: SavedStateHandl
     // Copie les contenus partagés, puis ouvre l'écran de partage. Une copie
     // interrompue par la fin de l'activité ne laisse rien (keepGoing).
     //
-    // [launch] : partage porté par l'intent de lancement de l'activité. Une
-    // activité recréée le reçoit de nouveau ; il n'est importé qu'une fois.
-    fun importShared(uris: List<Uri>, launch: Boolean = false) {
+    // [redelivered] : intent de lancement d'une activité recréée (rotation,
+    // fin du processus). Android lui rend toujours son intent d'origine,
+    // jamais un nouveau partage : s'il a déjà été importé, il ne l'est pas
+    // de nouveau. Un nouveau partage arrive à une activité neuve ou par
+    // onNewIntent, et il est toujours importé, même pour le même contenu.
+    fun importShared(uris: List<Uri>, redelivered: Boolean = false) {
         if (uris.isEmpty()) return
-        if (launch) {
-            val key = uris.joinToString("\n")
-            if (handle.get<String>(LAUNCHED) == key) return
-            handle[LAUNCHED] = key
-        }
+        val key = uris.joinToString("\n")
+        if (redelivered && handle.get<String>(LAUNCHED) == key) return
+        handle[LAUNCHED] = key
         val batch = UUID.randomUUID().toString()
         updatePending { putStringArrayList(batch, ArrayList(uris.map(Uri::toString))) }
         import(batch, uris)

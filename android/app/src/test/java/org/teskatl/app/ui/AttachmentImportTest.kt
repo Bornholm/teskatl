@@ -116,4 +116,21 @@ class AttachmentImportTest {
         }
         assertEquals(emptyList<File>(), left())
     }
+
+    // Annulé en plein lot, l'import supprime aussi les copies déjà finies :
+    // elles n'ont encore aucun propriétaire.
+    @Test
+    fun cancelledBatchDropsFinishedCopies() {
+        val tasks = listOf(
+            { importContent(dir, "a.txt", null, "text/plain") { ByteArrayInputStream("a".toByteArray()) } },
+            { importContent(dir, "b.txt", null, "text/plain") { ByteArrayInputStream("b".toByteArray()) } },
+            { throw CancellationException("écran quitté") },
+        )
+        try {
+            importAll(tasks, dir)
+            fail("annulation attendue")
+        } catch (_: CancellationException) {
+        }
+        assertEquals(emptyList<File>(), left())
+    }
 }

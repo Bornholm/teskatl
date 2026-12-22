@@ -60,8 +60,20 @@ fun importAttachment(context: Context, uri: Uri, keepGoing: () -> Boolean = { tr
     ) { context.contentResolver.openInputStream(uri) }
 }
 
-fun importAttachments(context: Context, uris: List<Uri>, keepGoing: () -> Boolean = { true }): ImportOutcome {
-    val results = uris.map { importAttachment(context, it, keepGoing) }
+fun importAttachments(context: Context, uris: List<Uri>, keepGoing: () -> Boolean = { true }): ImportOutcome =
+    importAll(uris.map { uri -> { importAttachment(context, uri, keepGoing) } }, outgoingDir(context.filesDir))
+
+// Importe chaque contenu à son tour. Une annulation en cours de lot
+// supprime aussi les copies déjà terminées : elles n'ont pas encore de
+// propriétaire, et personne d'autre ne les retrouverait.
+fun importAll(tasks: List<() -> Imported>, outgoing: File): ImportOutcome {
+    val results = ArrayList<Imported>(tasks.size)
+    try {
+        tasks.forEach { results += it() }
+    } catch (e: CancellationException) {
+        results.filterIsInstance<Imported.Copied>().forEach { deleteCopy(File(it.source.path), outgoing) }
+        throw e
+    }
     return ImportOutcome(
         results.filterIsInstance<Imported.Copied>().map { it.source },
         results.count { it is Imported.TooLarge },
