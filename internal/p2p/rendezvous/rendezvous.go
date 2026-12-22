@@ -246,12 +246,20 @@ func (c *Client) servers() []transport.PeerInfo {
 
 var _ discovery.Discovery = (*Client)(nil)
 
-func (c *Client) call(ctx context.Context, server transport.PeerID, req request, resp any) error {
+func (c *Client) call(ctx context.Context, server transport.PeerID, req request, resp any) (err error) {
 	st, err := c.Transport.OpenStream(ctx, server, Protocol, transport.AllowLimited())
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() {
+		if err != nil {
+			// Close attendrait encore 10 s la réponse d'un serveur muet,
+			// au-delà de l'échéance de ctx.
+			st.Reset()
+			return
+		}
+		st.Close()
+	}()
 	if d, ok := ctx.Deadline(); ok {
 		st.SetDeadline(d)
 	} else {
