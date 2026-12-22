@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
+	"os"
 
 	"github.com/bornholm/teskatl/proto"
 )
@@ -86,12 +88,22 @@ func Send(ctx context.Context, w ChunkWriter, info proto.FileInfo, r io.ReaderAt
 // contrôlant taille et empreinte. Une empreinte fausse rend une *Error
 // checksum_mismatch : ce qui a été écrit dans w ne doit pas servir.
 func Fetch(ctx context.Context, rd ChunkReader, info proto.FileInfo, w io.Writer, chunk int) error {
+	return FetchFrom(ctx, rd, info, w, 0, sha256.New(), chunk, nil)
+}
+
+// FetchFrom poursuit la lecture d'un fichier vérifié à partir de l'octet
+// offset : h contient déjà l'empreinte des offset premiers octets (ceux
+// d'une récupération coupée). Il écrit la suite dans w, puis contrôle
+// taille et empreinte du tout. progress, s'il est fourni, reçoit le nombre
+// d'octets lus depuis le début du fichier.
+func FetchFrom(ctx context.Context, rd ChunkReader, info proto.FileInfo, w io.Writer, offset int64, h hash.Hash, chunk int, progress func(int64)) error {
 	if chunk <= 0 || chunk > MaxChunk {
 		chunk = ChunkSize
 	}
-	h := sha256.New()
-	var offset int64
-	for {
+	if offset < 0 || offset > info.Size {
+		return errorf(proto.CodeBadOffset, "reprise à %d pour un fichier de %d octets", offset, info.Size)
+	}
+	for offset < info.Size || info.Size == 0 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -107,6 +119,9 @@ func Fetch(ctx context.Context, rd ChunkReader, info proto.FileInfo, w io.Writer
 		if offset > info.Size {
 			return errorf(proto.CodeSizeMismatch, "plus de %d octets reçus", info.Size)
 		}
+		if progress != nil && len(data) > 0 {
+			progress(offset)
+		}
 		if eof {
 			break
 		}
@@ -121,6 +136,49 @@ func Fetch(ctx context.Context, rd ChunkReader, info proto.FileInfo, w io.Writer
 		return errorf(proto.CodeChecksumMismatch, "empreinte reçue %s, annoncée %s", got, info.SHA256)
 	}
 	return nil
+}
+
+// FetchToPart récupère un fichier vérifié dans le fichier partiel part,
+// en reprenant après ce qu'il contient déjà (récupération coupée). Un
+// partiel plus long que le fichier est recommencé. Au retour sans erreur,
+// part contient le fichier entier, taille et empreinte vérifiées ; sur une
+// empreinte fausse, part est effacé (rien de faux ne doit servir à une
+// reprise). progress reçoit le nombre d'octets présents dans part.
+func FetchToPart(ctx context.Context, rd ChunkReader, info proto.FileInfo, part string, chunk int, progress func(int64)) error {
+	f, err := os.OpenFile(part, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	have, err := io.Copy(h, f)
+	if err != nil {
+		return err
+	}
+	if have > info.Size {
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+		h.Reset()
+		have = 0
+	}
+	if _, err := f.Seek(have, io.SeekStart); err != nil {
+		return err
+	}
+	if progress != nil {
+		progress(have)
+	}
+	err = FetchFrom(ctx, rd, info, f, have, h, chunk, progress)
+	var fe *Error
+	if errors.As(err, &fe) && (fe.Code == proto.CodeChecksumMismatch || fe.Code == proto.CodeSizeMismatch) {
+		f.Close()
+		os.Remove(part)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	return f.Sync()
 }
 
 // Digest calcule la taille et l'empreinte SHA-256 d'un contenu.
