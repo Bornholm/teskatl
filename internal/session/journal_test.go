@@ -230,6 +230,41 @@ func TestHistoryDeduplicated(t *testing.T) {
 	}
 }
 
+// La date d'origine d'une entrée d'historique est journalisée telle quelle ;
+// la date de l'enregistrement reste celle de l'import, dont dépend la
+// rétention.
+func TestHistoryKeepsOriginalDate(t *testing.T) {
+	for name, mk := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			st, reopen := mk()
+			r := newReg(t, session.Options{Store: st})
+			a := adapter{}
+			o, _ := r.Attach(helloStream("conv", "s1"), a)
+			before := time.Now()
+			old := before.Add(-72 * time.Hour).UTC().Truncate(time.Millisecond)
+			_, err := r.History(o.Info.ID, a, []proto.Event{
+				{Kind: proto.EventMessageStarted, MessageID: "h1", Role: proto.RoleUser, Key: "e1", At: &old},
+				{Kind: proto.EventMessageStarted, MessageID: "h2", Role: proto.RoleUser, Key: "e2"},
+			}, 1)
+			must(t, err)
+			r.Close()
+			r2 := newReg(t, session.Options{Store: reopen()})
+			var got []proto.Record
+			for _, rec := range all(t, r2, o.Info.ID) {
+				if rec.Event.Key != "" {
+					got = append(got, rec)
+				}
+			}
+			if len(got) != 2 || got[0].Event.At == nil || !got[0].Event.At.Equal(old) || got[1].Event.At != nil {
+				t.Fatalf("dates d'origine : %+v", got)
+			}
+			if got[0].Time.Before(before) {
+				t.Fatalf("date de journalisation remplacée : %v", got[0].Time)
+			}
+		})
+	}
+}
+
 // Un événement d'historique sans clé n'est jamais journalisé : renvoyé à
 // chaque raccordement, il serait dupliqué (F12-06). Les autres événements
 // du message passent, et le refus est signalé.

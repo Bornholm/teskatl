@@ -9,7 +9,8 @@
         "text": "Liste les fichiers"
       }
     ],
-    "key": "user:1000"
+    "key": "user:1000",
+    "at": "1970-01-01T00:00:01.000Z"
   },
   {
     "kind": "message_ended",
@@ -22,13 +23,15 @@
       }
     ],
     "status": "complete",
-    "key": "user:1000"
+    "key": "user:1000",
+    "at": "1970-01-01T00:00:01.000Z"
   },
   {
     "kind": "message_started",
     "message_id": "h.e3",
     "role": "agent",
-    "key": "assistant:2000"
+    "key": "assistant:2000",
+    "at": "1970-01-01T00:00:02.000Z"
   },
   {
     "kind": "message_ended",
@@ -41,7 +44,8 @@
       }
     ],
     "status": "complete",
-    "key": "assistant:2000"
+    "key": "assistant:2000",
+    "at": "1970-01-01T00:00:02.200Z"
   },
   {
     "kind": "tool_call_started",
@@ -53,7 +57,8 @@
         "command": "ls"
       }
     },
-    "key": "tool:call-1"
+    "key": "tool:call-1",
+    "at": "1970-01-01T00:00:02.200Z"
   },
   {
     "kind": "tool_call_ended",
@@ -62,13 +67,15 @@
       "status": "completed",
       "output": "a\nb"
     },
-    "key": "tool:call-1"
+    "key": "tool:call-1",
+    "at": "1970-01-01T00:00:02.500Z"
   },
   {
     "kind": "message_started",
     "message_id": "h.e6",
     "role": "agent",
-    "key": "assistant:3000"
+    "key": "assistant:3000",
+    "at": "1970-01-01T00:00:03.000Z"
   },
   {
     "kind": "message_ended",

@@ -19,6 +19,8 @@ var t0 = time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 
 var deadline = t0.Add(5 * time.Minute)
 
+var historyAt = t0.Add(-48 * time.Hour)
+
 // samples donne un exemple de chaque message. Chaque exemple a son fichier
 // de référence dans testdata, qui fixe le format sur le fil.
 var samples = []struct {
@@ -60,6 +62,9 @@ var samples = []struct {
 	}}}},
 	{"event_turn_ended", &EventMsg{Event: Event{Kind: EventTurnEnded, TurnID: "t1", StopReason: StopEndTurn}}},
 	{"event_history_gap", &EventMsg{Event: Event{Kind: EventHistoryGap, Missing: 12}}},
+	{"history_dated", &History{Seq: 2, Events: []Event{
+		{Kind: EventMessageEnded, MessageID: "h2", Role: RoleAgent, Content: TextContent("fait"), Status: MessageComplete, Key: "e-2", At: &historyAt},
+	}}},
 	{"history", &History{Seq: 1, Events: []Event{
 		{Kind: EventMessageStarted, MessageID: "h1", Role: RoleUser, Content: TextContent("avant"), Key: "e-1"},
 		{Kind: EventMessageEnded, MessageID: "h1", Role: RoleUser, Content: TextContent("avant"), Status: MessageComplete, Key: "e-1"},

@@ -438,6 +438,13 @@ type Event struct {
 	// "event", où elle doit valoir celle que l'historique donnera à la même
 	// entrée.
 	Key string `json:"key,omitempty"`
+	// At est la date d'origine de l'événement, donnée par l'adaptateur
+	// quand elle précède sa journalisation : une entrée d'historique est
+	// journalisée à l'import, longtemps après avoir eu lieu. Absente,
+	// l'événement a eu lieu à Record.Time, sauf dans un "history", où la
+	// date est alors inconnue. Le démon la transmet telle quelle ; l'ordre
+	// du journal et sa rétention ne dépendent que de Seq et de Record.Time.
+	At *time.Time `json:"at,omitempty"`
 
 	Origin *Origin `json:"origin,omitempty"`
 	Extra  Extra   `json:"extra,omitempty"`

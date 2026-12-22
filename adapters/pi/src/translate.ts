@@ -53,6 +53,8 @@ export interface PiMessage {
 export interface PiEntry {
 	type: string;
 	id: string;
+	/** Date d'enregistrement de l'entrée (ISO 8601) : celle de la fin du message. */
+	timestamp?: string;
 	message?: PiMessage;
 }
 
@@ -142,10 +144,20 @@ function agentEnd(ev: Event, message: PiMessage): void {
 	}
 }
 
+/** Date RFC 3339 d'un instant de Pi (millisecondes ou texte ISO), si elle est lisible. */
+function dateOf(t: number | string | undefined): string | undefined {
+	if (t === undefined) return undefined;
+	const d = new Date(t);
+	return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+}
+
 /**
  * Traduit la branche courante d'une session de Pi en historique du modèle
  * commun : messages de l'utilisateur et de l'agent, appels d'outils et leurs
- * résultats, chacun avec sa clé stable. Les autres entrées (réglages,
+ * résultats, chacun avec sa clé stable et sa date d'origine. Un message
+ * commence à sa création et finit à son enregistrement ; un appel d'outil
+ * commence à la fin du message qui le demande et finit à la création de son
+ * résultat. Les autres entrées (réglages,
  * résumés, données d'extension) n'ont pas d'équivalent et sont omises.
  */
 export function historyEvents(entries: PiEntry[]): Event[] {
@@ -155,16 +167,20 @@ export function historyEvents(entries: PiEntry[]): Event[] {
 		const m = entry.message;
 		const id = `h.${entry.id}`;
 		const key = messageKey(m) ?? `entry:${entry.id}`;
+		const recorded = dateOf(entry.timestamp);
+		const created = dateOf(m.timestamp) ?? recorded;
+		const start = created ? { at: created } : {};
+		const finish = recorded ? { at: recorded } : {};
 		switch (m.role) {
 			case "user": {
 				const content = toContent(m.content);
-				out.push({ kind: "message_started", message_id: id, role: "user", content, key });
-				out.push({ kind: "message_ended", message_id: id, role: "user", content, status: "complete", key });
+				out.push({ kind: "message_started", message_id: id, role: "user", content, key, ...start });
+				out.push({ kind: "message_ended", message_id: id, role: "user", content, status: "complete", key, ...start });
 				break;
 			}
 			case "assistant": {
-				out.push({ kind: "message_started", message_id: id, role: "agent", key });
-				const end: Event = { kind: "message_ended", message_id: id, role: "agent", content: toContent(m.content), status: "complete", key };
+				out.push({ kind: "message_started", message_id: id, role: "agent", key, ...start });
+				const end: Event = { kind: "message_ended", message_id: id, role: "agent", content: toContent(m.content), status: "complete", key, ...finish };
 				agentEnd(end, m);
 				out.push(end);
 				if (Array.isArray(m.content)) {
@@ -175,6 +191,7 @@ export function historyEvents(entries: PiEntry[]): Event[] {
 							kind: "tool_call_started",
 							tool_call: { id: call.id, name: call.name ?? "?", status: "in_progress", ...toolArguments(call.arguments) },
 							key: toolKey(call.id),
+							...finish,
 						});
 					}
 				}
@@ -186,6 +203,7 @@ export function historyEvents(entries: PiEntry[]): Event[] {
 					kind: "tool_call_ended",
 					tool_call: { id: m.toolCallId, status: m.isError ? "failed" : "completed", ...toolOutput(typeof m.content === "string" ? m.content : { content: m.content }) },
 					key: toolKey(m.toolCallId),
+					...start,
 				});
 				break;
 			}

@@ -110,6 +110,8 @@ export interface Event {
 	file?: FileInfo;
 	/** Clé stable de l'entrée de conversation décrite (message, appel d'outil). */
 	key?: string;
+	/** Date d'origine (RFC 3339), pour une entrée antérieure à sa journalisation. */
+	at?: string;
 	origin?: Origin;
 	extra?: Extra;
 }

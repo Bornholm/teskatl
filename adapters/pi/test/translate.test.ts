@@ -9,10 +9,11 @@ import { MAX_OUTPUT, Translator, historyEvents, toContent, toolOutput, type PiEn
 export const scriptedEntries: PiEntry[] = [
 	{ type: "session_info", id: "e0" },
 	{ type: "message", id: "e1", message: { role: "system", content: "", timestamp: 500 } },
-	{ type: "message", id: "e2", message: { role: "user", content: [{ type: "text", text: "Liste les fichiers" }], timestamp: 1000 } },
+	{ type: "message", id: "e2", timestamp: "1970-01-01T00:00:01.100Z", message: { role: "user", content: [{ type: "text", text: "Liste les fichiers" }], timestamp: 1000 } },
 	{
 		type: "message",
 		id: "e3",
+		timestamp: "1970-01-01T00:00:02.200Z",
 		message: {
 			role: "assistant",
 			stopReason: "toolUse",
@@ -23,7 +24,7 @@ export const scriptedEntries: PiEntry[] = [
 			],
 		},
 	},
-	{ type: "message", id: "e4", message: { role: "toolResult", toolCallId: "call-1", toolName: "bash", isError: false, content: [{ type: "text", text: "a\nb" }], timestamp: 2500 } },
+	{ type: "message", id: "e4", timestamp: "1970-01-01T00:00:02.510Z", message: { role: "toolResult", toolCallId: "call-1", toolName: "bash", isError: false, content: [{ type: "text", text: "a\nb" }], timestamp: 2500 } },
 	{ type: "model_change", id: "e5" },
 	{ type: "message", id: "e6", message: { role: "assistant", stopReason: "stop", timestamp: 3000, content: [{ type: "text", text: "Deux fichiers." }] } },
 ];
@@ -75,6 +76,18 @@ describe("historyEvents", () => {
 		assert.deepEqual(events, JSON.parse(readFileSync(fixture, "utf8")));
 		for (const ev of events) assert.ok(ev.key, `${ev.kind} sans clé`);
 		assert.ok(!events.some((e) => e.kind === "turn_started" || e.kind === "turn_ended"));
+	});
+
+	it("date chaque entrée de son origine, et se tait quand elle est inconnue", () => {
+		const at = (evs: Event[], kind: string) => evs.filter((e) => e.kind === kind).map((e) => e.at);
+		const events = historyEvents(scriptedEntries);
+		assert.deepEqual(at(events, "tool_call_started"), ["1970-01-01T00:00:02.200Z"]);
+		assert.deepEqual(at(events, "tool_call_ended"), ["1970-01-01T00:00:02.500Z"]);
+		assert.equal(at(events, "message_started")[0], "1970-01-01T00:00:01.000Z");
+		// Dernier message sans date d'enregistrement : sa fin est inconnue.
+		assert.equal(at(events, "message_ended").at(-1), undefined);
+		const undated = historyEvents([{ type: "message", id: "x", timestamp: "illisible", message: { role: "user", content: "a" } }]);
+		assert.ok(undated.every((e) => !("at" in e)));
 	});
 
 	it("donne aux entrées les clés des événements relayés en direct", () => {
