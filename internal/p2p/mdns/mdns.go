@@ -49,7 +49,9 @@ var _ discovery.Discovery = (*Discovery)(nil)
 func New(h host.Host) *Discovery {
 	return &Discovery{
 		h: h, services: map[discovery.Namespace]*advert{}, found: map[discovery.Namespace]map[peer.ID]peer.AddrInfo{},
-		newService: func(h host.Host, name string, n lpmdns.Notifee) lpmdns.Service { return lpmdns.NewMdnsService(h, name, n) },
+		newService: func(h host.Host, name string, n lpmdns.Notifee) lpmdns.Service {
+			return lpmdns.NewMdnsService(h, name, n)
+		},
 	}
 }
 
