@@ -1,0 +1,66 @@
+#!/bin/sh
+# Archives de release dans dist/ (ou $DIST_DIR) : teskatl et teskatl-relay
+# pour chaque plateforme publiée, et l'extension Pi en sources.
+#
+# Usage : scripts/dist.sh <version>, par exemple v1.2.3. La version est
+# écrite dans les binaires telle quelle (teskatl version) et, sans le « v »,
+# dans le nom des archives.
+#
+# Binaires statiques (CGO_ENABLED=0). Archives reproductibles : ordre des
+# fichiers, propriétaire et date fixes (date du dernier commit, ou
+# $SOURCE_DATE_EPOCH).
+set -eu
+
+tag=${1:?usage : scripts/dist.sh <version>}
+version=${tag#v}
+out=${DIST_DIR:-dist}
+epoch=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
+
+# teskatl : Linux, et macOS où il compile (fichiers _other) mais n'est pas
+# testé. Windows ne compile pas (internal/privdir). Le relais est un service
+# de serveur Linux.
+TESKATL_PLATFORMS="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
+RELAY_PLATFORMS="linux/amd64 linux/arm64"
+
+export CGO_ENABLED=0
+mkdir -p "$out"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# pack <répertoire> : $work/<répertoire> vers $out/<répertoire>.tar.gz.
+pack() {
+	tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner \
+		-C "$work" -cf - "$1" | gzip -9n >"$out/$1.tar.gz"
+	echo "$out/$1.tar.gz"
+}
+
+# binary <commande> <unité systemd> <os/arch>
+binary() {
+	goos=${3%/*}
+	goarch=${3#*/}
+	name=$1_${version}_${goos}_${goarch}
+	mkdir -p "$work/$name"
+	GOOS=$goos GOARCH=$goarch go build -trimpath -ldflags "-s -w -X main.version=$tag" \
+		-o "$work/$name/$1" "./cmd/$1"
+	cp README.md "$work/$name/"
+	if [ "$goos" = linux ]; then
+		cp "deploy/systemd/$2" "$work/$name/"
+	fi
+	pack "$name"
+}
+
+for p in $TESKATL_PLATFORMS; do
+	binary teskatl teskatl.service "$p"
+done
+for p in $RELAY_PLATFORMS; do
+	binary teskatl-relay teskatl-relay.service "$p"
+done
+
+# Extension Pi : sources seules, sans node_modules ni tests. Pi fournit
+# lui-même les modules qu'elle importe (typebox, pi-coding-agent) ; elle
+# s'installe par `pi install <répertoire extrait>`.
+pi=teskatl-pi_$version
+mkdir -p "$work/$pi"
+cp -R adapters/pi/index.ts adapters/pi/src adapters/pi/package.json \
+	adapters/pi/package-lock.json adapters/pi/tsconfig.json "$work/$pi/"
+pack "$pi"

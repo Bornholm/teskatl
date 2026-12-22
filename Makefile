@@ -1,4 +1,4 @@
-.PHONY: all build relay test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service install-relay uninstall uninstall-relay
+.PHONY: all build relay dist test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service install-relay uninstall uninstall-relay
 
 all: lint test
 
@@ -11,6 +11,12 @@ build: relay
 # joignable depuis Internet.
 relay:
 	go build -trimpath -ldflags "-X main.version=$(VERSION)" -o build/bin/teskatl-relay ./cmd/teskatl-relay
+
+# Archives de release dans dist/ : binaires statiques des plateformes
+# publiées et extension Pi (voir scripts/dist.sh et « Publier une version »
+# dans le README).
+dist:
+	sh scripts/dist.sh $(VERSION)
 
 # Installation pour l'utilisateur courant, sans droits d'administration :
 # binaire dans $(PREFIX)/bin (~/.local/bin par défaut), unité systemd
