@@ -79,7 +79,7 @@ teskatl init --yes \
   --rendezvous /dns4/relais.example.org/udp/4002/quic-v1/p2p/12D3KooW...
 ```
 
-Le pare-feu doit laisser passer le port en UDP (QUIC) et en TCP. Les réservations et les circuits sont bornés (`--max-reservations`, `--max-circuits`) ; un circuit n'a pas de limite de durée ni de volume, sinon une session serait coupée en route. `teskatl-relay -h` donne toutes les options. Pour un service système, voir l'en-tête de `deploy/systemd/teskatl-relay.service`.
+Le pare-feu doit laisser passer le port en UDP (QUIC) et en TCP. Les réservations et les circuits sont bornés (`--max-reservations`, `--max-circuits`) ; par défaut, un circuit n'a pas de limite de durée ni de volume, sinon une session serait coupée en route. `--limit-duration` et `--limit-data` en posent une ; l'autre reste sans effet, mais les clients voient alors chaque circuit comme limité. `teskatl-relay -h` donne toutes les options. Pour un service système, voir l'en-tête de `deploy/systemd/teskatl-relay.service`.
 
 Pour remplacer un `tianguis-relay` sans changer l'adresse donnée aux machines, copier son `identity.key` dans le répertoire `--data` et garder le même port.
 

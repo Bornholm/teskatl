@@ -1,12 +1,14 @@
 // Copié de github.com/bornholm/tianguis/adapters/libp2p/relay.go (v0.6.2,
 // 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs ; hole
-// punching désactivable (NoHolePunching), métriques Prometheus retirées.
+// punching désactivable (NoHolePunching), métriques Prometheus retirées,
+// limite non donnée réellement sans effet (relayLimit).
 
 package libp2p
 
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -114,7 +116,9 @@ func (t *Transport) AddRelays(addrs []string) error {
 
 // RelayLimits règle le service de relais.
 type RelayLimits struct {
-	// Duration et Data limitent chaque circuit ; 0 pour aucune limite. Un
+	// Duration et Data limitent chaque circuit ; 0 pour aucune limite sur
+	// cet axe. Dès que l'une est posée, les clients voient le circuit comme
+	// limité (go-libp2p ne distingue pas les deux axes). Un
 	// circuit limité est refusé pour les transferts de blocs (il serait
 	// coupé en route) : sans limite, le relais reste un chemin de secours
 	// complet quand le hole punching échoue.
@@ -150,15 +154,31 @@ func StartRelayService(t *Transport, l RelayLimits) (*relay.Relay, error) {
 	if l.MaxReservationsPerASN > 0 {
 		res.MaxReservationsPerASN = l.MaxReservationsPerASN
 	}
-	res.Limit = nil
-	if l.Duration > 0 || l.Data > 0 {
-		res.Limit = &relay.RelayLimit{Duration: l.Duration, Data: l.Data}
-		if res.Limit.Duration == 0 {
-			res.Limit.Duration = 24 * time.Hour
-		}
-		if res.Limit.Data == 0 {
-			res.Limit.Data = 1 << 62
-		}
-	}
+	res.Limit = relayLimit(l.Duration, l.Data)
 	return relay.New(t.h, relay.WithResources(res))
+}
+
+// Plus grandes limites que go-libp2p sait transmettre : la durée part en
+// secondes sur 32 bits (136 ans environ), le volume borne un io.LimitReader.
+const (
+	maxLimitDuration = math.MaxUint32 * time.Second
+	maxLimitData     = math.MaxInt64
+)
+
+// relayLimit rend la limite par circuit, nil sans limite. go-libp2p
+// applique les deux champs d'une limite : une durée nulle coupe le circuit
+// tout de suite, un volume nul n'en laisse rien passer. L'option non donnée
+// prend donc la plus grande valeur transmissible, qui ne limite rien en
+// pratique.
+func relayLimit(duration time.Duration, data int64) *relay.RelayLimit {
+	if duration <= 0 && data <= 0 {
+		return nil
+	}
+	if duration <= 0 || duration > maxLimitDuration {
+		duration = maxLimitDuration
+	}
+	if data <= 0 {
+		data = maxLimitData
+	}
+	return &relay.RelayLimit{Duration: duration, Data: data}
 }

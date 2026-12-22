@@ -73,8 +73,8 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 	var listen listFlag
 	fs.Var(&listen, "listen", "adresse d'écoute libp2p (répétable ; remplace --port)")
 	limits := relayserver.DefaultLimits()
-	fs.DurationVar(&limits.Duration, "limit-duration", 0, "durée maximale d'un circuit (0 : illimitée)")
-	fs.Int64Var(&limits.Data, "limit-data", 0, "octets relayés par sens et par circuit (0 : illimité)")
+	fs.DurationVar(&limits.Duration, "limit-duration", 0, "durée maximale d'un circuit (0 : sans limite de durée ; une limite posée rend chaque circuit « limité » pour les clients)")
+	fs.Int64Var(&limits.Data, "limit-data", 0, "octets relayés par sens et par circuit (0 : sans limite de volume ; une limite posée rend chaque circuit « limité » pour les clients)")
 	fs.IntVar(&limits.BufferSize, "buffer", limits.BufferSize, "tampon de copie par circuit, en octets")
 	fs.IntVar(&limits.MaxReservations, "max-reservations", limits.MaxReservations, "réservations simultanées")
 	fs.IntVar(&limits.MaxCircuits, "max-circuits", limits.MaxCircuits, "circuits simultanés par pair")
