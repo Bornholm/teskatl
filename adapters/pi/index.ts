@@ -60,6 +60,7 @@ import { OfferManager, offeredText } from "./src/offers.ts";
 import { PromptHandler } from "./src/prompts.ts";
 import { followed } from "./src/modes.ts";
 import { ASK_TOOL, Channels, QuestionManager } from "./src/questions.ts";
+import { Serial } from "./src/serial.ts";
 import { parseTasks, tasksOf, TODO_TOOL } from "./src/tasks.ts";
 import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type ListModels, type ModelInfo, type Origin, type Reasoning, type SetModel, type SetReasoning, type TaskList } from "./src/protocol.ts";
 import { EXTRA_KEY, Translator, historyEvents, toContent, type PiEntry, type PiMessage, type PiStreamEvent, type PiToolEvent } from "./src/translate.ts";
@@ -141,7 +142,7 @@ class Runtime {
 	private published: Settings;
 	/** Origine du changement en cours, demandé par un appareil. */
 	private changing: Origin | undefined;
-	private changes: Promise<void> = Promise.resolve();
+	private readonly changes = new Serial((err) => log(`changement de réglage : ${String(err)}`));
 	private readonly notes = new NoteTracker();
 	/** Dialogue ouvert dans le terminal. */
 	private readonly prompted = new PromptSpan();
@@ -461,7 +462,7 @@ class Runtime {
 	 */
 	private change(commandId: string, origin: Origin | undefined, apply: () => Promise<[code: string, message: string] | undefined>): void {
 		if (typeof commandId !== "string" || commandId === "") return;
-		this.changes = this.changes.then(async () => {
+		void this.changes.run(async () => {
 			let refused: [string, string] | undefined;
 			this.changing = { kind: "client", client: origin?.client, command_id: commandId };
 			try {
