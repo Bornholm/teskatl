@@ -1,6 +1,8 @@
 package mobile
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -39,6 +41,39 @@ func TestCancelReportsTransferFinishedMeanwhile(t *testing.T) {
 	}
 	if got, _ := c.st.transfer("tr-2"); got.State != TransferVerified {
 		t.Fatalf("issue perdue : %+v", got)
+	}
+}
+
+// Effacer un fichier reçu dont l'état a changé entre-temps (nouvelle
+// récupération) échoue sans toucher au fichier ; vérifié, il est effacé et
+// le transfert passe en deleted_locally.
+func TestDeleteReceivedLocallyGuardsFirst(t *testing.T) {
+	c := openCore(t, t.TempDir(), newRecorder())
+	file := filepath.Join(t.TempDir(), "rapport.md")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := &transferView{ID: "tr-3", MachineID: "m", SessionID: "s", Direction: DirectionToClient, State: TransferVerified, LocalPath: file, Size: 1}
+	if err := c.st.putTransfer(&transferView{ID: "tr-3", MachineID: "m", SessionID: "s", Direction: DirectionToClient, State: TransferInProgress, LocalPath: file, Size: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.deleteReceivedLocally(stale); codeOf(err) != CodeBadRequest {
+		t.Fatalf("effacement d'un transfert en cours : %v", err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("fichier effacé malgré l'échec : %v", err)
+	}
+	if err := c.st.putTransfer(stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.deleteReceivedLocally(stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("fichier gardé : %v", err)
+	}
+	if got, _ := c.st.transfer("tr-3"); got.State != TransferDeletedLocally || got.LocalPath != "" {
+		t.Fatalf("transfert : %+v", got)
 	}
 }
 

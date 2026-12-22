@@ -412,19 +412,30 @@ func (c *Core) RemoveTransfer(transferID string, deleteLocalFile bool) error {
 // deleteReceivedLocally efface le fichier reçu et passe le transfert en
 // deleted_locally.
 func (c *Core) deleteReceivedLocally(t *transferView) error {
-	if t.LocalPath != "" {
-		if err := os.Remove(t.LocalPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return errorf(CodeDestinationRefused, "fichier récupéré non effacé : %v", err)
-		}
-	}
+	// Transition gardée d'abord : un changement d'état concurrent (nouvelle
+	// récupération, second retrait) laisse le fichier en place.
+	var path, state string
 	_, err := c.setTransfer(t.ID, func(x *transferView) bool {
+		state = x.State
 		if x.State != TransferVerified {
 			return false
 		}
+		path = x.LocalPath
 		x.State, x.LocalPath, x.Failure = TransferDeletedLocally, "", nil
 		return true
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if state != TransferVerified {
+		return errorf(CodeBadRequest, "fichier reçu non vérifié (état %s)", state)
+	}
+	if path != "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errorf(CodeDestinationRefused, "fichier récupéré non effacé : %v", err)
+		}
+	}
+	return nil
 }
 
 // Transfers rend les transferts d'une session (tableau de transfer), dans
