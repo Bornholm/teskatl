@@ -1,6 +1,6 @@
 // Copié de github.com/bornholm/tianguis/adapters/libp2p/transport.go (v0.6.2,
 // 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs ; ForgetAddrs
-// ajouté.
+// ajouté, NoHolePunching ajouté.
 
 // Package libp2p adapte go-libp2p à l'interface transport.Transport.
 //
@@ -53,6 +53,9 @@ type Options struct {
 	// PublicReachable déclare l'hôte joignable directement : il ne réserve
 	// pas de créneau de relais (serveur, relais lui-même).
 	PublicReachable bool
+	// NoHolePunching désactive le hole punching (DCUtR) : un relais public
+	// n'est jamais joint par un circuit, il n'en a pas l'usage.
+	NoHolePunching bool
 	// Extra ajoute des options libp2p.
 	Extra []libp2p.Option
 }

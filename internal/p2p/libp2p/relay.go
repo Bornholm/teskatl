@@ -1,5 +1,6 @@
 // Copié de github.com/bornholm/tianguis/adapters/libp2p/relay.go (v0.6.2,
-// 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs.
+// 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs ; hole
+// punching désactivable (NoHolePunching), métriques Prometheus retirées.
 
 package libp2p
 
@@ -84,7 +85,10 @@ func (r *relaySet) source(ctx context.Context, num int) <-chan peer.AddrInfo {
 // public (PublicReachable) n'en réserve pas.
 func relayOptions(opts Options, set *relaySet) ([]libp2p.Option, error) {
 	// Le hole punching (DCUtR) sert dès qu'une connexion relayée existe.
-	out := []libp2p.Option{libp2p.EnableHolePunching()}
+	var out []libp2p.Option
+	if !opts.NoHolePunching {
+		out = append(out, libp2p.EnableHolePunching())
+	}
 	if err := set.add(opts.Relays); err != nil {
 		return nil, err
 	}
@@ -125,9 +129,6 @@ type RelayLimits struct {
 	// système autonome (valeurs de go-libp2p par défaut).
 	MaxReservationsPerIP  int
 	MaxReservationsPerASN int
-	// Metrics active les métriques Prometheus du relais (registre par
-	// défaut).
-	Metrics bool
 }
 
 // StartRelayService active le service de relais Circuit v2 sur t.
@@ -159,9 +160,5 @@ func StartRelayService(t *Transport, l RelayLimits) (*relay.Relay, error) {
 			res.Limit.Data = 1 << 62
 		}
 	}
-	opts := []relay.Option{relay.WithResources(res)}
-	if l.Metrics {
-		opts = append(opts, relay.WithMetricsTracer(relay.NewMetricsTracer()))
-	}
-	return relay.New(t.h, opts...)
+	return relay.New(t.h, relay.WithResources(res))
 }
