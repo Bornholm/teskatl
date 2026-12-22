@@ -203,7 +203,49 @@ func (s *Store) load() error {
 		}
 		s.files[info.ID] = e
 	}
+	s.sweep()
 	return nil
+}
+
+// sweep efface, à l'ouverture, ce qu'un arrêt brutal a pu laisser sans
+// description valable : contenus, fichiers partiels, descriptions
+// temporaires (« .json.tmp ») dont l'identifiant n'est pas connu, et toute
+// description temporaire. Seuls les noms du stockage (« f-… ») sont
+// regardés ; un fichier partiel d'un fichier vérifié, ou un contenu d'un
+// fichier qui n'est pas vérifié, sont effacés aussi.
+func (s *Store) sweep() {
+	names, err := os.ReadDir(s.opts.Dir)
+	if err != nil {
+		s.opts.Logger.Warn("balayage du stockage impossible", "err", err)
+		return
+	}
+	for _, d := range names {
+		name := d.Name()
+		if !strings.HasPrefix(name, "f-") || d.IsDir() {
+			continue
+		}
+		var keep bool
+		switch {
+		case strings.HasSuffix(name, ".json.tmp"):
+		case strings.HasSuffix(name, ".json"):
+			// Les descriptions illisibles sont laissées au diagnostic.
+			keep = true
+		case strings.HasSuffix(name, ".part"):
+			e, ok := s.files[strings.TrimSuffix(name, ".part")]
+			keep = ok && (e.info.State == proto.FileAnnounced || e.info.State == proto.FileInProgress)
+		default:
+			e, ok := s.files[name]
+			keep = ok && e.info.State == proto.FileVerified
+		}
+		if keep {
+			continue
+		}
+		if err := os.Remove(filepath.Join(s.opts.Dir, name)); err != nil {
+			s.opts.Logger.Warn("orphelin du stockage non effacé", "path", name, "err", err)
+		} else {
+			s.opts.Logger.Info("orphelin du stockage effacé", "path", name)
+		}
+	}
 }
 
 // save enregistre la description d'un fichier, sans Received : la taille du

@@ -399,3 +399,42 @@ func TestPlaceInInbox(t *testing.T) {
 		t.Fatalf("fichier créé hors du répertoire de travail : %v", entries)
 	}
 }
+
+// À l'ouverture, les contenus, fichiers partiels et descriptions
+// temporaires sans description valable sont effacés ; le reste demeure.
+func TestOpenSweepsOrphans(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "files")
+	s := open(t, Options{Dir: dir})
+	content := []byte("gardé")
+	info, err := s.Create("s1", proto.FileInfo{Name: "a.txt", Size: int64(len(content)), SHA256: sum(content)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.WriteAt(info.ID, 0, content); err != nil {
+		t.Fatal(err)
+	}
+	orphans := []string{"f-0000000000000001.part", "f-0000000000000002", "f-0000000000000003.json.tmp", info.ID + ".json.tmp"}
+	for _, n := range orphans {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Un fichier étranger au stockage n'est pas touché.
+	if err := os.WriteFile(filepath.Join(dir, "autre"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	again := open(t, Options{Dir: dir})
+	for _, n := range orphans {
+		if _, err := os.Stat(filepath.Join(dir, n)); !os.IsNotExist(err) {
+			t.Errorf("orphelin gardé : %s", n)
+		}
+	}
+	for _, n := range []string{info.ID, info.ID + ".json", "autre"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Errorf("fichier effacé à tort : %s", n)
+		}
+	}
+	if data, _, err := again.ReadAt(info.ID, 0, 0); err != nil || !bytes.Equal(data, content) {
+		t.Fatalf("fichier gardé illisible : %v", err)
+	}
+}
