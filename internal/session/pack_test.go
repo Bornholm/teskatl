@@ -200,3 +200,22 @@ func TestPurgeTotal(t *testing.T) {
 		t.Fatalf("petite session touchée : %+v", info)
 	}
 }
+
+// Une part nulle, quand les sessions sont plus nombreuses que les octets
+// permis, coupe au plus court ; elle ne lève pas la borne.
+func TestPurgeTotalTinyShare(t *testing.T) {
+	st := session.NewMemoryStore()
+	r := newReg(t, session.Options{Store: st, Retention: session.Retention{MaxTotal: 1}})
+	for i := range 2 {
+		a := &struct{ adapter }{}
+		o, err := r.Attach(helloStream(fmt.Sprint(i), ""), a)
+		must(t, err)
+		publishTurn(t, r, o.Info.ID, a, "t", 5)
+	}
+	r.Purge()
+	for _, info := range r.List() {
+		if n, _ := st.Size(info.ID); n != 0 {
+			t.Errorf("session %s : %d octets gardés", info.ID, n)
+		}
+	}
+}

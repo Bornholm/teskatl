@@ -203,10 +203,11 @@ func (r *Registry) purgeTotal() {
 		}
 		r.mu.Lock()
 		e, ok := r.sessions[j.info.ID]
-		var err error
-		if ok && !r.closed {
-			err = r.deleteSession(e)
+		if !ok || r.closed {
+			r.mu.Unlock()
+			continue
 		}
+		err := r.deleteSession(e)
 		r.mu.Unlock()
 		if err != nil {
 			r.opts.Logger.Error("effacement d'une session terminée impossible", "session", j.info.ID, "err", err)
@@ -217,7 +218,8 @@ func (r *Registry) purgeTotal() {
 	if total <= limit || len(others) == 0 {
 		return
 	}
-	share := limit / int64(len(others))
+	// Une part nulle voudrait dire sans borne.
+	share := max(limit/int64(len(others)), 1)
 	r.opts.Logger.Warn("journaux au-delà de la place totale : chacun est ramené à une part égale", "sessions", len(others), "share", share)
 	for _, j := range others {
 		if err := r.purgeSession(j.info.ID, share); err != nil {
