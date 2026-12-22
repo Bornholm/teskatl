@@ -15,7 +15,8 @@ La spécification est dans `SPEC.md`, le plan et l'état des phases dans `PLAN.m
 Il faut Go 1.27 ou plus récent. Node.js (essayé avec la version 26) sert aux tests de l'extension Pi.
 
 ```sh
-make build        # build/bin/teskatl
+make build        # build/bin/teskatl et build/bin/teskatl-relay
+make relay        # build/bin/teskatl-relay seul
 make test         # tests Go
 make adapter-pi   # vérification des types et tests de l'extension Pi
 make aar          # archive Android de la façade (SDK et NDK Android requis)
@@ -57,9 +58,30 @@ teskatl init --yes --name poste \
   --rendezvous /dns4/relais.example.org/udp/4002/quic-v1/p2p/12D3KooW...
 ```
 
-Sur le même réseau local, rien n'est nécessaire : la machine s'annonce par mDNS. Hors du réseau local, il faut un relais Circuit v2 et un serveur de rendez-vous. Un relais Tianguis (`tianguis-relay`) fait les deux. Le QR code d'appairage porte le relais et le rendez-vous. Le téléphone les garde, et la machine lui donne ses valeurs à jour à chaque connexion.
+Sur le même réseau local, rien n'est nécessaire : la machine s'annonce par mDNS. Hors du réseau local, il faut un relais Circuit v2 et un serveur de rendez-vous. `teskatl-relay` fait les deux (voir « Héberger un relais »). Un relais Tianguis 0.6.2 (`tianguis-relay`) convient aussi : les protocoles sont les mêmes. Le QR code d'appairage porte le relais et le rendez-vous. Le téléphone les garde, et la machine lui donne ses valeurs à jour à chaque connexion.
 
 La configuration est lue au démarrage du démon : `systemctl --user restart teskatl` après un changement.
+
+## Héberger un relais
+
+`teskatl-relay` sert de relais Circuit v2 et de serveur de rendez-vous. Il tourne sur un serveur joignable depuis Internet, avec une adresse publique.
+
+```sh
+make relay
+build/bin/teskatl-relay --data /var/lib/teskatl-relay --port 4002
+```
+
+Il écoute en QUIC et en TCP, IPv4 et IPv6, sur le port donné (`--listen` choisit d'autres adresses). Son identité est dans `identity.key`, sous le répertoire `--data` : elle est créée au premier lancement et garde la même adresse aux relances. Au démarrage, il affiche ses adresses complètes, terminées par `/p2p/<identité>`. On en donne une, la même, à `teskatl init --relay` et `--rendezvous`. On peut remplacer `/ip4/<IP>` par `/dns4/<nom>` :
+
+```sh
+teskatl init --yes \
+  --relay /dns4/relais.example.org/udp/4002/quic-v1/p2p/12D3KooW... \
+  --rendezvous /dns4/relais.example.org/udp/4002/quic-v1/p2p/12D3KooW...
+```
+
+Le pare-feu doit laisser passer le port en UDP (QUIC) et en TCP. Les réservations et les circuits sont bornés (`--max-reservations`, `--max-circuits`) ; un circuit n'a pas de limite de durée ni de volume, sinon une session serait coupée en route. `teskatl-relay -h` donne toutes les options. Pour un service système, voir l'en-tête de `deploy/systemd/teskatl-relay.service`.
+
+Pour remplacer un `tianguis-relay` sans changer l'adresse donnée aux machines, copier son `identity.key` dans le répertoire `--data` et garder le même port.
 
 ## Lancer Pi avec l'extension
 

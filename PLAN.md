@@ -85,7 +85,7 @@ Le modèle commun reprend les noms et les états d'ACP. Un agent qui parle ACP s
 | Hôte libp2p, relais, hole punching | `adapters/libp2p`, `transport` | Import direct, ces paquets sont publics |
 | Découverte mDNS et rendez-vous | `discovery`, `adapters/discovery` | Import direct |
 | Appairage par code court | `internal/pairing` | Paquet interne, voir la décision ouverte ci-dessous |
-| Relais | `cmd/tianguis-relay` | Le même binaire sert les deux projets |
+| Relais | `cmd/tianguis-relay` | Copie réduite dans `cmd/teskatl-relay` : relais Circuit v2 et rendez-vous seuls, mêmes protocoles ; un `tianguis-relay` 0.6.2 reste utilisable |
 | Build `.aar` | cible `aar` du `Makefile` | Copie de la cible, avec `-javapkg org.teskatl.core` |
 | Service Android | `EngineService.kt` | Copie adaptée |
 | Laboratoire réseau | `integration/networklab` | Réutilisé pour les tests de la phase 5 |
