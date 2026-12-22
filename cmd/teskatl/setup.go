@@ -1,0 +1,439 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	ma "github.com/multiformats/go-multiaddr"
+	manet "github.com/multiformats/go-multiaddr/net"
+
+	"github.com/bornholm/teskatl/internal/local"
+	"github.com/bornholm/teskatl/internal/p2p/libp2p"
+	"github.com/bornholm/teskatl/internal/store"
+	"github.com/bornholm/teskatl/proto"
+)
+
+// --- teskatl init -------------------------------------------------------------
+
+// runInit écrit le fichier de configuration du démon : nom de la machine,
+// relais, rendez-vous. Les options le remplissent ; sur un terminal, les
+// valeurs non données sont demandées, avec la valeur actuelle par défaut.
+func runInit(args []string) int {
+	fs, _ := newFlags("init", "")
+	statePath := fs.String("state", store.DefaultPath(), "fichier d'état du démon ; la configuration est à côté ($"+store.EnvState+" le remplace aussi)")
+	configPath := fs.String("config", "", "fichier de configuration à écrire (défaut : config.json à côté du fichier d'état)")
+	name := fs.String("name", "", "nom de la machine proposé aux appareils (défaut : nom d'hôte)")
+	var relays, rendezvous, listen listFlag
+	fs.Var(&relays, "relay", "relais Circuit v2, multiaddr terminée par /p2p/<id> (répétable ; \"none\" : aucun)")
+	fs.Var(&rendezvous, "rendezvous", "serveur de rendez-vous, multiaddr terminée par /p2p/<id> (répétable ; \"none\" : aucun)")
+	fs.Var(&listen, "listen", "adresse d'écoute libp2p (répétable ; défaut : QUIC et TCP, ports libres)")
+	noMDNS := fs.Bool("no-mdns", false, "ne pas annoncer la machine sur le réseau local")
+	yes := fs.Bool("yes", false, "ne rien demander : garder les valeurs actuelles pour ce qui n'est pas donné")
+	if code, stop := parse(fs, args); stop {
+		return code
+	}
+	path := *configPath
+	if path == "" {
+		path = defaultConfigPath(*statePath)
+	}
+	cfg, err := loadConfig(path, false)
+	if err != nil {
+		return fail(err)
+	}
+	ask := !*yes && isTerminal(os.Stdin)
+	in := bufio.NewReader(os.Stdin)
+	host, _ := os.Hostname()
+
+	switch {
+	case *name != "":
+		cfg.Name = strings.TrimSpace(*name)
+	case ask:
+		def := cfg.Name
+		if def == "" {
+			def = host
+		}
+		cfg.Name = prompt(in, "Nom de la machine, vu des téléphones", def)
+		if cfg.Name == host {
+			cfg.Name = ""
+		}
+	}
+	if relays.set {
+		cfg.Relays = noneList(relays.values)
+	} else if ask {
+		cfg.Relays = splitAddrs(prompt(in, "Relais (multiaddrs terminées par /p2p/<id>, séparées par des virgules ; \"none\" : aucun)", strings.Join(cfg.Relays, ",")))
+	}
+	if rendezvous.set {
+		cfg.Rendezvous = noneList(rendezvous.values)
+	} else if ask {
+		def := strings.Join(cfg.Rendezvous, ",")
+		if def == "" && len(cfg.Relays) > 0 {
+			// Un relais Tianguis sert aussi de rendez-vous.
+			def = strings.Join(cfg.Relays, ",")
+		}
+		cfg.Rendezvous = splitAddrs(prompt(in, "Rendez-vous (mêmes formes ; \"none\" : aucun)", def))
+	}
+	if listen.set {
+		cfg.Listen = listen.values
+	}
+	if *noMDNS {
+		f := false
+		cfg.MDNS = &f
+	}
+	for _, list := range []struct {
+		what  string
+		addrs []string
+	}{{"relais", cfg.Relays}, {"rendez-vous", cfg.Rendezvous}} {
+		if _, err := libp2p.PeerInfos(list.addrs); err != nil {
+			fmt.Fprintf(os.Stderr, "teskatl : %s : %v (attendu : multiaddr terminée par /p2p/<id>)\n", list.what, err)
+			return exitUsage
+		}
+	}
+	if err := writeConfig(path, cfg); err != nil {
+		return fail(err)
+	}
+	fmt.Printf("Configuration écrite : %s\n", path)
+	printConfig(os.Stdout, cfg, host)
+	fmt.Println()
+	fmt.Println("Le démon la lit à son démarrage. Pour l'appliquer :")
+	fmt.Println("  systemctl --user restart teskatl   (service systemd)")
+	fmt.Println("  ou arrêter puis relancer teskatl daemon")
+	fmt.Println("Puis vérifier : teskatl doctor")
+	return exitOK
+}
+
+// printConfig résume une configuration.
+func printConfig(w io.Writer, cfg daemonConfig, host string) {
+	name := cfg.Name
+	if name == "" {
+		name = host + " (nom d'hôte)"
+	}
+	fmt.Fprintf(w, "  nom         : %s\n", name)
+	fmt.Fprintf(w, "  relais      : %s\n", listOrNone(cfg.Relays))
+	fmt.Fprintf(w, "  rendez-vous : %s\n", listOrNone(cfg.Rendezvous))
+	if len(cfg.Listen) > 0 {
+		fmt.Fprintf(w, "  écoute      : %s\n", strings.Join(cfg.Listen, ", "))
+	}
+	if cfg.MDNS != nil && !*cfg.MDNS {
+		fmt.Fprintln(w, "  mDNS        : désactivé")
+	}
+}
+
+func listOrNone(l []string) string {
+	if len(l) == 0 {
+		return "aucun"
+	}
+	return strings.Join(l, ", ")
+}
+
+// writeConfig écrit la configuration, lisible du seul utilisateur, par
+// renommage : un démon qui démarre ne lit jamais un fichier à moitié écrit.
+func writeConfig(path string, cfg daemonConfig) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// prompt pose une question ; une réponse vide garde def.
+func prompt(in *bufio.Reader, question, def string) string {
+	if def != "" {
+		fmt.Printf("%s [%s] : ", question, def)
+	} else {
+		fmt.Printf("%s : ", question)
+	}
+	line, _ := in.ReadString('\n')
+	if line = strings.TrimSpace(line); line == "" {
+		return def
+	}
+	return line
+}
+
+func splitAddrs(s string) []string {
+	var out []string
+	for _, a := range strings.Split(s, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			out = append(out, a)
+		}
+	}
+	return noneList(out)
+}
+
+// noneList rend une liste vide pour « none ».
+func noneList(l []string) []string {
+	if len(l) == 1 && strings.EqualFold(l[0], "none") {
+		return nil
+	}
+	return l
+}
+
+// --- teskatl doctor -----------------------------------------------------------
+
+// checkup accumule les constats d'un diagnostic.
+type checkup struct {
+	w        io.Writer
+	problems int
+	warnings int
+}
+
+func (c *checkup) line(tag, fix, format string, a ...any) {
+	fmt.Fprintf(c.w, "  %-9s "+format+"\n", append([]any{tag}, a...)...)
+	if fix != "" {
+		fmt.Fprintf(c.w, "  %-9s → %s\n", "", fix)
+	}
+}
+
+func (c *checkup) ok(format string, a ...any)   { c.line("ok", "", format, a...) }
+func (c *checkup) info(format string, a ...any) { c.line("info", "", format, a...) }
+
+// warn signale ce qui marche mais limite l'usage ; fix dit quoi faire.
+func (c *checkup) warn(fix, format string, a ...any) {
+	c.warnings++
+	c.line("attention", fix, format, a...)
+}
+
+// fail signale ce qui empêche l'usage.
+func (c *checkup) fail(fix, format string, a ...any) {
+	c.problems++
+	c.line("ÉCHEC", fix, format, a...)
+}
+
+// runDoctor vérifie l'installation : configuration, démon, accès distant,
+// relais, rendez-vous et appareils, et dit en clair ce qui ne va pas. Il
+// rend 1 s'il trouve un problème bloquant.
+func runDoctor(args []string) int {
+	fs, socket := newFlags("doctor", "")
+	statePath := fs.String("state", store.DefaultPath(), "fichier d'état attendu ($"+store.EnvState+" le remplace aussi)")
+	configPath := fs.String("config", "", "fichier de configuration attendu (défaut : config.json à côté du fichier d'état)")
+	if code, stop := parse(fs, args); stop {
+		return code
+	}
+	c := &checkup{w: os.Stdout}
+	doctor(c, *socket, *statePath, *configPath)
+	fmt.Println()
+	switch {
+	case c.problems > 0:
+		fmt.Printf("%d problème(s), %d avertissement(s).\n", c.problems, c.warnings)
+		return exitFailure
+	case c.warnings > 0:
+		fmt.Printf("Utilisable, %d avertissement(s).\n", c.warnings)
+	default:
+		fmt.Println("Tout est en ordre.")
+	}
+	return exitOK
+}
+
+func doctor(c *checkup, socket, statePath, configPath string) {
+	fmt.Fprintf(c.w, "teskatl %s\n\nConfiguration\n", version)
+	if configPath == "" {
+		configPath = defaultConfigPath(statePath)
+	}
+	cfg, err := loadConfig(configPath, false)
+	switch {
+	case err != nil:
+		c.fail("corriger le fichier, ou le réécrire avec teskatl init", "configuration illisible : %v", err)
+	case fileExists(configPath):
+		c.ok("configuration : %s", configPath)
+	default:
+		c.info("pas de fichier de configuration (%s) : valeurs par défaut, ni relais ni rendez-vous", configPath)
+	}
+	for _, l := range []struct {
+		what  string
+		addrs []string
+	}{{"relais", cfg.Relays}, {"rendez-vous", cfg.Rendezvous}} {
+		if _, err := libp2p.PeerInfos(l.addrs); err != nil {
+			c.fail("corriger avec teskatl init", "%s mal formé : %v", l.what, err)
+		}
+	}
+
+	fmt.Fprintln(c.w, "\nDémon")
+	cl, err := dial(socket)
+	if err != nil {
+		fix := "démarrer le démon : teskatl daemon"
+		if fileExists(userUnitPath()) {
+			fix = "démarrer le service : systemctl --user start teskatl ; journal : journalctl --user -u teskatl"
+		} else {
+			fix += ", ou l'installer en service : make install install-service"
+		}
+		c.fail(fix, "démon injoignable sur %s : %v", socket, err)
+		if fileExists(local.LockPath(socket)) {
+			c.info("verrou présent : %s (un démon a tourné, ou tourne sans répondre)", local.LockPath(socket))
+		}
+		return
+	}
+	defer cl.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, err := cl.Status(ctx)
+	if err != nil {
+		c.fail("redémarrer le démon", "le démon ne répond pas à get_status : %v", err)
+		return
+	}
+	c.ok("démon en marche : pid %d, version %s, démarré %s", st.PID, st.Version, since(st.StartedAt))
+	c.ok("socket : %s", st.Socket)
+	if st.Version != version {
+		c.warn("réinstaller l'un ou l'autre, puis redémarrer le démon", "version du démon (%s) différente de celle de cette commande (%s)", st.Version, version)
+	}
+	if st.State != "" {
+		if abs(st.State) != abs(statePath) {
+			c.warn("lancer les commandes et le démon avec le même $"+store.EnvState+" ou --state", "le démon utilise l'état %s, cette commande attend %s", st.State, statePath)
+		} else {
+			c.ok("état : %s", st.State)
+		}
+	}
+	if st.Config != "" && abs(st.Config) != abs(configPath) {
+		c.warn("passer le même --config au démon et à teskatl init", "le démon lit la configuration %s, cette commande %s", st.Config, configPath)
+	}
+	c.info("sessions : %d, dont %d non terminées ; %d adaptateurs connectés", st.Sessions, st.ActiveSessions, st.Adapters)
+
+	fmt.Fprintln(c.w, "\nAccès distant")
+	r := st.Remote
+	if r == nil {
+		c.warn("lancer le démon sans --no-remote pour appairer un téléphone", "accès distant désactivé")
+		return
+	}
+	if r.Error != "" {
+		c.fail("voir le journal du démon ; vérifier les adresses d'écoute (teskatl init --listen)", "accès distant indisponible : %s", r.Error)
+		return
+	}
+	c.ok("machine %q, identité %s", r.Name, r.PeerID)
+	if len(r.Listen) == 0 {
+		c.fail("vérifier les adresses d'écoute (teskatl init --listen)", "aucune adresse d'écoute")
+	} else {
+		c.ok("écoute : %s", strings.Join(r.Listen, ", "))
+	}
+	if cfg.Name != "" && cfg.Name != r.Name {
+		c.warn("redémarrer le démon pour appliquer la configuration", "nom configuré %q, nom utilisé %q", cfg.Name, r.Name)
+	}
+	if !sameList(cfg.Relays, relayAddrs(r.Relays)) || !sameList(cfg.Rendezvous, r.Rendezvous) {
+		c.warn("redémarrer le démon pour appliquer la configuration", "relais ou rendez-vous configurés différents de ceux du démon")
+	}
+	circuits, public := 0, 0
+	for _, a := range r.Addrs {
+		switch {
+		case strings.Contains(a, "/p2p-circuit"):
+			circuits++
+		case isPublic(a):
+			public++
+		}
+	}
+	switch {
+	case circuits > 0:
+		c.ok("joignable hors du réseau local par %d circuit(s) de relais", circuits)
+	case public > 0:
+		c.ok("adresse publique annoncée : joignable hors du réseau local si le pare-feu l'autorise")
+	case len(r.Relays) == 0:
+		c.warn("configurer un relais et un rendez-vous : teskatl init --relay <multiaddr> --rendezvous <multiaddr>", "joignable seulement sur le réseau local : ni relais ni adresse publique")
+	default:
+		c.warn("attendre la réservation, ou vérifier le relais ci-dessous", "aucun circuit de relais annoncé pour l'instant")
+	}
+	for _, rs := range r.Relays {
+		switch {
+		case rs.Reserved:
+			c.ok("relais %s : circuit réservé", rs.Addr)
+		case rs.Connected:
+			c.warn("le relais refuse peut-être les réservations (limites, liste d'accès) ; voir son journal", "relais %s : connecté, sans réservation", rs.Addr)
+		default:
+			c.fail("vérifier l'adresse, le réseau et que le relais tourne", "relais %s : injoignable", rs.Addr)
+		}
+	}
+	if len(r.Rendezvous) == 0 && len(r.Relays) > 0 {
+		c.warn("ajouter un rendez-vous (teskatl init --rendezvous), sinon un téléphone hors du réseau local ne retrouve pas une machine qui change d'adresse", "aucun rendez-vous")
+	}
+	for _, rs := range r.RendezvousStatus {
+		switch {
+		case rs.At == nil:
+			c.info("rendez-vous %s : inscription en cours", rs.Addr)
+		case rs.Registered:
+			c.ok("rendez-vous %s : inscrite %s", rs.Addr, since(*rs.At))
+		default:
+			c.fail("vérifier l'adresse, le réseau et que le serveur tourne", "rendez-vous %s : %s", rs.Addr, rs.Error)
+		}
+	}
+
+	fmt.Fprintln(c.w, "\nAppareils")
+	m, err := cl.Request(ctx, func(id string) proto.Message { return &proto.ListDevices{ID: id} })
+	if err != nil {
+		c.fail("", "liste des appareils illisible : %v", err)
+		return
+	}
+	active := 0
+	for _, d := range m.(*proto.Devices).Devices {
+		if d.RevokedAt != nil {
+			continue
+		}
+		active++
+		seen := "jamais connecté"
+		if d.Connected {
+			seen = "connecté (" + d.Path + ")"
+		} else if d.LastSeen != nil {
+			seen = "vu " + since(*d.LastSeen)
+		}
+		c.ok("%s : %s", d.Name, seen)
+	}
+	if active == 0 {
+		c.info("aucun appareil appairé : teskatl pair, puis scanner le QR code avec le téléphone")
+	}
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+func abs(p string) string {
+	if a, err := filepath.Abs(p); err == nil {
+		return filepath.Clean(a)
+	}
+	return p
+}
+
+// userUnitPath rend le chemin de l'unité systemd utilisateur.
+func userUnitPath() string {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "systemd", "user", "teskatl.service")
+}
+
+func relayAddrs(l []proto.RelayStatus) []string {
+	out := make([]string, 0, len(l))
+	for _, r := range l {
+		out = append(out, r.Addr)
+	}
+	return out
+}
+
+func sameList(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// isPublic dit si une multiaddr porte une IP publique.
+func isPublic(a string) bool {
+	m, err := ma.NewMultiaddr(a)
+	return err == nil && manet.IsPublicAddr(m)
+}

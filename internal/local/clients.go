@@ -133,6 +133,7 @@ func (s *Server) status(id string, version int) *proto.Status {
 		ID: id, Version: s.opts.Version, ProtocolVersion: version, PID: os.Getpid(),
 		Socket: s.opts.Path, StartedAt: s.startedAt, Sessions: n, ActiveSessions: active,
 		Adapters: adapters, Clients: int(s.clients.Load()),
+		State: s.opts.StatePath, Config: s.opts.ConfigPath,
 	}
 	if s.opts.Admin != nil {
 		st.Remote = s.opts.Admin.RemoteStatus()

@@ -241,16 +241,20 @@ type GetStatus struct {
 
 // Status décrit l'état du démon.
 type Status struct {
-	ID              string    `json:"id"`
-	Version         string    `json:"version"`
-	ProtocolVersion int       `json:"protocol_version"`
-	PID             int       `json:"pid"`
-	Socket          string    `json:"socket"`
-	StartedAt       time.Time `json:"started_at"`
-	Sessions        int       `json:"sessions"`
-	ActiveSessions  int       `json:"active_sessions"`
-	Adapters        int       `json:"adapters"`
-	Clients         int       `json:"clients"`
+	ID              string `json:"id"`
+	Version         string `json:"version"`
+	ProtocolVersion int    `json:"protocol_version"`
+	PID             int    `json:"pid"`
+	Socket          string `json:"socket"`
+	// State et Config : fichiers d'état et de configuration du démon ;
+	// absents pour un client distant.
+	State          string    `json:"state,omitempty"`
+	Config         string    `json:"config,omitempty"`
+	StartedAt      time.Time `json:"started_at"`
+	Sessions       int       `json:"sessions"`
+	ActiveSessions int       `json:"active_sessions"`
+	Adapters       int       `json:"adapters"`
+	Clients        int       `json:"clients"`
 	// Remote décrit l'accès distant ; absent pour un client distant.
 	Remote *RemoteStatus `json:"remote,omitempty"`
 	// Reach : comment joindre la machine, pour un appareil appairé
