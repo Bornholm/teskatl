@@ -188,10 +188,16 @@ func (ml *machineLink) setSessions(list []sessionView) {
 	ml.sessions, ml.sessionsJSON = list, js
 	var ended []string
 	for sid, turn := range ml.interrupting {
+		// Session absente de la liste ou disparue : l'interruption est
+		// close elle aussi.
+		over := true
 		for _, s := range list {
-			if s.ID == sid && (s.State != proto.StateRunning && s.State != proto.StateAwaitingApproval || s.TurnID != "" && s.TurnID != turn) {
-				ended = append(ended, sid)
+			if s.ID == sid && !s.Gone {
+				over = s.State != proto.StateRunning && s.State != proto.StateAwaitingApproval || s.TurnID != "" && s.TurnID != turn
 			}
+		}
+		if over {
+			ended = append(ended, sid)
 		}
 	}
 	for _, sid := range ended {

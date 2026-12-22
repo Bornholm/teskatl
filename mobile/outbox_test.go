@@ -133,3 +133,20 @@ func TestTransferStalledOfflineFails(t *testing.T) {
 		t.Fatalf("relance : %+v", v)
 	}
 }
+
+// Une interruption en attente sur une session qui disparaît de la liste
+// est close : l'interface ne garde pas un tour « en cours
+// d'interruption ».
+func TestInterruptingClearedWhenSessionGone(t *testing.T) {
+	rec := newRecorder()
+	c := openCore(t, t.TempDir(), rec)
+	ml := &machineLink{c: c, id: "m", follows: map[string]*follow{}, interrupting: map[string]string{"s1": "t1", "s2": "t2"}}
+	ml.setSessions([]sessionView{{MachineID: "m", SessionInfo: proto.SessionInfo{ID: "s2", State: proto.StateRunning, TurnID: "t2"}}})
+	rec.wait(t, "fin de l'interruption", func() bool {
+		turn, ok := rec.interrupting["m/s1"]
+		return ok && turn == ""
+	})
+	if got := ml.interruptingTurn("s2"); got != "t2" {
+		t.Fatalf("interruption de la session présente perdue : %q", got)
+	}
+}
