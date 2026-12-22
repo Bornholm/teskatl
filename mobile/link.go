@@ -422,11 +422,18 @@ func (sub *followSub) OnSubscribed(info proto.SessionInfo, gap bool) {
 	}
 	sub.cursor = to
 	sub.mu.Unlock()
-	fo.ml.c.wr.push(pendingEvent{machine: fo.ml.id, session: fo.session, sub: sub, ev: storedEvent{
+	// Le marqueur est écrit tout de suite, sans abonnement associé : un
+	// arrêt de l'abonnement juste après ne l'efface pas (le writer laisse
+	// tomber les événements d'un abonnement arrêté), et l'historique ne
+	// garde jamais un trou sans marqueur. Il y en a au plus un par
+	// abonnement. Les événements déjà en file passent avant lui.
+	c := fo.ml.c
+	c.wr.push(pendingEvent{machine: fo.ml.id, session: fo.session, ev: storedEvent{
 		Seq: to, Time: time.Now().UTC(),
 		Event: proto.Event{Kind: proto.EventHistoryGap, Missing: int(to - from + 1)},
 		Gap:   &gapView{FromSeq: from, ToSeq: to},
 	}})
+	c.wr.flush(c)
 }
 
 // OnRecord reçoit un événement, dans l'ordre, sans doublon.

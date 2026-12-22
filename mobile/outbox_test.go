@@ -184,3 +184,18 @@ func TestCloseWaitsForCallback(t *testing.T) {
 		t.Fatalf("rappel fini à %v, Close rendu à %v", l.last, returned)
 	}
 }
+
+// Le marqueur de trou est écrit tout de suite : un abonnement arrêté juste
+// après ne le perd pas.
+func TestGapMarkerSurvivesStop(t *testing.T) {
+	c := openCore(t, t.TempDir(), newRecorder())
+	ml := &machineLink{c: c, id: "m", follows: map[string]*follow{}, interrupting: map[string]string{}}
+	fo := &follow{ml: ml, session: "s"}
+	sub := &followSub{fo: fo, cursor: 3}
+	sub.OnSubscribed(proto.SessionInfo{ID: "s", FirstSeq: 10, LastSeq: 12}, true)
+	sub.stop()
+	c.wr.flush(c)
+	if seq, err := c.st.lastSeq("m", "s"); err != nil || seq != 9 {
+		t.Fatalf("marqueur de trou perdu : dernier numéro %d, %v", seq, err)
+	}
+}
