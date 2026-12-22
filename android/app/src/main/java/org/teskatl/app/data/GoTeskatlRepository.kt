@@ -1103,7 +1103,7 @@ class GoTeskatlRepository(
 
     override suspend fun resolveRelay(address: String): RelayAddress =
         call { decode(it.resolveRelay(address), WireRelay.serializer()).toRelay() }
-            .getOrElse { RelayAddress(address, site = false, failure = failureOf(it)) }
+            .getOrElse { RelayAddress(address, site = !address.trim().startsWith("/"), failure = failureOf(it), checked = false) }
 
     override suspend fun relays(): List<RelayAddress> =
         call { decode(it.relays(), ListSerializer(WireRelay.serializer())).map { r -> r.toRelay() } }

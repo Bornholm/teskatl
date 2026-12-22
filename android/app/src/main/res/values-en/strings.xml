@@ -664,5 +664,6 @@
     <string name="relays_remove_one">Remove %1$s</string>
     <string name="relays_remove_title">Remove this relay?</string>
     <string name="relays_remove_body">Machines already paired keep the relays they gave.</string>
+    <string name="relays_unchecked">Not checked yet. The app will do it as soon as it is ready.</string>
     <string name="relays_ignored">This address is ignored. Remove it or replace it.</string>
 </resources>

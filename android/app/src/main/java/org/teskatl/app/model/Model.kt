@@ -677,6 +677,9 @@ data class RelayAddress(
     val fetchedAt: Instant? = null,
     val checkedAt: Instant? = null,
     val failure: Failure? = null,
+    // Faux si le cœur n'a pas pu la regarder : [failure] dit pourquoi, et
+    // [site] n'est que l'apparence de l'adresse.
+    val checked: Boolean = true,
 ) {
     val malformed get() = (failure as? Failure.Known)?.kind == FailureCode.RELAY_BAD_ADDRESS
 }

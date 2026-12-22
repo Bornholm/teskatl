@@ -1002,6 +1002,18 @@ class GoRepositoryTest {
         assertTrue(again.core.calls.none { it.startsWith("setRelays") })
     }
 
+    // Cœur indisponible : l'adresse n'est pas vérifiée, et rien n'est affirmé
+    // sur elle.
+    @Test
+    fun relayIsUncheckedWithoutTheCore() = runTest(dispatcher) {
+        val s = setup(fail = true)
+        val r = s.repo.resolveRelay("relay.example.org")
+        assertFalse(r.checked)
+        assertTrue(r.site)
+        assertFalse(r.malformed)
+        assertFalse(s.repo.resolveRelay("/ip4/203.0.113.5/tcp/4001/p2p/12D3KooWrel").site)
+    }
+
     @Test
     fun relayAddressSaysWhatItGives() = runTest(dispatcher) {
         fun golden(name: String) = javaClass.classLoader!!.getResource("facade/$name")!!.readText()

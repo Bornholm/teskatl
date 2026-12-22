@@ -674,5 +674,6 @@
     <string name="relays_remove_one">Retirer %1$s</string>
     <string name="relays_remove_title">Retirer ce relais ?</string>
     <string name="relays_remove_body">Les machines déjà appairées gardent les relais qu\'elles ont donnés.</string>
+    <string name="relays_unchecked">Pas encore vérifiée. L\'application le fera dès qu\'elle sera prête.</string>
     <string name="relays_ignored">Cette adresse est ignorée. Retirez-la ou remplacez-la.</string>
 </resources>

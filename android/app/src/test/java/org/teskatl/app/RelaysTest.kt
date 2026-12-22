@@ -21,6 +21,7 @@ import org.junit.Before
 import org.junit.Test
 import org.teskatl.app.data.FakeTeskatlRepository
 import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.model.CoreHealth
 import org.teskatl.app.model.Failure
 import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.RelayAddress
@@ -46,8 +47,12 @@ class RelaysTest {
         var known = emptyList<RelayAddress>()
         var answer = found
         var gate: CompletableDeferred<Unit>? = null
-        val asked = mutableListOf<String>()
+        val health = MutableStateFlow<CoreHealth>(CoreHealth.Ready)
+        override val coreHealth = health
         var saving: CompletableDeferred<Unit>? = null
+        var running = 0
+        var most = 0
+        val asked = mutableListOf<String>()
         override suspend fun updateSettings(transform: (Settings) -> Settings) {
             saving?.await()
             settings.update(transform)
@@ -55,8 +60,11 @@ class RelaysTest {
         override suspend fun relays() = known
         override suspend fun resolveRelay(address: String): RelayAddress {
             asked += address
+            if (health.value != CoreHealth.Ready) return RelayAddress(address, site = true, failure = Failure.Known(FailureCode.CLOSED), checked = false)
             val a = answer
+            most = maxOf(most, ++running)
             gate?.await()
+            running--
             return a
         }
     }
@@ -155,6 +163,49 @@ class RelaysTest {
         vm.remove(site)
         settle()
         assertEquals(listOf(direct) to listOf(old), r.settings.value.relays to r.settings.value.rendezvous)
+    }
+
+    // Cœur indisponible : l'adresse peut être ajoutée quand même, et tout est
+    // vérifié dès qu'il est prêt.
+    @Test
+    fun uncheckedAddressesAreCheckedOnceTheCoreIsReady() = runTest(main) {
+        val r = repo()
+        r.health.value = CoreHealth.Unavailable(1, t0)
+        r.settings.value = Settings(rendezvous = listOf(site), relays = listOf(site))
+        val vm = RelaysViewModel(r)
+        settle()
+        assertFalse(vm.state.value.rows.single().info!!.checked)
+        vm.edit("autre.example.org")
+        vm.add()
+        settle()
+        assertTrue(vm.state.value.canAddAnyway)
+        vm.addAnyway()
+        settle()
+        assertEquals(listOf(site, "autre.example.org"), r.settings.value.relays)
+
+        r.answer = found.copy(address = "https://autre.example.org")
+        r.health.value = CoreHealth.Ready
+        settle()
+        assertTrue(vm.state.value.rows.all { it.info!!.checked && !it.checking })
+        // Gardée sans vérification, l'adresse prend sa forme canonique.
+        assertEquals("https://autre.example.org", r.settings.value.relays.last())
+        assertEquals(r.settings.value.relays, r.settings.value.rendezvous)
+    }
+
+    // Une saisie restée en attente est vérifiée, puis ajoutée.
+    @Test
+    fun uncheckedInputIsTakenUpOnceTheCoreIsReady() = runTest(main) {
+        val r = repo()
+        r.health.value = CoreHealth.Unavailable(1, t0)
+        val vm = RelaysViewModel(r)
+        vm.edit(site)
+        vm.add()
+        settle()
+        assertFalse(vm.state.value.refused!!.checked)
+        r.health.value = CoreHealth.Ready
+        settle()
+        assertEquals(listOf(site), r.settings.value.relays)
+        assertEquals("", vm.state.value.input)
     }
 
     @Test

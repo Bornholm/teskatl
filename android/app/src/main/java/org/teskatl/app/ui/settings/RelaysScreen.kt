@@ -39,12 +39,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.teskatl.app.R
 import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.model.CoreHealth
 import org.teskatl.app.model.RelayAddress
 import org.teskatl.app.model.Settings
 import org.teskatl.app.ui.BtnKind
@@ -82,7 +86,7 @@ data class RelaysUiState(
 
     // Un site qui ne répond pas maintenant peut répondre plus tard : le cœur
     // le relit. Une adresse mal formée ne servira jamais.
-    val canAddAnyway get() = !adding && refused != null && refused.site && !refused.malformed
+    val canAddAnyway get() = !adding && refused != null && (refused.site || !refused.checked) && !refused.malformed
 }
 
 val Settings.relayAddresses get() = (relays + rendezvous).distinct()
@@ -99,25 +103,31 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
     private val local = MutableStateFlow(Local())
     private var adding: Job? = null
 
-    val state: StateFlow<RelaysUiState> = combine(repo.settings, local) { s, l ->
+    val state: StateFlow<RelaysUiState> = combine(repo.settings, local, repo.coreHealth) { s, l, health ->
         RelaysUiState(
-            s.relayAddresses.map { RelayRow(it, it in s.relays, it in s.rendezvous, l.infos[it], it in l.checking) },
+            s.relayAddresses.map { RelayRow(it, it in s.relays, it in s.rendezvous, l.infos[it] ?: if (health == CoreHealth.Ready) null else unchecked(it), it in l.checking) },
             l.input, l.adding, l.refused, true,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, RelaysUiState())
 
     init {
-        // La dernière réponse connue d'abord ; ce que le cœur n'a pas encore
-        // lu, ou ne connaît pas, est lu maintenant.
+        // Chaque fois que le cœur est prêt : la dernière réponse connue
+        // d'abord ; ce qu'il n'a pas encore lu, ou ne connaît pas, est lu
+        // maintenant, comme une saisie restée sans vérification.
         viewModelScope.launch {
-            val known = repo.relays().associateBy { it.address }
-            local.update { it.copy(infos = known + it.infos) }
-            repo.settings.first().relayAddresses.forEach { a ->
-                val r = known[a]
-                if (r == null || r.site && r.fetchedAt == null && r.failure == null) check(a)
+            repo.coreHealth.map { it == CoreHealth.Ready }.distinctUntilChanged().filter { it }.collect {
+                val known = repo.relays().associateBy { it.address }
+                local.update { l -> l.copy(infos = known + l.infos.filterValues { it.checked }) }
+                repo.settings.first().relayAddresses.forEach { a ->
+                    val r = local.value.infos[a]
+                    if (r == null || r.site && r.fetchedAt == null && r.failure == null) check(a)
+                }
+                if (local.value.refused?.checked == false) add()
             }
         }
     }
+
+    private fun unchecked(a: String) = RelayAddress(a, site = !a.startsWith("/"), checked = false)
 
     // Une saisie modifiée rend sans objet la lecture de la précédente.
     fun edit(value: String) {
@@ -142,8 +152,11 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
     }
 
     private suspend fun save(r: RelayAddress) {
+        // D'abord ce qu'elle a donné : une saisie reprise pendant l'écriture
+        // ne laisse pas une ligne sans état.
+        local.update { it.copy(infos = it.infos + (r.address to r)) }
         repo.updateSettings { it.copy(relays = (it.relays + r.address).distinct(), rendezvous = (it.rendezvous + r.address).distinct()) }
-        local.update { it.copy(input = "", adding = false, refused = null, infos = it.infos + (r.address to r)) }
+        local.update { it.copy(input = "", adding = false, refused = null) }
     }
 
     fun check(address: String) {
@@ -151,7 +164,13 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
         local.update { it.copy(checking = it.checking + address) }
         viewModelScope.launch {
             val r = repo.resolveRelay(address)
-            local.update { it.copy(checking = it.checking - address, infos = it.infos + (address to r)) }
+            // Ajoutée sans vérification, elle prend la forme que le cœur garde.
+            val kept = if (r.checked && !r.malformed) r.address else address
+            local.update { it.copy(checking = it.checking - address, infos = it.infos + (kept to r)) }
+            if (kept != address) repo.updateSettings { s ->
+                fun List<String>.renamed() = map { if (it == address) kept else it }.distinct()
+                s.copy(relays = s.relays.renamed(), rendezvous = s.rendezvous.renamed())
+            }
         }
     }
 
@@ -190,11 +209,12 @@ fun RelaysScreen(state: RelaysUiState, onBack: () -> Unit, actions: RelaysAction
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LabeledField(
                     stringResource(R.string.relays_address), state.input, actions.edit, onDone = actions.add,
-                    error = state.refused != null,
+                    error = state.refused?.checked == true,
                     keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                 )
                 when {
                     state.adding -> Status(TkIcons.Clock, stringResource(R.string.relays_checking), c.onSurfaceVariant)
+                    state.refused?.checked == false -> Status(TkIcons.Clock, stringResource(R.string.relays_unchecked), c.attention)
                     state.refused != null -> Status(TkIcons.Warning, state.refused.failure?.let { failureText(it) }.orEmpty(), c.error)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -246,6 +266,7 @@ private fun Relay(row: RelayRow, actions: RelaysActions, onRemove: () -> Unit) {
             when {
                 row.checking -> Status(TkIcons.Clock, stringResource(R.string.relays_checking), c.onSurfaceVariant)
                 info == null -> Unit
+                !info.checked -> Status(TkIcons.Clock, stringResource(R.string.relays_unchecked), c.attention)
                 failure != null -> {
                     val kept = info.fetchedAt != null
                     Status(TkIcons.Warning, failureText(failure), if (kept) c.attention else c.error)
@@ -264,7 +285,7 @@ private fun Relay(row: RelayRow, actions: RelaysActions, onRemove: () -> Unit) {
                 )
             }
         }
-        if (info?.site == true && info.failure != null && !row.checking) {
+        if (info != null && !row.checking && (!info.checked || info.site && info.failure != null)) {
             IconBtn(TkIcons.Retry, stringResource(R.string.relays_check, row.address), { actions.check(row.address) }, tint = c.onSurfaceVariant)
         }
         IconBtn(TkIcons.Trash, stringResource(R.string.relays_remove_one, row.address), onRemove, tint = c.onSurfaceVariant)
