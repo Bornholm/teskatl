@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -32,6 +33,7 @@ import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.Failure
 import org.teskatl.app.model.FailureCode
+import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.NetworkState
 import org.teskatl.app.model.PairingInput
@@ -49,8 +51,19 @@ private fun machineJson(state: String = "direct", name: String = "Bureau") =
 private fun record(seq: Long, kind: String = "turn_started", extra: String = "\"turn_id\":\"t$seq\"") =
     """{"machine_id":"$M","session_id":"s1","seq":$seq,"time":"2026-12-21T09:30:00Z","event":{"kind":"$kind",$extra}}"""
 
-private fun command(id: String, state: String = "queued", deleted: Boolean = false, order: Long = 1) =
-    """{"id":"$id","machine_id":"$M","session_id":"s1","text":"bonjour","delivery":"standard","state":"$state","created_at":"2026-12-21T09:30:00Z","order":$order${if (deleted) ",\"deleted\":true" else ""}}"""
+private fun command(id: String, state: String = "queued", deleted: Boolean = false, order: Long = 1, attachments: String = "[]") =
+    """{"id":"$id","machine_id":"$M","session_id":"s1","text":"bonjour","delivery":"standard","state":"$state","created_at":"2026-12-21T09:30:00Z","order":$order,"attachments":$attachments${if (deleted) ",\"deleted\":true" else ""}}"""
+
+private fun opt(name: String, v: Any?) = if (v == null) "" else if (v is String) ",\"$name\":\"$v\"" else ",\"$name\":$v"
+
+fun transferJson(
+    id: String, direction: String = "to_agent", state: String = "queued", size: Long = 10, transferred: Long = 0,
+    source: String? = null, local: String? = null, fileId: String? = null, failure: String? = null, deleted: Boolean = false,
+    name: String = "a.txt",
+) = """{"id":"$id","machine_id":"$M","session_id":"s1","direction":"$direction","name":"$name","size":$size,"state":"$state","transferred":$transferred""" +
+    opt("source_path", source) + opt("local_path", local) + opt("file_id", fileId) +
+    (if (failure != null) ",\"failure\":{\"code\":\"$failure\"}" else "") + (if (deleted) ",\"deleted\":true" else "") +
+    ",\"created_at\":\"2026-12-21T09:30:00Z\"}"
 
 // Cœur simulé : réponses JSON du schéma, appels enregistrés.
 class FakeCore : CoreApi {
@@ -67,6 +80,11 @@ class FakeCore : CoreApi {
     var sendError: CoreException? = null
     var pendingJson = """[{"machine_id":"$M","session_id":"s1","cwd":"/home/dev/projet","approval":{"id":"ap-1","tool_call":{"id":"c1","name":"bash","arguments":{"command":"ls"}},"source":"policy"}}]"""
     var lastReplyId = ""
+    val transfers = LinkedHashMap<String, String>()
+    var sendFileError: CoreException? = null
+    var historyError: CoreException? = null
+    var sessionsFailures = 0
+    var followError: CoreException? = null
     var replyJson = """{"outcome":"applied","resolution":{"outcome":"accepted","decided_by":{"kind":"client","client":"Pixel"}}}"""
 
     private fun seqOf(json: String) = Regex("\"seq\":(\\d+)").find(json)!!.groupValues[1].toLong()
@@ -87,13 +105,25 @@ class FakeCore : CoreApi {
         return pairResult
     }
     override fun cancelPairing() { calls += "cancelPairing" }
-    override fun sessions(machineId: String) = sessionsJson
+    override fun sessions(machineId: String): String {
+        calls += "sessions:$machineId"
+        if (sessionsFailures > 0) {
+            sessionsFailures--
+            throw CoreException("internal", "lecture impossible")
+        }
+        return sessionsJson
+    }
     override fun refreshSessions(machineId: String) { calls += "refresh:$machineId" }
     override fun pendingApprovals() = pendingJson
-    override fun follow(machineId: String, sessionId: String) { calls += "follow:$sessionId"; onFollow() }
+    override fun follow(machineId: String, sessionId: String) {
+        calls += "follow:$sessionId"
+        followError?.let { throw it }
+        onFollow()
+    }
     override fun unfollow(machineId: String, sessionId: String) { calls += "unfollow:$sessionId" }
     override fun history(machineId: String, sessionId: String, afterSeq: Long, limit: Long): String {
         calls += "history:$afterSeq"
+        historyError?.let { historyError = null; throw it }
         val after = history.filter { seqOf(it) > afterSeq }
         val page = after.take(pageSize)
         return """{"events":[${page.joinToString(",")}],"more":${after.size > page.size}}"""
@@ -119,6 +149,27 @@ class FakeCore : CoreApi {
     override fun interrupting(machineId: String, sessionId: String) = ""
     override fun storageUsage() = """{"history_bytes":10,"database_bytes":4096,"files_bytes":0}"""
     override fun purgeHistory() { calls += "purge" }
+    override fun sendFile(machineId: String, sessionId: String, path: String, name: String, mimeType: String): String {
+        sendFileError?.let { throw it }
+        calls += "sendFile:$name"
+        val id = "t-${transfers.size + 1}"
+        return transferJson(id, source = path, name = name).also { transfers[id] = it }
+    }
+    override fun sendInstructionWithFiles(
+        machineId: String, sessionId: String, commandId: String, text: String, delivery: String, targetTurn: String, transferIdsJson: String,
+    ): String {
+        calls += "sendFiles:$commandId:$transferIdsJson"
+        return command(commandId, attachments = transferIdsJson)
+    }
+    override fun downloadFile(machineId: String, transferId: String, dest: String): String {
+        calls += "download:$transferId:$dest"
+        return transferJson(transferId, "to_client", "queued")
+    }
+    override fun cancelTransfer(transferId: String) { calls += "cancel:$transferId" }
+    override fun resumeTransfer(transferId: String): String { calls += "resume:$transferId"; return transfers[transferId] ?: transferJson(transferId) }
+    override fun removeTransfer(transferId: String, deleteLocalFile: Boolean) { calls += "remove:$transferId:$deleteLocalFile" }
+    override fun transfers(machineId: String, sessionId: String) = "[" + transfers.values.joinToString(",") + "]"
+    override fun transfer(transferId: String) = transfers[transferId] ?: throw CoreException("unknown_transfer", transferId)
 }
 
 // DataStore en mémoire, pour les tests.
@@ -146,9 +197,10 @@ class GoRepositoryTest {
         val repo = GoTeskatlRepository(
             backgroundScope, AppStore(store), "0.1.0", "Pixel 8", network, foreground,
             filesDir = filesDir, io = dispatcher,
-        ) { name, l ->
+        ) { name, rendezvous, l ->
             if (fail) throw CoreException("storage", "historique illisible")
             core.calls += "open:$name"
+            if (rendezvous.isNotEmpty()) core.calls += "rendezvous:" + rendezvous.joinToString(",")
             core.listener = l
             core
         }
@@ -341,29 +393,15 @@ class GoRepositoryTest {
         assertNull(s.repo.interrupting(ref).first())
     }
 
-    // Fichiers et révocation : pas encore pris en charge, échec typé.
+    // Révocation demandée par le téléphone : pas encore prise en charge,
+    // échec typé.
     @Test
-    fun unsupportedFeaturesFailWithTypedReason() = runTest(dispatcher) {
-        val dir = kotlin.io.path.createTempDirectory("files").toFile()
-        try {
-            val s = setup(filesDir = dir)
-            assertFalse(s.repo.features.files)
-            assertFalse(s.repo.features.revocation)
-            val copy = File(outgoingDir(dir), "box/a.txt").apply { parentFile!!.mkdirs(); writeText("a") }
-            val t = s.repo.attach(ref, AttachmentSource(copy.path, "a.txt", 1, "text/plain"))
-            assertEquals(TransferState.FAILED, t.state)
-            assertEquals(Failure.Known(FailureCode.NOT_SUPPORTED), t.failure)
-            assertFalse(copy.exists())
-            assertEquals(listOf(t.id), s.repo.transfers(ref).first().map { it.id })
-            s.repo.removeAttachment(t.id)
-            assertTrue(s.repo.transfers(ref).first().isEmpty())
-            assertNull(s.repo.localFile("x"))
-
-            val rev = s.repo.requestRevocation(M)
-            assertEquals(RevocationResult.NotConfirmed(Failure.Known(FailureCode.NOT_SUPPORTED, "révocation")), rev)
-        } finally {
-            dir.deleteRecursively()
-        }
+    fun revocationNotSupported() = runTest(dispatcher) {
+        val s = setup()
+        assertTrue(s.repo.features.files)
+        assertFalse(s.repo.features.revocation)
+        val rev = s.repo.requestRevocation(M)
+        assertEquals(RevocationResult.NotConfirmed(Failure.Known(FailureCode.NOT_SUPPORTED, "révocation")), rev)
     }
 
     @Test
@@ -426,5 +464,278 @@ class GoRepositoryTest {
         val resolved = got.single() as SessionEvent.ApprovalResolved
         assertEquals(org.teskatl.app.model.Decider.Device("Pixel", thisDevice = true), resolved.decider)
         job.cancel()
+    }
+
+    private fun tempDir() = kotlin.io.path.createTempDirectory("files").toFile()
+
+    private fun copyIn(dir: File, name: String = "a.txt") =
+        File(outgoingDir(dir), "box-$name/$name").apply { parentFile!!.mkdirs(); writeText("contenu") }
+
+    // Une pièce jointe part par sendFile ; sa copie privée reste tant que
+    // la machine ne l'a pas vérifiée, puis disparaît.
+    @Test
+    fun attachmentUploadKeepsCopyUntilVerified() = runTest(dispatcher) {
+        val dir = tempDir()
+        try {
+            val s = setup(filesDir = dir)
+            val copy = copyIn(dir)
+            val t = s.repo.attach(ref, AttachmentSource(copy.path, "a.txt", 7, "text/plain"))
+            assertEquals("t-1", t.id)
+            assertEquals(TransferState.IN_PROGRESS, t.state)
+            assertTrue("sendFile:a.txt" in s.core.calls)
+            s.core.listener.onTransfer(transferJson("t-1", state = "in_progress", transferred = 5, source = copy.path))
+            assertEquals(0.5f, s.repo.transfers(ref).first().single().progress)
+            s.core.listener.onTransfer(transferJson("t-1", state = "suspended", transferred = 5, source = copy.path))
+            assertEquals(TransferState.SUSPENDED, s.repo.transfers(ref).first().single().state)
+            assertTrue(copy.exists())
+            s.core.listener.onTransfer(transferJson("t-1", state = "failed", transferred = 5, source = copy.path, failure = "machine_unreachable"))
+            val failed = s.repo.transfers(ref).first().single()
+            assertEquals(TransferState.FAILED, failed.state)
+            assertTrue(failed.resumable)
+            // Un envoi en échec garde sa copie, pour être relancé.
+            assertTrue(copy.exists())
+            s.repo.resumeTransfer("t-1")
+            assertTrue("resume:t-1" in s.core.calls)
+            s.core.listener.onTransfer(transferJson("t-1", state = "verified", transferred = 10, source = copy.path))
+            assertEquals(TransferState.VERIFIED, s.repo.transfers(ref).first().single().state)
+            assertFalse(copy.exists())
+            assertFalse(copy.parentFile!!.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    // Retirée de la saisie, ou abandonnée avec l'écran, une pièce jointe
+    // est retirée du cœur avec sa copie.
+    @Test
+    fun removedAndReleasedAttachmentsDropTheirCopies() = runTest(dispatcher) {
+        val dir = tempDir()
+        try {
+            val s = setup(filesDir = dir)
+            val a = copyIn(dir, "a.txt")
+            val b = copyIn(dir, "b.txt")
+            val ta = s.repo.attach(ref, AttachmentSource(a.path, "a.txt", 7, null))
+            val tb = s.repo.attach(ref, AttachmentSource(b.path, "b.txt", 7, null))
+            s.repo.removeAttachment(ta.id)
+            assertTrue("remove:${ta.id}:false" in s.core.calls)
+            assertFalse(a.exists())
+            s.repo.releaseAttachments(listOf(tb.id))
+            runCurrent()
+            assertTrue("remove:${tb.id}:false" in s.core.calls)
+            assertFalse(b.exists())
+            assertTrue(s.repo.transfers(ref).first().isEmpty())
+            // Un résultat tardif ne fait pas renaître un transfert retiré.
+            s.core.listener.onTransfer(transferJson(ta.id, deleted = true))
+            assertTrue(s.repo.transfers(ref).first().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    // Refusée avant le cœur (fichier illisible) : échec typé, copie supprimée.
+    @Test
+    fun attachmentRefusedByTheCore() = runTest(dispatcher) {
+        val dir = tempDir()
+        try {
+            val core = FakeCore().apply { sendFileError = CoreException("source_unavailable", "illisible") }
+            val s = setup(core, filesDir = dir)
+            val copy = copyIn(dir)
+            val t = s.repo.attach(ref, AttachmentSource(copy.path, "a.txt", 7, null))
+            assertEquals(TransferState.FAILED, t.state)
+            assertEquals("source_unavailable", t.failure!!.code)
+            assertFalse(copy.exists())
+            assertEquals(listOf(t.id), s.repo.transfers(ref).first().map { it.id })
+            s.repo.removeAttachment(t.id)
+            assertTrue(s.repo.transfers(ref).first().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    // Une instruction avec pièces jointes passe par sendInstructionWithFiles ;
+    // supprimée, elle retire ses pièces jointes.
+    @Test
+    fun instructionWithAttachments() = runTest(dispatcher) {
+        val dir = tempDir()
+        try {
+            val s = setup(filesDir = dir)
+            val copy = copyIn(dir)
+            val t = s.repo.attach(ref, AttachmentSource(copy.path, "a.txt", 7, null))
+            val c = s.repo.sendInstruction(ref, "cmd-f", "", DeliveryMode.STANDARD, null, listOf(t.id, "inconnu"))
+            assertTrue("sendFiles:cmd-f:[\"t-1\"]" in s.core.calls)
+            assertEquals(listOf("a.txt"), c.attachments.map { it.name })
+            assertEquals(listOf("a.txt"), s.repo.commands(ref).first().single().attachments.map { it.name })
+            s.core.listener.onCommand(command("cmd-f", "unknown", attachments = "[\"t-1\"]"))
+            assertEquals(CommandState.UNKNOWN, s.repo.commands(ref).first().single().state)
+            s.repo.deleteCommand("cmd-f")
+            assertTrue("delete:cmd-f" in s.core.calls)
+            assertTrue("remove:t-1:false" in s.core.calls)
+            assertFalse(copy.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    // Fichier offert : récupéré seul sous le seuil, sinon il attend ;
+    // vérifié, il s'ouvre depuis le répertoire de sa machine, et nulle part
+    // ailleurs.
+    @Test
+    fun offeredFilesAreDownloadedAndOpenedSafely() = runTest(dispatcher) {
+        val dir = tempDir()
+        try {
+            val s = setup(filesDir = dir, data = AppData(settings = StoredSettings(autoDownloadLimit = 100)))
+            val received = File(File(dir, "received"), M)
+            s.core.listener.onTransfer(transferJson("t-small", "to_client", "offered", size = 50, fileId = "f-1"))
+            runCurrent()
+            assertTrue("download:t-small:${received.path}" in s.core.calls)
+            assertTrue(received.isDirectory)
+
+            s.core.listener.onTransfer(transferJson("t-big", "to_client", "offered", size = 500, fileId = "f-2"))
+            runCurrent()
+            assertFalse(s.core.calls.any { it.startsWith("download:t-big") })
+            val big = s.repo.transfers(ref).first().first { it.id == "t-big" }
+            assertTrue(big.awaitingUser)
+            assertEquals("f-2", big.fileId)
+            s.repo.download("t-big")
+            assertTrue(s.core.calls.any { it.startsWith("download:t-big") })
+
+            val file = File(received, "rapport.md").apply { writeText("# rapport") }
+            s.core.listener.onTransfer(transferJson("t-small", "to_client", "verified", size = 50, local = file.path, fileId = "f-1"))
+            assertEquals(file.canonicalFile, s.repo.localFile("t-small"))
+            val outside = File(dir, "ailleurs.md").apply { writeText("x") }
+            s.core.listener.onTransfer(transferJson("t-big", "to_client", "verified", size = 500, local = outside.path, fileId = "f-2"))
+            assertNull(s.repo.localFile("t-big"))
+
+            // Annulée, une récupération redevient proposée ; relancée, elle reprend.
+            s.core.listener.onTransfer(transferJson("t-big", "to_client", "cancelled", size = 500, fileId = "f-2"))
+            assertEquals(TransferState.PROPOSED, s.repo.transfers(ref).first().first { it.id == "t-big" }.state)
+            s.repo.download("t-big")
+            assertTrue("resume:t-big" in s.core.calls)
+
+            s.repo.deleteReceivedFile("t-small")
+            assertTrue("remove:t-small:true" in s.core.calls)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    // La purge retire envois et fichiers reçus, avec copies et répertoires ;
+    // un fichier seulement proposé reste proposé.
+    @Test
+    fun purgeRemovesTransfersAndCopies() = runTest(dispatcher) {
+        val dir = tempDir()
+        try {
+            val s = setup(filesDir = dir)
+            val copy = copyIn(dir)
+            s.repo.attach(ref, AttachmentSource(copy.path, "a.txt", 7, null))
+            s.core.listener.onTransfer(transferJson("t-r", "to_client", "verified", local = File(dir, "received/$M/r.md").path))
+            s.core.listener.onTransfer(transferJson("t-o", "to_client", "offered", size = Long.MAX_VALUE))
+            s.repo.purgeLocalData()
+            assertTrue("cancel:t-1" in s.core.calls)
+            assertTrue("remove:t-1:false" in s.core.calls)
+            assertTrue("remove:t-r:true" in s.core.calls)
+            assertFalse(s.core.calls.any { it.startsWith("remove:t-o") })
+            assertFalse(outgoingDir(dir).exists())
+            assertEquals(listOf("t-o"), s.repo.transfers(ref).first().map { it.id })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    // L'oubli d'une machine supprime les copies de ses pièces jointes.
+    @Test
+    fun forgetMachineDropsAttachmentCopies() = runTest(dispatcher) {
+        val dir = tempDir()
+        try {
+            val s = setup(filesDir = dir)
+            val copy = copyIn(dir)
+            s.repo.attach(ref, AttachmentSource(copy.path, "a.txt", 7, null))
+            File(dir, "received/$M").mkdirs()
+            s.repo.forgetMachine(M, requestRevocation = false)
+            assertFalse(copy.exists())
+            assertFalse(File(dir, "received/$M").exists())
+            assertTrue(s.repo.transfers(ref).first().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    // Historique inutilisable : le cœur est fermé puis rouvert, une fois.
+    @Test
+    fun storageErrorReopensTheCore() = runTest(dispatcher) {
+        val core = FakeCore().apply { historyError = CoreException("storage", "compaction ratée") }
+        val s = setup(core)
+        val job = backgroundScope.launch { s.repo.events(ref, 0).collect {} }
+        runCurrent()
+        assertEquals(2, core.calls.count { it == "open:Pixel 8" })
+        assertEquals(1, core.calls.count { it == "close" })
+        // Le suivi ouvert reprend sur le cœur rouvert.
+        assertTrue(core.calls.lastIndexOf("follow:s1") > core.calls.lastIndexOf("open:Pixel 8"))
+        assertEquals("Bureau", s.repo.machines.first().single().localName)
+        job.cancel()
+    }
+
+    // Les serveurs de rendez-vous ne se règlent qu'à l'ouverture : les
+    // changer rouvre le cœur avec eux.
+    @Test
+    fun rendezvousChangeReopensTheCore() = runTest(dispatcher) {
+        val s = setup()
+        s.repo.updateSettings { it.copy(rendezvous = listOf("/ip4/10.0.2.2/tcp/4801/p2p/12D3KooWrdv")) }
+        runCurrent()
+        assertTrue("close" in s.core.calls)
+        assertTrue("rendezvous:/ip4/10.0.2.2/tcp/4801/p2p/12D3KooWrdv" in s.core.calls)
+    }
+
+    // Suivi arrêté par la machine : l'état le dit, et le suivi reprend seul
+    // quand la machine est connectée, après un délai.
+    @Test
+    fun followEndedIsShownAndRetried() = runTest(dispatcher) {
+        val s = setup()
+        val job = backgroundScope.launch { s.repo.events(ref, 0).collect {} }
+        runCurrent()
+        s.core.listener.onFollowEnded(M, "s1", """{"code":"session_unavailable","message":"coupure"}""")
+        val stopped = s.repo.followStatus(ref).first() as FollowStatus.Stopped
+        assertEquals("session_unavailable", stopped.reason.code)
+        assertTrue(stopped.retrying)
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(2, s.core.calls.count { it == "follow:s1" })
+        assertEquals(FollowStatus.Live, s.repo.followStatus(ref).first())
+
+        // Session inconnue : pas de reprise seule, mais à la demande.
+        s.core.listener.onFollowEnded(M, "s1", """{"code":"unknown_session"}""")
+        assertFalse((s.repo.followStatus(ref).first() as FollowStatus.Stopped).retrying)
+        advanceTimeBy(120_000)
+        assertEquals(2, s.core.calls.count { it == "follow:s1" })
+        s.repo.retryFollow(ref)
+        assertEquals(3, s.core.calls.count { it == "follow:s1" })
+        assertEquals(FollowStatus.Live, s.repo.followStatus(ref).first())
+        job.cancel()
+    }
+
+    // Une lecture de la liste des sessions qui échoue est réessayée.
+    @Test
+    fun sessionsReadRetriedAfterFailure() = runTest(dispatcher) {
+        val core = FakeCore().apply { sessionsFailures = 2 }
+        val s = setup(core)
+        val job = backgroundScope.launch { s.repo.sessions(M).collect {} }
+        runCurrent()
+        assertTrue(s.repo.sessions(M).first().isEmpty())
+        advanceTimeBy(3_100)
+        runCurrent()
+        assertEquals(listOf("s1"), s.repo.sessions(M).first().map { it.id })
+        assertEquals(3, core.calls.count { it == "sessions:$M" })
+        job.cancel()
+    }
+
+    // Le code saisi part sous sa forme canonique ; un résultat illisible
+    // est un échec, pas une exception.
+    @Test
+    fun pairingCodeNormalizedAndBadResultIsAFailure() = runTest(dispatcher) {
+        val s = setup()
+        s.repo.pair(PairingInput.Code(" 482 Cactus.violon--sable ")).toList()
+        assertTrue("pair:482-cactus-violon-sable" in s.core.calls)
+        s.core.pairResult = "pas du json"
+        assertTrue(s.repo.pair(PairingInput.Code("482-cactus-violon-sable")).toList().last() is PairingProgress.Failed)
     }
 }

@@ -54,15 +54,16 @@ open class TeskatlApplication : Application() {
         return GoTeskatlRepository(
             scope, store, BuildConfig.VERSION_NAME, defaultDeviceName(),
             networkState(this), foreground, filesDir = filesDir,
-        ) { name, listener ->
-            openCore(File(filesDir, "core").absolutePath, name, coreOptions(), listener)
+        ) { name, rendezvous, listener ->
+            val o = coreOptions()
+            val servers = (o.rendezvous.orEmpty() + rendezvous).distinct()
+            openCore(File(filesDir, "core").absolutePath, name, o.copy(rendezvous = servers.ifEmpty { null }), listener)
         }.also { it.start() }
     }
 
-    // Options du cœur. Un fichier files/core-options.json (objet options de
-    // mobile/SCHEMA.md) complète les valeurs par défaut : serveurs de
-    // rendez-vous, relais, niveau de journal. Il n'y a pas encore de réglage
-    // dans l'interface pour ces adresses.
+    // Options du cœur. Les serveurs de rendez-vous viennent des réglages ;
+    // un fichier files/core-options.json (objet options de mobile/SCHEMA.md),
+    // facultatif, sert aux essais : il complète les valeurs par défaut.
     private fun coreOptions(): WireOptions {
         val base = WireOptions(appVersion = BuildConfig.VERSION_NAME, logLevel = if (BuildConfig.DEBUG) "info" else "warn")
         val file = File(filesDir, "core-options.json")

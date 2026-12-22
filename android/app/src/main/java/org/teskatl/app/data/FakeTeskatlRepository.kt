@@ -672,6 +672,16 @@ class FakeTeskatlRepository(
         transferState.update { l -> l.filterNot { it.id == transferId && it.direction == TransferDirection.TO_AGENT } }
     }
 
+    override fun releaseAttachments(transferIds: List<String>) {
+        if (transferIds.isNotEmpty()) scope.launch { transferIds.forEach { removeAttachment(it) } }
+    }
+
+    override suspend fun resumeTransfer(transferId: String) {
+        val t = transferState.value.firstOrNull { it.id == transferId } ?: return
+        if (t.state != TransferState.FAILED) return
+        if (t.direction == TransferDirection.TO_DEVICE) download(transferId)
+    }
+
     override fun transfers(ref: SessionRef): Flow<List<Transfer>> =
         transferState.map { l -> l.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId } }.distinctUntilChanged()
 

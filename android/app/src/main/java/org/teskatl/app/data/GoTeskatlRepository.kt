@@ -6,11 +6,12 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -33,11 +35,13 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import org.teskatl.app.data.core.CoreApi
 import org.teskatl.app.data.core.CoreException
 import org.teskatl.app.data.core.CoreListener
-import org.teskatl.app.data.core.WireCommand
 import org.teskatl.app.data.core.WireApprovalResult
+import org.teskatl.app.data.core.WireCommand
+import org.teskatl.app.data.core.WireFailure
 import org.teskatl.app.data.core.WireHistoryPage
 import org.teskatl.app.data.core.WireInterruptResult
 import org.teskatl.app.data.core.WireJson
@@ -48,6 +52,8 @@ import org.teskatl.app.data.core.WireRecord
 import org.teskatl.app.data.core.WireSession
 import org.teskatl.app.data.core.WireStatus
 import org.teskatl.app.data.core.WireStorage
+import org.teskatl.app.data.core.WireTransfer
+import org.teskatl.app.data.core.attachmentRef
 import org.teskatl.app.data.core.coreError
 import org.teskatl.app.data.core.pairingStepOf
 import org.teskatl.app.data.core.pending
@@ -60,6 +66,7 @@ import org.teskatl.app.data.core.toReply
 import org.teskatl.app.data.core.toRequest
 import org.teskatl.app.data.core.toResult
 import org.teskatl.app.data.core.toSession
+import org.teskatl.app.data.core.toTransfer
 import org.teskatl.app.data.core.toUsage
 import org.teskatl.app.data.core.wire
 import org.teskatl.app.model.ApprovalDecision
@@ -73,6 +80,7 @@ import org.teskatl.app.model.DeviceIdentity
 import org.teskatl.app.model.Failure
 import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.Features
+import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.NetworkState
@@ -92,6 +100,16 @@ import org.teskatl.app.model.TransferState
 private const val TAG = "Teskatl"
 private const val PAGE = 500L
 
+// Motifs d'arrêt d'un suivi qui ne se lèvent pas seuls : la reprise attend
+// une demande de l'utilisateur.
+private val FINAL_FOLLOW = setOf("unknown_session", "session_ended", "unauthorized")
+
+// Code d'appairage saisi, mis sous la forme canonique : minuscules, un
+// tiret entre le numéro et chaque mot. La façade accepte aussi les points
+// et les espaces, mais une seule forme part au cœur.
+fun normalizePairingCode(code: String): String =
+    code.trim().lowercase().split(Regex("[-.\\s]+")).filter { it.isNotEmpty() }.joinToString("-")
+
 /**
  * Dépôt branché sur le cœur Go (façade gomobile, mobile/SCHEMA.md).
  *
@@ -100,9 +118,18 @@ private const val PAGE = 500L
  * que décoder le JSON et mettre à jour des états ([MutableStateFlow]) ou
  * déposer dans des canaux sans limite, sans jamais bloquer ni lever.
  *
- * Ce que la façade ne prend pas encore en charge (fichiers, révocation
- * demandée par le téléphone) rend un échec [FailureCode.NOT_SUPPORTED], et
- * [features] le signale à l'interface.
+ * Le cœur est fermé puis rouvert quand il signale un historique
+ * inutilisable (erreur `storage`), et quand les serveurs de rendez-vous
+ * changent : ses options ne se règlent qu'à l'ouverture.
+ *
+ * Fichiers : les copies privées des pièces jointes ([outgoingDir])
+ * appartiennent au dépôt dès [attach]. Chacune est supprimée quand son
+ * envoi est vérifié par la machine, quand le transfert est retiré, à la
+ * purge et à l'oubli de sa machine ; un envoi en échec la garde, pour être
+ * relancé. Les fichiers reçus sont écrits sous `received/<machine>/`.
+ *
+ * La révocation demandée par le téléphone n'est pas prise en charge par la
+ * façade : [features] le signale à l'interface.
  *
  * Les données propres à l'application (réglages, brouillons, notifications
  * par machine) sont dans [store].
@@ -118,16 +145,27 @@ class GoTeskatlRepository(
     private val filesDir: File? = null,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Instant = Instant::now,
-    private val open: (deviceName: String, listener: CoreListener) -> CoreApi,
+    private val open: (deviceName: String, rendezvous: List<String>, listener: CoreListener) -> CoreApi,
 ) : TeskatlRepository, CoreListener {
 
-    private val core = CompletableDeferred<CoreApi?>()
+    // Cœur en cours d'ouverture, ouvert, ou impossible à ouvrir.
+    private sealed interface Slot {
+        data object Opening : Slot
+        data class Ready(val api: CoreApi) : Slot
+        data object Closed : Slot
+    }
+
+    private val slot = MutableStateFlow<Slot>(Slot.Opening)
+    private val lifecycle = Mutex()
+    @Volatile private var lastStorageReopen: Instant? = null
     @Volatile private var deviceId = ""
+    @Volatile private var foregroundNow = true
 
     // État tenu à jour par les rappels.
     private val machineWire = MutableStateFlow<List<WireMachine>?>(null)
     private val sessionWire = MutableStateFlow<Map<String, List<WireSession>>>(emptyMap())
     private val commandWire = MutableStateFlow<Map<String, WireCommand>>(emptyMap())
+    private val transferWire = MutableStateFlow<Map<String, WireTransfer>>(emptyMap())
     private val interruptingState = MutableStateFlow<Map<SessionRef, String>>(emptyMap())
     private val pendingWire = MutableStateFlow<List<WirePendingApproval>>(emptyList())
     private val networkState = MutableStateFlow(NetworkState.ONLINE)
@@ -138,8 +176,16 @@ class GoTeskatlRepository(
     // récupérable.
     private val localFailed = MutableStateFlow<List<OutgoingCommand>>(emptyList())
 
-    // Pièces jointes refusées : la façade ne prend pas les fichiers en charge.
-    private val refusedTransfers = MutableStateFlow<List<Transfer>>(emptyList())
+    // Pièces jointes refusées avant d'entrer dans le cœur (fichier
+    // illisible, machine inconnue…).
+    private val localTransfers = MutableStateFlow<List<Transfer>>(emptyList())
+
+    // Transferts retirés : un résultat d'appel arrivé après le rappel de
+    // retrait ne les fait pas renaître.
+    private val removedTransfers: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    // Fichiers proposés dont la récupération automatique a été demandée.
+    private val autoRequested: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     // Première fois qu'une demande d'approbation a été vue, faute de date
     // dans la liste des sessions.
@@ -152,47 +198,101 @@ class GoTeskatlRepository(
     private val follows = HashMap<SessionRef, Int>()
     private val followLock = Mutex()
 
+    // Suivis arrêtés par la machine, reprises programmées et échecs de suite.
+    private val followStopped = MutableStateFlow<Map<SessionRef, FollowStatus.Stopped>>(emptyMap())
+    private val followRetries: MutableMap<SessionRef, Job> = ConcurrentHashMap()
+    private val followFailures: MutableMap<SessionRef, Int> = ConcurrentHashMap()
+
     // Sessions et commandes déjà relues auprès du cœur.
     private val sessionsLoaded: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val commandsLoaded: MutableSet<SessionRef> = ConcurrentHashMap.newKeySet()
 
-    @Volatile private var pairingSteps: ((PairingStep) -> Unit)? = null
+    // Rappel de progression de l'appairage en cours, propre à son flux.
+    private val pairingSteps = AtomicReference<((PairingStep) -> Unit)?>(null)
 
-    override val features = Features(files = false, revocation = false)
+    override val features = Features(files = true, revocation = false)
 
     // Ouvre le cœur, relit son état, puis lui transmet le réseau et le
     // premier plan.
     fun start() {
-        scope.launch(io) {
-            val name = runCatching { store.settings.first().deviceName }.getOrDefault("").ifBlank { defaultDeviceName }
-            val c = try {
-                open(name, this@GoTeskatlRepository)
-            } catch (e: Throwable) {
-                warn("ouverture du cœur impossible", e)
-                null
-            }
-            core.complete(c)
-            if (c == null) {
-                machineWire.value = emptyList()
-                return@launch
-            }
-            deviceId = runCatching { c.deviceID() }.getOrDefault("")
-            reload(c)
-        }
+        scope.launch { lifecycle.withLock { openCore() } }
         scope.launch {
             networkSource.collect { n ->
                 networkState.value = n
                 call { it.setNetworkAvailable(n == NetworkState.ONLINE) }
             }
         }
-        scope.launch { foreground.collect { fg -> call { it.setForeground(fg) } } }
+        scope.launch {
+            foreground.collect { fg ->
+                foregroundNow = fg
+                call { it.setForeground(fg) }
+            }
+        }
+        // Les serveurs de rendez-vous ne se règlent qu'à l'ouverture.
+        scope.launch {
+            store.settings.map { it.rendezvous }.distinctUntilChanged().drop(1).collect { reopen(null) }
+        }
+    }
+
+    // À appeler sous [lifecycle].
+    private suspend fun openCore() {
+        val settings = runCatching { store.settings.first() }.getOrNull()
+        val name = settings?.deviceName.orEmpty().ifBlank { defaultDeviceName }
+        val c = withContext(io) {
+            try {
+                open(name, settings?.rendezvous.orEmpty(), this@GoTeskatlRepository)
+            } catch (e: Throwable) {
+                warn("ouverture du cœur impossible", e)
+                null
+            }
+        }
+        if (c == null) {
+            slot.value = Slot.Closed
+            if (machineWire.value == null) machineWire.value = emptyList()
+            return
+        }
+        withContext(io) {
+            deviceId = runCatching { c.deviceID() }.getOrDefault("")
+            runCatching { c.setNetworkAvailable(networkState.value == NetworkState.ONLINE) }
+            runCatching { c.setForeground(foregroundNow) }
+        }
+        slot.value = Slot.Ready(c)
+        withContext(io) { reload(c) }
+        // Les suivis ouverts avant une réouverture reprennent.
+        val open = followLock.withLock { follows.keys.toList() }
+        open.forEach { ref -> call { it.follow(ref.machineId, ref.sessionId) } }
+    }
+
+    // Ferme le cœur et le rouvre. [failed] : cœur qui a signalé un
+    // historique inutilisable ; rien n'est fait s'il a déjà été remplacé,
+    // ni plus d'une fois par minute pour cette raison.
+    private suspend fun reopen(failed: CoreApi?) = lifecycle.withLock {
+        val current = (slot.value as? Slot.Ready)?.api
+        if (failed != null) {
+            if (current !== failed) return@withLock
+            val now = clock()
+            val last = lastStorageReopen
+            if (last != null && now.isBefore(last.plusSeconds(60))) return@withLock
+            lastStorageReopen = now
+            warn("historique inutilisable : réouverture du cœur", null)
+        }
+        slot.value = Slot.Opening
+        if (current != null) withContext(io) { runCatching { current.close() }.onFailure { warn("fermeture du cœur", it) } }
+        sessionsLoaded.clear()
+        commandsLoaded.clear()
+        openCore()
     }
 
     private fun reload(c: CoreApi) {
         runCatching { machineWire.value = decode(c.machines(), ListSerializer(WireMachine.serializer())) }
-            .onFailure { warn("machines", it); machineWire.value = emptyList() }
+            .onFailure { warn("machines", it); if (machineWire.value == null) machineWire.value = emptyList() }
         runCatching { decode(c.outbox(), ListSerializer(WireCommand.serializer())).forEach(::putCommand) }
             .onFailure { warn("file d'envoi", it) }
+        runCatching {
+            val list = decode(c.transfers("", ""), ListSerializer(WireTransfer.serializer()))
+            transferWire.value = list.associateBy { it.id }
+            list.forEach(::maybeAutoDownload)
+        }.onFailure { warn("transferts", it) }
         refreshApprovals(c)
     }
 
@@ -202,13 +302,19 @@ class GoTeskatlRepository(
     }
 
     // Appelle le cœur hors du fil principal. Une erreur de la façade est
-    // rendue en échec, jamais levée.
-    private suspend fun <T> call(block: (CoreApi) -> T): Result<T> = withContext(io) {
-        val c = core.await() ?: return@withContext Result.failure(CoreException(FailureCode.CLOSED.wire, "cœur indisponible"))
-        try {
-            Result.success(block(c))
-        } catch (e: Exception) {
-            Result.failure(coreError(e))
+    // rendue en échec, jamais levée. Une erreur `storage` fait rouvrir le
+    // cœur.
+    private suspend fun <T> call(block: (CoreApi) -> T): Result<T> {
+        val c = (slot.first { it !is Slot.Opening } as? Slot.Ready)?.api
+            ?: return Result.failure(CoreException(FailureCode.CLOSED.wire, "cœur indisponible"))
+        return withContext(io) {
+            try {
+                Result.success(block(c))
+            } catch (e: Exception) {
+                val err = coreError(e)
+                if (err.code == FailureCode.STORAGE.wire) scope.launch { reopen(c) }
+                Result.failure(err)
+            }
         }
     }
 
@@ -242,16 +348,25 @@ class GoTeskatlRepository(
         val list = decode(sessionsJson, ListSerializer(WireSession.serializer()))
         sessionWire.update { it + (machineId to list) }
         // La liste des demandes en attente se lit dans les sessions.
-        scope.launch(io) { core.await()?.let(::refreshApprovals) }
+        scope.launch { call(::refreshApprovals) }
     }
 
     override fun onEvent(machineId: String, sessionId: String, eventJson: String) = safely("événement") {
         val rec = decode(eventJson, WireRecord.serializer())
-        subscribers[SessionRef(machineId, sessionId)]?.forEach { it.trySend(rec) }
+        val ref = SessionRef(machineId, sessionId)
+        // Un événement reçu : le suivi marche de nouveau.
+        followFailures.remove(ref)
+        if (followStopped.value.containsKey(ref)) followStopped.update { it - ref }
+        subscribers[ref]?.forEach { it.trySend(rec) }
     }
 
     override fun onFollowEnded(machineId: String, sessionId: String, failureJson: String) = safely("fin de suivi") {
-        warn("suivi arrêté $machineId/$sessionId : $failureJson", null)
+        val ref = SessionRef(machineId, sessionId)
+        val reason = runCatching { decode(failureJson, WireFailure.serializer()).toFailure() }.getOrElse { Failure.of("internal") }
+        val retrying = reason.code !in FINAL_FOLLOW
+        warn("suivi arrêté $machineId/$sessionId : ${reason.code}", null)
+        followStopped.update { it + (ref to FollowStatus.Stopped(reason, retrying)) }
+        if (retrying) scheduleFollowRetry(ref)
     }
 
     override fun onCommand(commandJson: String) = safely("commande") {
@@ -265,10 +380,32 @@ class GoTeskatlRepository(
     }
 
     override fun onPairingStep(step: String) = safely("appairage") {
-        pairingStepOf(step)?.let { pairingSteps?.invoke(it) }
+        pairingStepOf(step)?.let { pairingSteps.get()?.invoke(it) }
+    }
+
+    override fun onTransfer(transferJson: String) = safely("transfert") {
+        val t = decode(transferJson, WireTransfer.serializer())
+        if (t.deleted) {
+            removedTransfers += t.id
+            val before = transferWire.value[t.id]
+            transferWire.update { it - t.id }
+            if ((before ?: t).direction == "to_agent") dropCopy(before?.sourcePath ?: t.sourcePath)
+            return@safely
+        }
+        transferWire.update { it + (t.id to t) }
+        // Une pièce jointe vérifiée par la machine n'a plus besoin de sa copie.
+        if (t.direction == "to_agent" && t.state == "verified") dropCopy(t.sourcePath)
+        maybeAutoDownload(t)
     }
 
     private fun putCommand(c: WireCommand) = commandWire.update { it + (c.id to c) }
+
+    // Résultat d'un appel : ne remplace pas un état plus récent déjà livré
+    // par un rappel, ni ne fait renaître un transfert retiré.
+    private fun putTransferResult(t: WireTransfer) {
+        if (t.id in removedTransfers) return
+        transferWire.update { if (it.containsKey(t.id)) it else it + (t.id to t) }
+    }
 
     // Identifiants des réponses d'approbation et des interruptions de ce
     // téléphone : la machine les rend dans le décideur d'une demande.
@@ -299,7 +436,11 @@ class GoTeskatlRepository(
 
     override suspend fun forgetMachine(machineId: String, requestRevocation: Boolean): RevocationResult {
         val result = if (requestRevocation) requestRevocation(machineId) else RevocationResult.NotRequested
+        // Le cœur arrête et retire les transferts de la machine ; les copies
+        // de ses pièces jointes sont à la charge du dépôt.
+        val copies = transferWire.value.values.filter { it.machineId == machineId && it.direction == "to_agent" }.mapNotNull { it.sourcePath }
         call { it.forgetMachine(machineId) }.onFailure { warn("oubli", it) }
+        copies.forEach(::dropCopy)
         sessionWire.update { it - machineId }
         sessionsLoaded.remove(machineId)
         commandWire.update { m -> m.filterValues { it.machineId != machineId } }
@@ -307,10 +448,12 @@ class GoTeskatlRepository(
         localFailed.update { l -> l.filterNot { it.machineId == machineId } }
         interruptingState.update { m -> m.filterKeys { it.machineId != machineId } }
         pendingWire.update { l -> l.filterNot { it.machineId == machineId } }
-        refusedTransfers.update { l -> l.filterNot { it.machineId == machineId } }
+        transferWire.update { m -> m.filterValues { it.machineId != machineId } }
+        localTransfers.update { l -> l.filterNot { it.machineId == machineId } }
+        followStopped.update { m -> m.filterKeys { it.machineId != machineId } }
         machineWire.update { l -> l?.filterNot { it.id == machineId } }
         store.forgetMachine(machineId)
-        withContext(io) { filesDir?.let { receivedFile(File(it, "received"), machineId)?.deleteRecursively() } }
+        withContext(io) { receivedDir(machineId)?.deleteRecursively() }
         return result
     }
 
@@ -323,13 +466,15 @@ class GoTeskatlRepository(
 
     override fun pair(input: PairingInput): Flow<PairingProgress> = channelFlow {
         val text = when (input) {
-            is PairingInput.Code -> input.code.trim()
+            is PairingInput.Code -> normalizePairingCode(input.code)
             is PairingInput.QrPayload -> input.payload.trim()
         }
         val done = LinkedHashSet<PairingStep>()
         var current = PairingStep.CODE_READ
         send(PairingProgress.InProgress(emptySet(), current))
-        pairingSteps = { step ->
+        // Propre à ce flux : un appairage précédent qui finit tard ne
+        // retire pas le rappel de celui-ci.
+        val sink: (PairingStep) -> Unit = { step ->
             synchronized(done) {
                 if (step != current) {
                     PairingStep.entries.filter { it.ordinal < step.ordinal }.forEach { done += it }
@@ -338,12 +483,13 @@ class GoTeskatlRepository(
                 trySend(PairingProgress.InProgress(done.toSet(), current))
             }
         }
+        pairingSteps.set(sink)
         val result = try {
-            call { it.pair(text) }
+            call { decode(it.pair(text), WirePairResult.serializer()) }
         } finally {
-            pairingSteps = null
+            pairingSteps.compareAndSet(sink, null)
         }
-        send(result.fold({ decode(it, WirePairResult.serializer()).toProgress() }, { PairingProgress.Failed(failureOf(it)) }))
+        send(result.fold({ it.toProgress() }, { PairingProgress.Failed(failureOf(it)) }))
     }
 
     override suspend fun cancelPairing() {
@@ -354,14 +500,24 @@ class GoTeskatlRepository(
 
     // --- Sessions ----------------------------------------------------------------------
 
-    // Relit une fois la liste gardée d'une machine, puis demande une relève.
+    // Relit la liste gardée d'une machine, puis demande une relève. Un échec
+    // est réessayé quelques fois, puis à la collecte suivante.
     private fun ensureSessions(machineId: String) {
         if (!sessionsLoaded.add(machineId)) return
         scope.launch {
-            call { decode(it.sessions(machineId), ListSerializer(WireSession.serializer())) }
-                .onSuccess { list -> sessionWire.update { m -> if (m.containsKey(machineId)) m else m + (machineId to list) } }
-                .onFailure { warn("sessions", it) }
-            call { it.refreshSessions(machineId) }
+            var wait = 1_000L
+            repeat(5) { attempt ->
+                val r = call { decode(it.sessions(machineId), ListSerializer(WireSession.serializer())) }
+                r.onSuccess { list ->
+                    sessionWire.update { m -> if (m.containsKey(machineId)) m else m + (machineId to list) }
+                    call { it.refreshSessions(machineId) }
+                    return@launch
+                }
+                warn("sessions (essai ${attempt + 1})", r.exceptionOrNull())
+                delay(wait)
+                wait *= 2
+            }
+            sessionsLoaded.remove(machineId)
         }
     }
 
@@ -426,7 +582,44 @@ class GoTeskatlRepository(
             if (n <= 0) follows.remove(ref) else follows[ref] = n
             n <= 0
         }
-        if (last) call { it.unfollow(ref.machineId, ref.sessionId) }
+        if (!last) return
+        followRetries.remove(ref)?.cancel()
+        followFailures.remove(ref)
+        followStopped.update { it - ref }
+        call { it.unfollow(ref.machineId, ref.sessionId) }
+    }
+
+    // Reprend un suivi arrêté par la machine : à la connexion de la machine,
+    // après un délai qui double à chaque échec de suite (une minute au plus).
+    private fun scheduleFollowRetry(ref: SessionRef) {
+        val n = followFailures.merge(ref, 1, Int::plus) ?: 1
+        val wait = (2_000L shl (n - 1).coerceAtMost(5)).coerceAtMost(60_000L)
+        followRetries.remove(ref)?.cancel()
+        followRetries[ref] = scope.launch {
+            machineWire.first { l -> l?.firstOrNull { it.id == ref.machineId }?.link?.state.let { it == "direct" || it == "relayed" } }
+            delay(wait)
+            refollow(ref)
+        }
+    }
+
+    private suspend fun refollow(ref: SessionRef) {
+        if (!followLock.withLock { follows.containsKey(ref) }) return
+        call { it.follow(ref.machineId, ref.sessionId) }
+            .onSuccess { followStopped.update { it - ref } }
+            .onFailure { e ->
+                val reason = failureOf(e)
+                val retrying = reason.code !in FINAL_FOLLOW
+                followStopped.update { it + (ref to FollowStatus.Stopped(reason, retrying)) }
+                if (retrying) scheduleFollowRetry(ref)
+            }
+    }
+
+    override fun followStatus(ref: SessionRef): Flow<FollowStatus> =
+        followStopped.map { it[ref] ?: FollowStatus.Live }.distinctUntilChanged()
+
+    override suspend fun retryFollow(ref: SessionRef) {
+        followRetries.remove(ref)?.cancel()
+        refollow(ref)
     }
 
     override val pendingApprovals: Flow<List<ApprovalRequest>> = pendingWire.map { list ->
@@ -454,35 +647,53 @@ class GoTeskatlRepository(
         attachments: List<String>,
     ): OutgoingCommand {
         localFailed.value.firstOrNull { it.id == commandId }?.let { return it }
-        return call { decode(it.sendInstruction(ref.machineId, ref.sessionId, commandId, text, mode.wire(), targetTurn.orEmpty()), WireCommand.serializer()) }
-            .fold(
-                { w -> putCommand(w); w.toCommand() },
-                { e ->
-                    val failed = OutgoingCommand(
-                        commandId, ref.machineId, ref.sessionId, text, mode, targetTurn,
-                        state = CommandState.FAILED, createdAt = clock(), failure = failureOf(e),
-                    )
-                    localFailed.update { it + failed }
-                    failed
-                },
-            )
+        // Seules les pièces jointes confiées au cœur partent.
+        val files = attachments.filter { transferWire.value.containsKey(it) }
+        return call {
+            val json = if (files.isEmpty()) {
+                it.sendInstruction(ref.machineId, ref.sessionId, commandId, text, mode.wire(), targetTurn.orEmpty())
+            } else {
+                val ids = WireJson.encodeToString(ListSerializer(String.serializer()), files)
+                it.sendInstructionWithFiles(ref.machineId, ref.sessionId, commandId, text, mode.wire(), targetTurn.orEmpty(), ids)
+            }
+            decode(json, WireCommand.serializer())
+        }.fold(
+            { w -> putCommand(w); w.toCommand(::attachmentOf) },
+            { e ->
+                val failed = OutgoingCommand(
+                    commandId, ref.machineId, ref.sessionId, text, mode, targetTurn,
+                    attachments = files.mapNotNull(::attachmentOf),
+                    state = CommandState.FAILED, createdAt = clock(), failure = failureOf(e),
+                )
+                localFailed.update { it + failed }
+                failed
+            },
+        )
     }
 
+    private fun attachmentOf(transferId: String) = transferWire.value[transferId]?.attachmentRef()
+
     override fun commands(ref: SessionRef): Flow<List<OutgoingCommand>> =
-        combine(commandWire, localFailed) { wire, local ->
-            wire.values.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId }.sortedBy { it.order }.map { it.toCommand() } +
+        combine(commandWire, localFailed, transferWire) { wire, local, transfers ->
+            val att = { id: String -> transfers[id]?.attachmentRef() }
+            wire.values.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId }.sortedBy { it.order }.map { it.toCommand(att) } +
                 local.filter { it.ref == ref }
         }.distinctUntilChanged().onStart { scope.launch { loadCommands(ref) } }
 
     override val outbox: Flow<List<OutgoingCommand>> =
         commandWire.map { m -> m.values.filter { it.pending() }.sortedBy { it.order }.map { it.toCommand() } }.distinctUntilChanged()
 
+    // Une commande supprimée libère ses pièces jointes : elles sont retirées
+    // avec leur copie.
     override suspend fun deleteCommand(commandId: String) {
         if (localFailed.value.any { it.id == commandId }) {
             localFailed.update { l -> l.filterNot { it.id == commandId } }
             return
         }
-        call { it.deleteCommand(commandId) }.onFailure { warn("suppression de commande", it) }
+        val attached = commandWire.value[commandId]?.attachments.orEmpty()
+        call { it.deleteCommand(commandId) }
+            .onSuccess { attached.forEach { id -> removeTransfer(id) } }
+            .onFailure { warn("suppression de commande", it) }
     }
 
     override suspend fun retryCommand(commandId: String) {
@@ -529,35 +740,121 @@ class GoTeskatlRepository(
 
     override suspend fun saveDraft(ref: SessionRef, text: String) = store.saveDraft(ref, text)
 
-    // --- Fichiers : pas encore pris en charge par la façade -----------------------
+    // --- Fichiers ---------------------------------------------------------------------------
 
-    private val notSupported = Failure.Known(FailureCode.NOT_SUPPORTED)
+    // Répertoire des fichiers reçus d'une machine : un par machine, pour
+    // que l'oubli d'une machine retire ses fichiers et eux seuls.
+    private fun receivedDir(machineId: String): File? = filesDir?.let { receivedFile(File(it, "received"), machineId) }
+
+    // Supprime la copie privée d'une pièce jointe ; rien hors de [outgoingDir].
+    private fun dropCopy(path: String?) {
+        if (path.isNullOrEmpty()) return
+        val dir = filesDir ?: return
+        runCatching { deleteCopy(File(path), outgoingDir(dir)) }.onFailure { warn("copie", it) }
+    }
+
+    // Récupère seul un fichier proposé sous le seuil réglé (F15-08).
+    private fun maybeAutoDownload(t: WireTransfer) {
+        if (t.direction != "to_client" || t.state != "offered" || t.id in autoRequested) return
+        scope.launch {
+            val limit = runCatching { store.settings.first().autoDownloadLimit }.getOrDefault(0L)
+            if (t.size <= limit && autoRequested.add(t.id)) download(t.id)
+        }
+    }
 
     override suspend fun attach(ref: SessionRef, source: AttachmentSource): Transfer {
-        // Le dépôt devient responsable de la copie : elle ne servira pas.
-        withContext(io) { filesDir?.let { deleteCopy(File(source.path), outgoingDir(it)) } }
-        val t = Transfer(
-            "up-" + UUID.randomUUID().toString().take(8), TransferDirection.TO_AGENT, ref.machineId, ref.sessionId,
-            source.name, source.size, source.mimeType, state = TransferState.FAILED, failure = notSupported, createdAt = clock(),
+        val r = call { decode(it.sendFile(ref.machineId, ref.sessionId, source.path, source.name, source.mimeType.orEmpty()), WireTransfer.serializer()) }
+        return r.fold(
+            { w -> putTransferResult(w); w.toTransfer() },
+            { e ->
+                // Refus avant le cœur : la copie ne servira pas.
+                withContext(io) { dropCopy(source.path) }
+                val t = Transfer(
+                    "local-" + UUID.randomUUID().toString().take(8), TransferDirection.TO_AGENT, ref.machineId, ref.sessionId,
+                    source.name, source.size, source.mimeType, state = TransferState.FAILED, failure = failureOf(e), createdAt = clock(),
+                )
+                localTransfers.update { it + t }
+                t
+            },
         )
-        refusedTransfers.update { it + t }
-        return t
+    }
+
+    // Retire un transfert du cœur ; une pièce jointe perd aussi sa copie.
+    private suspend fun removeTransfer(transferId: String, deleteLocal: Boolean = false): Boolean {
+        val before = transferWire.value[transferId]
+        return call { it.removeTransfer(transferId, deleteLocal) }
+            .onSuccess {
+                removedTransfers += transferId
+                transferWire.update { it - transferId }
+                if (before?.direction == "to_agent") withContext(io) { dropCopy(before.sourcePath) }
+            }
+            .onFailure { warn("retrait du transfert", it) }
+            .isSuccess
     }
 
     override suspend fun removeAttachment(transferId: String) {
-        refusedTransfers.update { l -> l.filterNot { it.id == transferId } }
+        if (localTransfers.value.any { it.id == transferId }) {
+            localTransfers.update { l -> l.filterNot { it.id == transferId } }
+            return
+        }
+        removeTransfer(transferId)
+    }
+
+    override fun releaseAttachments(transferIds: List<String>) {
+        if (transferIds.isEmpty()) return
+        scope.launch { transferIds.forEach { removeAttachment(it) } }
     }
 
     override fun transfers(ref: SessionRef): Flow<List<Transfer>> =
-        refusedTransfers.map { l -> l.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId } }.distinctUntilChanged()
+        combine(transferWire, localTransfers, store.settings.map { it.autoDownloadLimit }.distinctUntilChanged()) { wire, local, limit ->
+            wire.values.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId }
+                .sortedBy { it.createdAt }
+                .map { it.toTransfer(limit) } +
+                local.filter { it.machineId == ref.machineId && it.sessionId == ref.sessionId }
+        }.distinctUntilChanged()
 
-    override suspend fun download(transferId: String) = Unit
+    // Demande un fichier proposé, ou relance une récupération en échec ou
+    // annulée.
+    override suspend fun download(transferId: String) {
+        val t = transferWire.value[transferId] ?: return
+        when {
+            t.direction != "to_client" -> resumeTransfer(transferId)
+            t.state == "offered" -> {
+                val dir = receivedDir(t.machineId) ?: return
+                withContext(io) { dir.mkdirs() }
+                call { decode(it.downloadFile(t.machineId, transferId, dir.path), WireTransfer.serializer()) }
+                    .onSuccess { w -> transferWire.update { m -> if (m[w.id]?.state == "offered") m + (w.id to w) else m } }
+                    .onFailure { warn("récupération", it) }
+            }
+            t.state == "failed" || t.state == "cancelled" -> resumeTransfer(transferId)
+        }
+    }
 
-    override suspend fun cancelTransfer(transferId: String) = Unit
+    override suspend fun cancelTransfer(transferId: String) {
+        call { it.cancelTransfer(transferId) }.onFailure { warn("annulation du transfert", it) }
+    }
 
-    override suspend fun deleteReceivedFile(transferId: String) = Unit
+    override suspend fun resumeTransfer(transferId: String) {
+        call { decode(it.resumeTransfer(transferId), WireTransfer.serializer()) }.onFailure { warn("reprise du transfert", it) }
+    }
 
-    override suspend fun localFile(transferId: String): File? = null
+    override suspend fun deleteReceivedFile(transferId: String) {
+        removeTransfer(transferId, deleteLocal = true)
+    }
+
+    override suspend fun localFile(transferId: String): File? {
+        val t = transferWire.value[transferId] ?: return null
+        if (t.state != "verified" || t.direction != "to_client") return null
+        val path = t.localPath?.takeIf { it.isNotEmpty() } ?: return null
+        val dir = receivedDir(t.machineId) ?: return null
+        return withContext(io) {
+            val f = File(path)
+            // Le nom vient de la machine : le fichier doit rester sous le
+            // répertoire de sa machine, liens résolus.
+            val safe = receivedFile(dir, f.name)
+            if (safe != null && safe == f.canonicalFile && safe.isFile) safe else null
+        }
+    }
 
     // --- Réglages et données locales -----------------------------------------------
 
@@ -574,10 +871,26 @@ class GoTeskatlRepository(
         }
     }.distinctUntilChanged()
 
+    // Efface l'historique, les fichiers reçus, les brouillons et les copies
+    // des pièces jointes : les envois en cours sont annulés et retirés. La
+    // file d'envoi est conservée ; une instruction qui attendait une pièce
+    // jointe retirée échoue (attachment_failed).
     override suspend fun purgeLocalData() {
         call { it.purgeHistory() }.onFailure { warn("purge", it) }
         store.clearDrafts()
-        refusedTransfers.value = emptyList()
+        for (t in transferWire.value.values.toList()) {
+            when {
+                t.direction == "to_agent" -> {
+                    if (t.state in RUNNING) call { it.cancelTransfer(t.id) }
+                    if (!removeTransfer(t.id)) withContext(io) { dropCopy(t.sourcePath) }
+                }
+                t.state != "offered" -> {
+                    if (t.state in RUNNING) call { it.cancelTransfer(t.id) }
+                    removeTransfer(t.id, deleteLocal = true)
+                }
+            }
+        }
+        localTransfers.value = emptyList()
         withContext(io) {
             filesDir?.let {
                 outgoingDir(it).deleteRecursively()
@@ -594,4 +907,8 @@ class GoTeskatlRepository(
 
     // État du cœur, pour le diagnostic.
     suspend fun status(): WireStatus? = call { decode(it.status(), WireStatus.serializer()) }.getOrNull()
+
+    private companion object {
+        val RUNNING = setOf("queued", "in_progress", "suspended")
+    }
 }

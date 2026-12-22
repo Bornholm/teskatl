@@ -2,6 +2,8 @@ package org.teskatl.app.data
 
 import java.io.File
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.ApprovalDecision
 import org.teskatl.app.model.ApprovalReplyResult
 import org.teskatl.app.model.ApprovalRequest
@@ -119,6 +121,16 @@ interface TeskatlRepository {
      */
     fun events(ref: SessionRef, afterSeq: Long = 0): Flow<SessionEvent>
 
+    /**
+     * État du suivi en direct d'une session pendant que [events] est
+     * collecté : un arrêt définitif côté machine est signalé ici, avec la
+     * reprise prévue, plutôt que de laisser la conversation se figer.
+     */
+    fun followStatus(ref: SessionRef): Flow<FollowStatus> = flowOf(FollowStatus.Live)
+
+    /** Reprend tout de suite le suivi arrêté d'une session. */
+    suspend fun retryFollow(ref: SessionRef) = Unit
+
     /** Demandes d'approbation en attente, toutes machines confondues (notifications). */
     val pendingApprovals: Flow<List<ApprovalRequest>>
 
@@ -195,6 +207,13 @@ interface TeskatlRepository {
     /** Retire une pièce jointe pas encore utilisée par une instruction (F14-05). */
     suspend fun removeAttachment(transferId: String)
 
+    /**
+     * Retire, sans attendre, les pièces jointes d'une saisie abandonnée
+     * (écran quitté sans envoi) : leurs envois s'arrêtent et leurs copies
+     * sont supprimées.
+     */
+    fun releaseAttachments(transferIds: List<String>)
+
     /** Transferts d'une session, dans les deux sens. */
     fun transfers(ref: SessionRef): Flow<List<Transfer>>
 
@@ -203,6 +222,9 @@ interface TeskatlRepository {
 
     /** Annule un transfert en cours. */
     suspend fun cancelTransfer(transferId: String)
+
+    /** Relance un transfert en échec ou annulé, là où il en était. */
+    suspend fun resumeTransfer(transferId: String)
 
     /** Supprime un fichier reçu du téléphone, fichier local compris, ou le retire de la liste (F15-13). */
     suspend fun deleteReceivedFile(transferId: String)

@@ -45,6 +45,7 @@ data class StoredSettings(
     @SerialName("auto_download_limit") val autoDownloadLimit: Long = 10_000_000L,
     @SerialName("muted_sessions") val mutedSessions: Set<String> = emptySet(),
     @SerialName("device_name") val deviceName: String = "",
+    @SerialName("rendezvous") val rendezvous: List<String> = emptyList(),
 ) {
     fun toSettings() = Settings(
         theme = ThemeChoice.entries.firstOrNull { it.name == theme } ?: ThemeChoice.DARK,
@@ -53,6 +54,7 @@ data class StoredSettings(
         autoDownloadLimit = autoDownloadLimit,
         mutedSessions = mutedSessions.mapNotNull(::refOf).toSet(),
         deviceName = deviceName,
+        rendezvous = rendezvous,
     )
 
     companion object {
@@ -66,6 +68,7 @@ data class StoredSettings(
             autoDownloadLimit = s.autoDownloadLimit,
             mutedSessions = s.mutedSessions.map(::key).toSet(),
             deviceName = s.deviceName.trim(),
+            rendezvous = s.rendezvous.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
         )
     }
 }
