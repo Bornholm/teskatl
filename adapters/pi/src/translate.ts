@@ -74,6 +74,12 @@ export interface PiToolEvent {
 interface Expected {
 	commandId: string;
 	text: string;
+	/**
+	 * Contenu à montrer aux clients à la place de celui de Pi : le texte de
+	 * l'utilisateur et ses pièces jointes, sans les lignes que l'adaptateur
+	 * ajoute pour l'agent.
+	 */
+	shown?: Content[];
 }
 
 /** Contenu d'un message de Pi, en blocs du modèle commun. */
@@ -242,6 +248,8 @@ export class Translator {
 	private currentAgentMessage: string | undefined;
 	private currentUserMessage: string | undefined;
 	private expected: Expected[] = [];
+	/** Contenu montré des messages d'utilisateur en cours, par identifiant. */
+	private shown = new Map<string, Content[]>();
 	/** Appels annoncés en attente d'approbation, puis refusés. */
 	private awaiting = new Set<string>();
 	/** Appels refusés dont la fin est déjà émise. */
@@ -264,8 +272,8 @@ export class Translator {
 	}
 
 	/** Annonce une instruction injectée, pour relier son message à sa commande. */
-	expect(commandId: string, text: string): void {
-		this.expected.push({ commandId, text });
+	expect(commandId: string, text: string, shown?: Content[]): void {
+		this.expected.push({ commandId, text, shown });
 		if (this.expected.length > 100) this.expected.shift();
 	}
 
@@ -319,16 +327,17 @@ export class Translator {
 		const out: Event[] = [];
 		if (message.role === "user") {
 			this.startTurn(out);
-			const content = toContent(message.content);
 			const id = this.idFor(message);
 			this.currentUserMessage = id;
+			const { origin, shown } = this.originOf(textOf(toContent(message.content)));
+			if (shown) this.shown.set(id, shown);
 			const ev: Event = {
 				kind: "message_started",
 				turn_id: this.turnId,
 				message_id: id,
 				role: "user",
-				content,
-				origin: this.originOf(textOf(content)),
+				content: shown ?? toContent(message.content),
+				origin,
 			};
 			this.keyed(ev, id, message);
 			out.push(ev);
@@ -352,13 +361,13 @@ export class Translator {
 		if (this.keys.size > 1000) this.keys.delete(this.keys.keys().next().value as string);
 	}
 
-	private originOf(text: string): Event["origin"] {
+	private originOf(text: string): { origin: Event["origin"]; shown?: Content[] } {
 		const i = this.expected.findIndex((e) => e.text === text);
 		if (i >= 0) {
 			const [e] = this.expected.splice(i, 1);
-			return { kind: "client", command_id: e.commandId };
+			return { origin: { kind: "client", command_id: e.commandId }, shown: e.shown };
 		}
-		return { kind: "local_ui" };
+		return { origin: { kind: "local_ui" } };
 	}
 
 	messageUpdate(message: PiMessage, stream: PiStreamEvent | undefined): Event[] {
@@ -399,9 +408,10 @@ export class Translator {
 			turn_id: this.turnId,
 			message_id: id,
 			role: message.role === "user" ? "user" : "agent",
-			content: toContent(message.content),
+			content: this.shown.get(id) ?? toContent(message.content),
 			status: "complete",
 		};
+		this.shown.delete(id);
 		this.keyed(ev, id, message);
 		this.keys.delete(id);
 		if (message.role === "user") {

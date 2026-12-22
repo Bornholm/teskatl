@@ -233,6 +233,39 @@ describe("PromptHandler et pièces jointes", () => {
 		h.dispose();
 	});
 
+	it("montre aux clients l'instruction telle qu'écrite, avec ses pièces jointes", async () => {
+		const cwd = tmp("tk-cwd-");
+		const tr = new Translator();
+		const sent: PiUserContent[] = [];
+		const h = new PromptHandler({
+			sendAck: () => {},
+			agent: { sendUserMessage: (c) => void sent.push(c) },
+			translator: tr,
+			timeoutMs: 1000,
+			files: {
+				place: (f) => placeInInbox(cwd, f),
+				imagesAllowed: () => false,
+				readBase64: async (abs) => readFileSync(abs).toString("base64"),
+				received: () => {},
+			},
+		});
+		const f = stored("données", "d.csv", "text/csv");
+		h.handle({ type: "prompt", command_id: "c1", content: [{ type: "text", text: "lis ceci" }, { type: "file", file: f }] });
+		await until(() => sent.length > 0);
+		const user = { role: "user", content: [{ type: "text", text: sent[0] as string }], timestamp: 1 };
+		const [, started] = tr.messageStart(user as never);
+		const [ended] = tr.messageEnd(user as never);
+		for (const ev of [started, ended]) {
+			assert.equal(ev.content?.[0].text, "lis ceci");
+			assert.equal(ev.content?.length, 2);
+			assert.equal(ev.content?.[1].type, "file");
+			assert.equal(ev.content?.[1].file?.name, "d.csv");
+			assert.equal(ev.content?.[1].file?.sha256, f.sha256);
+		}
+		assert.deepEqual(started.origin, { kind: "client", command_id: "c1" });
+		h.dispose();
+	});
+
 	it("passe une image en ligne si le modèle lit les images", async () => {
 		const png = Buffer.from("89504e470d0a1a0a", "hex");
 		for (const images of [true, false]) {

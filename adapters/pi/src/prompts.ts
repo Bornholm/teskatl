@@ -16,7 +16,7 @@
 
 import { rm } from "node:fs/promises";
 import { formatSize, inlineImage, type Placed } from "./files.ts";
-import { Codes, type CommandAck, type FileInfo, type Prompt } from "./protocol.ts";
+import { Codes, type CommandAck, type Content, type FileInfo, type Prompt } from "./protocol.ts";
 import type { Translator } from "./translate.ts";
 
 export type PiDeliverAs = "steer" | "followUp";
@@ -174,11 +174,24 @@ export class PromptHandler {
 				}
 			}
 			const text = [...texts, ...lines].join("\n");
+			// Les clients voient l'instruction telle qu'écrite, avec ses
+			// pièces jointes, sans les lignes ajoutées pour l'agent.
+			let k = 0;
+			const shown: Content[] | undefined =
+				placed.length > 0
+					? (p.content ?? []).flatMap((c): Content[] => {
+							if (c.type === "text" && typeof c.text === "string" && c.text.trim() !== "") return [{ type: "text", text: c.text }];
+							if (c.type === "image" && c.data && c.mime_type) return [{ type: "image", data: c.data, mime_type: c.mime_type }];
+							if (c.type !== "file" || !c.file) return [];
+							const f = placed[k++].file;
+							return [{ type: "file", file: { id: f.id, name: f.name, size: f.size, mime_type: f.mime_type, sha256: f.sha256 } }];
+						})
+					: undefined;
 			const content: PiUserContent = images.length > 0 ? [{ type: "text", text }, ...images] : text;
 			// L'agent reçoit l'instruction avant que ses pièces soient
 			// annoncées : une instruction refusée n'annonce rien et ne
 			// laisse rien dans la boîte de réception.
-			if (!this.inject(p, { content, text })) {
+			if (!this.inject(p, { content, text, shown })) {
 				await discard();
 				return;
 			}
@@ -205,9 +218,9 @@ export class PromptHandler {
 	}
 
 	/** Transmet l'instruction à l'agent ; false si l'agent l'a refusée (déjà rejetée). */
-	private inject(p: Prompt, prepared: { content: PiUserContent; text: string }): boolean {
+	private inject(p: Prompt, prepared: { content: PiUserContent; text: string; shown?: Content[] }): boolean {
 		const reject = (code: string, message: string) => this.reject(p.command_id, code, message);
-		this.translator.expect(p.command_id, prepared.text);
+		this.translator.expect(p.command_id, prepared.text, prepared.shown);
 		const timer = setTimeout(() => this.expire(p.command_id), this.timeoutMs);
 		timer.unref?.();
 		this.pending.push({ commandId: p.command_id, text: prepared.text, timer });
