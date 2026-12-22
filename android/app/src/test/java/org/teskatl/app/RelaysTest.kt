@@ -50,12 +50,14 @@ class RelaysTest {
         val health = MutableStateFlow<CoreHealth>(CoreHealth.Ready)
         override val coreHealth = health
         var saving: CompletableDeferred<Unit>? = null
+        var full = false
         override val unusedRelays = MutableStateFlow(emptySet<String>())
         var running = 0
         var most = 0
         val asked = mutableListOf<String>()
         override suspend fun updateSettings(transform: (Settings) -> Settings) {
             saving?.await()
+            if (full) throw java.io.IOException("plus de place")
             settings.update(transform)
         }
         override suspend fun relays() = known
@@ -207,6 +209,33 @@ class RelaysTest {
         settle()
         assertEquals(listOf(site), r.settings.value.relays)
         assertEquals("", vm.state.value.input)
+    }
+
+    // Écriture impossible : rien n'est annoncé comme réglé, et la saisie
+    // peut repartir.
+    @Test
+    fun failedSaveIsSaidAndCanBeRetried() = runTest(main) {
+        val r = repo()
+        val vm = RelaysViewModel(r)
+        settle()
+        r.full = true
+        vm.edit(site)
+        vm.add()
+        settle()
+        assertTrue(vm.state.value.notSaved)
+        assertTrue(vm.state.value.canAdd)
+        assertEquals(site, vm.state.value.input)
+        assertTrue(vm.state.value.rows.isEmpty())
+        r.full = false
+        vm.add()
+        settle()
+        assertFalse(vm.state.value.notSaved)
+        assertEquals(listOf(site), r.settings.value.relays)
+        r.full = true
+        vm.remove(site)
+        settle()
+        assertTrue(vm.state.value.notSaved)
+        assertEquals(site, vm.state.value.rows.single().address)
     }
 
     // Le site répond, mais le cœur n'en veut pas : la ligne le dit.

@@ -676,4 +676,5 @@
     <string name="relays_remove_body">Les machines déjà appairées gardent les relais qu\'elles ont donnés.</string>
     <string name="relays_unchecked">Pas encore vérifiée. L\'application le fera dès qu\'elle sera prête.</string>
     <string name="relays_ignored">Le téléphone n\'utilise pas cette adresse. Retirez-la ou remplacez-la.</string>
+    <string name="relays_not_saved">Le changement n\'a pas été enregistré. Vérifiez la place libre du téléphone, puis réessayez.</string>
 </resources>

@@ -655,6 +655,9 @@ class ScreenshotTest {
     )
 
     @Test
+    fun relaysNotSaved() = relaysShot("relays_not_saved", org.teskatl.app.ui.settings.RelaysUiState(input = relaySite, notSaved = true))
+
+    @Test
     fun relaysEmpty() = relaysShot("relays_empty", org.teskatl.app.ui.settings.RelaysUiState())
 
     @Test

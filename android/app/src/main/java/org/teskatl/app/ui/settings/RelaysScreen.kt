@@ -34,6 +34,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -84,6 +85,8 @@ data class RelaysUiState(
     val adding: Boolean = false,
     // Pourquoi l'adresse saisie n'a pas été ajoutée.
     val refused: RelayAddress? = null,
+    // Le dernier changement n'a pas pu être écrit.
+    val notSaved: Boolean = false,
     val loaded: Boolean = false,
 ) {
     val canAdd get() = input.isNotBlank() && !adding
@@ -100,6 +103,7 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
         val input: String = "",
         val adding: Boolean = false,
         val refused: RelayAddress? = null,
+        val notSaved: Boolean = false,
         val infos: Map<String, RelayAddress> = emptyMap(),
         val checking: Set<String> = emptySet(),
     )
@@ -113,7 +117,7 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
     val state: StateFlow<RelaysUiState> = combine(repo.settings, local, repo.coreHealth, repo.unusedRelays) { s, l, health, unused ->
         RelaysUiState(
             s.relayAddresses.map { RelayRow(it, it in s.relays, it in s.rendezvous, l.infos[it] ?: if (health == CoreHealth.Ready) null else unchecked(it), it in l.checking, it in unused) },
-            l.input, l.adding, l.refused, true,
+            l.input, l.adding, l.refused, l.notSaved, true,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, RelaysUiState())
 
@@ -139,7 +143,7 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
     // Une saisie modifiée rend sans objet la lecture de la précédente.
     fun edit(value: String) {
         adding?.cancel()
-        local.update { it.copy(input = value, adding = false, refused = null) }
+        local.update { it.copy(input = value, adding = false, refused = null, notSaved = false) }
     }
 
     fun add() {
@@ -162,8 +166,22 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
         // D'abord ce qu'elle a donné : une saisie reprise pendant l'écriture
         // ne laisse pas une ligne sans état.
         local.update { it.copy(infos = it.infos + (r.address to r)) }
-        repo.updateSettings { it.copy(relays = (it.relays + r.address).distinct(), rendezvous = (it.rendezvous + r.address).distinct()) }
-        local.update { it.copy(input = "", adding = false, refused = null) }
+        val saved = write { it.copy(relays = (it.relays + r.address).distinct(), rendezvous = (it.rendezvous + r.address).distinct()) }
+        local.update { it.copy(input = if (saved) "" else it.input, adding = false, refused = null) }
+    }
+
+    // Écrit les réglages, ou dit que ce n'est pas fait (stockage plein…).
+    private suspend fun write(change: (Settings) -> Settings): Boolean {
+        val saved = try {
+            repo.updateSettings(change)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+        local.update { it.copy(notSaved = !saved) }
+        return saved
     }
 
     fun check(address: String) {
@@ -174,7 +192,7 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
             // Ajoutée sans vérification, elle prend la forme que le cœur garde.
             val kept = if (r.checked && !r.malformed) r.address else address
             local.update { it.copy(checking = it.checking - address, infos = it.infos + (kept to r)) }
-            if (kept != address) repo.updateSettings { s ->
+            if (kept != address) write { s ->
                 fun List<String>.renamed() = map { if (it == address) kept else it }.distinct()
                 s.copy(relays = s.relays.renamed(), rendezvous = s.rendezvous.renamed())
             }
@@ -182,7 +200,7 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
     }
 
     fun remove(address: String) {
-        viewModelScope.launch { repo.updateSettings { it.copy(relays = it.relays - address, rendezvous = it.rendezvous - address) } }
+        viewModelScope.launch { write { it.copy(relays = it.relays - address, rendezvous = it.rendezvous - address) } }
     }
 
     private companion object {
@@ -228,6 +246,7 @@ fun RelaysScreen(state: RelaysUiState, onBack: () -> Unit, actions: RelaysAction
                     state.refused?.checked == false -> Status(TkIcons.Clock, stringResource(R.string.relays_unchecked), c.attention)
                     state.refused != null -> Status(TkIcons.Warning, state.refused.failure?.let { failureText(it) }.orEmpty(), c.error)
                 }
+                if (state.notSaved) Status(TkIcons.Warning, stringResource(R.string.relays_not_saved), c.error)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton(stringResource(R.string.relays_add), actions.add, enabled = state.canAdd)
                     if (state.canAddAnyway) PillButton(stringResource(R.string.relays_add_anyway), actions.addAnyway, kind = BtnKind.TEXT)
