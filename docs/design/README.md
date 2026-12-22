@@ -23,6 +23,7 @@ Material 3, phone in portrait. The dark theme is the reference theme and the app
 | Conversation | Turn in progress (streamed text, task list, choice between steer and send next, interrupt), tool calls (successful calls folded into one line, failed calls with their reason, refused, jump to latest event), diff and file sent by the agent, tool call detail | F-07, F-09, F-10, F-15 |
 | Input | Attachments with transfer state, session without steering, outgoing message states, destination picker when sharing | F-08, F-09, F-14 |
 | Approval | Pinned banner, request detail, Android notification (full, reduced, hidden, ongoing), resolved states with their origin | F-11, F-16 |
+| Model | Current model above the input, model list with search, refusal, slow or silent machine, read only | |
 | Questions | Banner, answer screen, answer given elsewhere, unknown result, read only, dialog waiting in the terminal | |
 | Files, send queue, settings | Files received in a session, send queue, settings with license and source link, machine settings with forget confirmation | F-13, F-15, F-17 |
 | Degraded states | Offline, reconnecting, session unavailable, session ended, incomplete history, access denied | 12.5 |
@@ -102,6 +103,7 @@ Where the specification left room:
 - A late decision shows a temporary message saying it was not applied, with the decision that was and where it came from.
 - Ended sessions are folded into one line with their count, except those with something left to send. Active sessions follow the order of the specification. A session that waits for an approval, an answer or its terminal comes first and gets an outline on top of its chip.
 - All the questions of the agent fit on one screen and go out together. The send button stays disabled while an answer is missing, and the text above it names the missing ones. "Decline to answer" sits at the end of the questions and asks for confirmation.
+- The model sits on the destination line, not in the header, which already has three chips. It moves to a second line when the text is large. A change shows in the thread as a thin line with who made it.
 - If someone else answers first, the screen stays open. It shows the answer that was kept and, apart, what the user had entered.
 - An ended session replaces the input area with a read-only notice instead of a disabled field.
 - An unavailable session has no attach button, since queuing attachments for later is not decided (DO-03).

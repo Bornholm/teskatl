@@ -89,6 +89,14 @@ These screens depend on fields of the session (see [mobile-schema.md](mobile-sch
 
 A session that waits for an answer comes first in the list.
 
+### Model and reasoning level
+
+The current model and its reasoning level sit next to the destination, above the input field. If the session allows changing them, a tap opens the model screen (`ui/models/`). Offline, or without the capability, the name stays there as plain text.
+
+The screen shows the reasoning levels, the current model, the last five models picked on this phone for this agent, the ones picked in the agent's own settings, then the rest by provider. The machine runs the search and sends 100 models at a time. A daemon that does not know the request never answers, so the screen says after 5 seconds that the machine is slow, and after 30 that the list did not arrive.
+
+The app sends a change once. After an unknown result it reads the current model again from the machine and sends nothing. If an image is attached and the new model does not read images, a line above the attachments says so.
+
 ## Background and notifications
 
 The Go core belongs to the app process (`TeskatlApplication`). The UI and the service share the single instance. The foreground service `LinkService` only keeps the process and its network alive with the screen off, with an ongoing notification that shows the link state and a "Stop" action.
@@ -130,7 +138,7 @@ When a machine is reachable, its settings offer "Request revocation". The machin
 ## App data
 
 - `files/core/`: core state (phone identity, machines, history, send queue, transfers).
-- `files/app-data.json`: settings, drafts of instructions and answers, per-machine muted notifications (DataStore), and the IDs of the last 200 approval decisions taken on this phone, so they read "this phone" in the log. An older decision reads like one from another device with the same name.
+- `files/app-data.json`: settings, drafts of instructions and answers, the models picked last, per-machine muted notifications (DataStore), and the IDs of the last 200 approval decisions taken on this phone, so they read "this phone" in the log. An older decision reads like one from another device with the same name.
 - `files/outgoing/`: private copies of attachments and shared content. A copy is deleted once the machine has verified the upload, when the attachment is removed or dropped, on purge, and when the machine is forgotten. A failed upload keeps its copy so it can be retried.
 - `files/received/<machine>/`: files received from agents. A file deleted from the phone stays in the conversation and can be downloaded again while the machine keeps it.
 - `files/core-options.json` (optional, for testing): core options (the `options` object of [mobile-schema.md](mobile-schema.md#options-input-of-open)), on top of the settings.
