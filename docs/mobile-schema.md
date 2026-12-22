@@ -193,7 +193,7 @@ What a relay address gives. Examples: [`relay_resolved.json`](../mobile/testdata
 
 `relays` and `rendezvous` always hold the last valid answer. With a `failure` and a `fetched_at`, the core keeps using that older answer; without `fetched_at` it has nothing to use. The app has no address to cache. The core stores the last valid answer of each site set through `open` or `setRelays`, and uses it offline. Other sites passed to `resolveRelay` are not written to disk.
 
-The core reads a site again when pairing by code (if its answer is older than 5 minutes) and when it searches for a machine that no longer answers (older than an hour). A paired machine sends resolved multiaddrs, so these addresses matter mostly for pairing by code outside the local network.
+The core reads a site again when pairing by code (if its answer is older than 5 minutes). It looks for the machine meanwhile, and the search gives up after 10 seconds in all. It also reads a site again when it searches for a machine that no longer answers (older than an hour). A paired machine sends resolved multiaddrs, so these addresses matter mostly for pairing by code outside the local network.
 
 ### `status`
 

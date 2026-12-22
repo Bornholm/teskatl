@@ -47,6 +47,11 @@ func Remaining(err error) int {
 // findTimeout borne la recherche d'une machine à partir du seul code.
 const findTimeout = 5 * time.Second
 
+// siteWait est le temps ajouté à une recherche par code pour lire les sites
+// de relais : la recherche entière dure 10 s au plus. Une lecture plus longue
+// continue et sert à l'essai suivant.
+const siteWait = 5 * time.Second
+
 // Pair s'appaire avec une machine à partir du contenu de son QR code ou du
 // code affiché. Avec le seul code, la machine est cherchée sur le réseau
 // local (mDNS) et aux rendez-vous configurés.
@@ -151,7 +156,7 @@ func nextCandidate(err error) bool {
 
 // find cherche les machines qui s'annoncent sous ns : mDNS et rendez-vous.
 func (c *Client) find(ctx context.Context, ns discovery.Namespace) ([]transport.PeerInfo, error) {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithTimeout(ctx, findTimeout+siteWait)
 	defer cancel()
 	var finders []discovery.Discovery
 	if c.md != nil {
@@ -161,7 +166,7 @@ func (c *Client) find(ctx context.Context, ns discovery.Namespace) ([]transport.
 	}
 	local := len(finders)
 	// Les sites de relais sont relus pendant la recherche : celle-ci dure
-	// findTimeout après leur réponse, bornée par relayurl.Timeout.
+	// findTimeout après leur réponse, siteWait de plus au pire.
 	refreshed := c.refreshSites(pairSiteAge)
 	if rc := c.rendezvousClient(nil); rc != nil {
 		finders = append(finders, rc)
@@ -199,7 +204,7 @@ func (c *Client) find(ctx context.Context, ns discovery.Namespace) ([]transport.
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ErrNotFound
+			return nil, notFound()
 		case <-refreshed:
 			refreshed = nil
 			finders = finders[:local]
