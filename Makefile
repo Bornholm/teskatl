@@ -15,8 +15,14 @@ relay:
 # Archives de release dans dist/ : binaires statiques des plateformes
 # publiées et extension Pi (voir scripts/dist.sh et « Publier une version »
 # dans le README).
+# VERSION est obligatoire ici : la valeur par défaut (git describe) n'est pas
+# un tag de release.
 dist:
-	sh scripts/dist.sh $(VERSION)
+ifeq ($(origin VERSION),file)
+	@echo "make dist VERSION=vX.Y.Z (ou vX.Y.Z-rc.N) : la version est obligatoire" >&2; exit 1
+else
+	sh scripts/dist.sh '$(VERSION)'
+endif
 
 # Installation pour l'utilisateur courant, sans droits d'administration :
 # binaire dans $(PREFIX)/bin (~/.local/bin par défaut), unité systemd

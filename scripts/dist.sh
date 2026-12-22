@@ -2,7 +2,8 @@
 # Archives de release dans dist/ (ou $DIST_DIR) : teskatl et teskatl-relay
 # pour chaque plateforme publiée, et l'extension Pi en sources.
 #
-# Usage : scripts/dist.sh <version>, par exemple v1.2.3. La version est
+# Usage : scripts/dist.sh <version>, par exemple v1.2.3 ou v1.2.3-rc.1
+# (format vérifié par scripts/release-version.sh). La version est
 # écrite dans les binaires telle quelle (teskatl version) et, sans le « v »,
 # dans le nom des archives.
 #
@@ -12,6 +13,8 @@
 set -eu
 
 tag=${1:?usage : scripts/dist.sh <version>}
+# Même règle que le tag d'une release, vérifiée avant toute construction.
+bash "$(dirname "$0")/release-version.sh" "$tag" >/dev/null
 version=${tag#v}
 out=${DIST_DIR:-dist}
 epoch=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}

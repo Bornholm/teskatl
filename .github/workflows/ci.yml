@@ -40,7 +40,7 @@ jobs:
         run: go test -race ./...
       # Compile toutes les plateformes publiées, sans rien publier.
       - name: Archives de release
-        run: make dist VERSION=v0.0.0-ci
+        run: make dist VERSION=v0.0.0-rc.1
 
   adapter-pi:
     runs-on: ubuntu-24.04
