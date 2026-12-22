@@ -124,6 +124,14 @@ describe("Translator", () => {
 		assert.deepEqual(typed.origin, { kind: "local_ui" });
 	});
 
+	it("oublie à la fin du tour le contenu montré d'un message resté sans fin", () => {
+		const tr = new Translator();
+		tr.expect("c1", "bonjour [fichier]", [{ type: "text", text: "bonjour" }]);
+		tr.messageStart({ role: "user", content: "bonjour [fichier]" });
+		tr.agentSettled(true);
+		assert.equal((tr as unknown as { shown: Map<string, unknown> }).shown.size, 0);
+	});
+
 	it("termine un tour interrompu ou en erreur", () => {
 		let tr = new Translator();
 		tr.agentStart();

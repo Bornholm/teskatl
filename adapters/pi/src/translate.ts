@@ -320,6 +320,9 @@ export class Translator {
 		this.currentUserMessage = undefined;
 		this.awaiting.clear();
 		this.refused.clear();
+		// Message utilisateur dont la fin n'est jamais venue (interruption) :
+		// son contenu montré ne servira plus.
+		this.shown.clear();
 		return [ev];
 	}
 
