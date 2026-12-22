@@ -304,16 +304,14 @@ func circuits(id string, relays []string) []string {
 	return out
 }
 
-// addPeer donne au transport les adresses connues d'une machine : directes
-// puis circuits (libp2p essaie les directes d'abord), ou les seuls circuits
-// en ForceRelay.
+// addPeer donne au transport les adresses connues d'une machine : celles
+// reçues (directes et circuits) et les circuits par ses relais ; libp2p
+// essaie les directes d'abord. En ForceRelay, les seuls circuits.
 func (c *Client) addPeer(id string, addrs, relays []string) {
 	var list []string
-	if !c.opts.ForceRelay {
-		for _, a := range addrs {
-			if !strings.Contains(a, "/p2p-circuit") {
-				list = append(list, a)
-			}
+	for _, a := range addrs {
+		if !c.opts.ForceRelay || strings.Contains(a, "/p2p-circuit") {
+			list = append(list, a)
 		}
 	}
 	list = append(list, circuits(id, relays)...)
