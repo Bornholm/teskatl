@@ -634,6 +634,59 @@ func TestApprovalAndInterrupt(t *testing.T) {
 	}
 }
 
+// Modèles : l'appareil liste, cherche et change ; le changement paraît dans
+// la session et le journal avec son nom. Hors ligne, rien n'est gardé.
+func TestModels(t *testing.T) {
+	d := newDaemon(t)
+	r := newRecorder()
+	c := openCore(t, t.TempDir(), r)
+	m := pair(t, c, d)
+	r.wait(t, "connexion", func() bool { return connected(r, m.ID) })
+	if err := c.Follow(m.ID, d.session); err != nil {
+		t.Fatal(err)
+	}
+	all := decode[modelsPage](t, must(c.Models(m.ID, d.session, "", 0, 0)))
+	if all.Total != 2 || !all.Models[0].Current || !all.Models[0].Favorite {
+		t.Fatalf("modèles : %+v", all)
+	}
+	mini := decode[modelsPage](t, must(c.Models(m.ID, d.session, "MINI", 0, 0)))
+	if mini.Total != 1 {
+		t.Fatalf("recherche : %+v", mini)
+	}
+	if res := decode[changeResult](t, must(c.SetModel(m.ID, d.session, mini.Models[0].ID, ""))); res.Outcome != ChangeApplied {
+		t.Fatalf("modèle : %+v", res)
+	}
+	for id, code := range map[string]string{"scripted/locked": proto.CodeModelUnavailable, "x/y": proto.CodeUnknownModel} {
+		if res := decode[changeResult](t, must(c.SetModel(m.ID, d.session, id, ""))); res.Outcome != ChangeRefused || res.Failure.Code != code {
+			t.Errorf("%s : %+v", id, res)
+		}
+	}
+	if res := decode[changeResult](t, must(c.SetReasoning(m.ID, d.session, "high", ""))); res.Outcome != ChangeRefused || res.Failure.Code != proto.CodeUnknownLevel {
+		t.Errorf("niveau sur un modèle qui n'en a pas : %+v", res)
+	}
+	key := m.ID + "/" + d.session
+	r.wait(t, "changement vu", func() bool {
+		seen := false
+		for _, e := range r.events[key] {
+			seen = seen || e.Event.Kind == proto.EventSessionUpdated && e.Event.Model == "scripted/mini" && e.Event.Origin.Client == "Pixel"
+		}
+		for _, s := range r.sessions[m.ID] {
+			if s.ID == d.session {
+				return seen && s.Model == "scripted/mini" && s.Reasoning == nil && !s.HasCapability(proto.CapImages)
+			}
+		}
+		return false
+	})
+	d.stop()
+	r.wait(t, "hors ligne", func() bool { return !connected(r, m.ID) })
+	if res := decode[changeResult](t, must(c.SetModel(m.ID, d.session, "scripted/echo", ""))); res.Outcome != ChangeRefused || res.Failure.Code != CodeMachineUnreachable {
+		t.Errorf("hors ligne : %+v", res)
+	}
+	if _, err := c.Models(m.ID, d.session, "", 0, 0); err == nil || CodeOf(err.Error()) != CodeMachineUnreachable {
+		t.Errorf("liste hors ligne : %v", err)
+	}
+}
+
 // Un dialogue local se voit dans la session, puis en disparaît.
 func TestLocalPrompt(t *testing.T) {
 	d := newDaemon(t)
