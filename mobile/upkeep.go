@@ -27,6 +27,9 @@ const (
 	// goneHistory est le délai après lequel une session que la machine ne
 	// liste plus est effacée, depuis sa dernière activité.
 	goneHistory = 30 * 24 * time.Hour
+	// evictAfter est le délai laissé à l'application, après l'ouverture, pour
+	// redire quelles sessions elle suit : rien ne s'efface avant.
+	evictAfter = time.Minute
 	// upkeepEvery sépare deux entretiens complets.
 	upkeepEvery = time.Hour
 	// packEvery est le nombre d'événements après lequel une session est
@@ -91,8 +94,8 @@ func (u *upkeep) take() []logKey {
 // plus ancienne de l'application ; les lectures et les écritures continuent
 // pendant ce temps, et un arrêt au milieu ne perd rien.
 func (c *Core) upkeepLoop() {
-	c.fullUpkeep()
-	t := time.NewTicker(upkeepEvery)
+	c.fullUpkeep(func(logKey, func() error) (bool, error) { return false, nil })
+	t := time.NewTimer(evictAfter)
 	defer t.Stop()
 	for {
 		select {
@@ -108,12 +111,15 @@ func (c *Core) upkeepLoop() {
 				}
 			}
 		case <-t.C:
-			c.fullUpkeep()
+			c.fullUpkeep(c.unlessFollowed)
+			t.Reset(upkeepEvery)
 		}
 	}
 }
 
-func (c *Core) fullUpkeep() {
+// fullUpkeep range, borne et compacte tout l'historique ; evict décide de
+// l'effacement de chaque session (voir store.limit).
+func (c *Core) fullUpkeep(evict func(logKey, func() error) (bool, error)) {
 	keys, err := c.st.reconcile()
 	if err != nil {
 		c.log.Warn("entretien de l'historique impossible", "err", err)
@@ -127,7 +133,7 @@ func (c *Core) fullUpkeep() {
 			c.log.Warn("rangement de l'historique impossible", "session", k.session, "err", err)
 		}
 	}
-	err = c.st.limit(limits{session: maxSessionHistory, total: maxHistory, gone: goneHistory}, time.Now(), c.unlessFollowed)
+	err = c.st.limit(limits{session: maxSessionHistory, total: maxHistory, gone: goneHistory}, time.Now(), evict)
 	if err != nil {
 		c.log.Warn("bornes de l'historique non appliquées", "err", err)
 	}
@@ -139,17 +145,20 @@ func (c *Core) fullUpkeep() {
 }
 
 // unlessFollowed exécute drop si la session n'est pas suivie, et empêche
-// qu'elle le devienne pendant ce temps.
+// qu'elle le devienne pendant ce temps. Sans lien vers sa machine, on ne sait
+// pas si elle est suivie : elle reste.
 func (c *Core) unlessFollowed(k logKey, drop func() error) (bool, error) {
 	c.up.evict.Lock()
 	defer c.up.evict.Unlock()
-	if ml, err := c.linkOf(k.machine); err == nil {
-		ml.mu.Lock()
-		followed := ml.follows[k.session] != nil
-		ml.mu.Unlock()
-		if followed {
-			return false, nil
-		}
+	ml, err := c.linkOf(k.machine)
+	if err != nil {
+		return false, nil
+	}
+	ml.mu.Lock()
+	followed := ml.follows[k.session] != nil
+	ml.mu.Unlock()
+	if followed {
+		return false, nil
 	}
 	return true, drop()
 }

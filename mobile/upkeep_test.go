@@ -338,3 +338,28 @@ func TestLimitCutsInsideHugeTurn(t *testing.T) {
 		t.Fatalf("début %s, fin %d", got[0].Event.Kind, got[len(got)-1].Seq)
 	}
 }
+
+// À l'ouverture, l'application n'a pas encore redit ce qu'elle suit : rien ne
+// s'efface. Une machine sans lien ne dit rien non plus de ses suivis.
+func TestNoEvictionBeforeFollows(t *testing.T) {
+	dir := t.TempDir()
+	st, err := openStore(filepath.Join(dir, "history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := logKey{"m", "s"}
+	old := time.Now().Add(-2 * goneHistory)
+	put(t, st, k, 1, journaltest.Hard(3, 1), old)
+	if err := st.saveSession(sessionView{MachineID: "m", Gone: true, SessionInfo: proto.SessionInfo{ID: "s", LastActivity: old}}); err != nil {
+		t.Fatal(err)
+	}
+	st.close()
+	c := openCore(t, dir, newRecorder())
+	time.Sleep(300 * time.Millisecond)
+	if len(kept(t, c.st, k)) == 0 {
+		t.Fatal("historique effacé à l'ouverture")
+	}
+	if done, err := c.unlessFollowed(k, func() error { t.Error("effacement sans lien"); return nil }); done || err != nil {
+		t.Fatal(done, err)
+	}
+}
