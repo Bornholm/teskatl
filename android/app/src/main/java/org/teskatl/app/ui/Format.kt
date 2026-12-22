@@ -170,9 +170,10 @@ fun fileSize(bytes: Long): String = when {
     else -> stringResource(R.string.size_gb, decimal(bytes / 1_000_000_000.0, 1))
 }
 
-// Taille en Mo binaires arrondis, pour le stockage local : « 184 Mo ».
+// Taille du stockage local, dans les unités des fichiers : un historique
+// de quelques centaines de Ko ne s'affiche pas « 0 Mo ».
 @Composable
-fun storageSize(bytes: Long): String = stringResource(R.string.size_mb, (bytes / (1024 * 1024)).toString())
+fun storageSize(bytes: Long): String = fileSize(bytes)
 
 @Composable
 fun plural(id: Int, n: Int): String = pluralStringResource(id, n, n)
