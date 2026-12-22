@@ -22,6 +22,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.teskatl.app.model.PairingProgress
+import org.teskatl.app.model.PairingInput
 import org.teskatl.app.data.TeskatlRepository
 import java.time.Instant
 import org.teskatl.app.model.OutgoingCommand
@@ -180,6 +182,22 @@ class ViewModelTest {
         vm.submitCode()
         assertTrue((vm.stage.value as PairingStage.Code).invalid)
         assertFalse(vm.stage.value is PairingStage.Progress)
+    }
+
+    // Le contenu d'un QR code collé dans le champ du code part tel quel,
+    // casse comprise, comme une lecture de QR code.
+    @Test
+    fun pastedInviteStartsQrPairing() = runTest(dispatcher) {
+        val seen = mutableListOf<PairingInput>()
+        val r = object : TeskatlRepository by repo() {
+            override fun pair(input: PairingInput) = kotlinx.coroutines.flow.flowOf<PairingProgress>(PairingProgress.Cancelled).also { seen += input }
+        }
+        val vm = PairingViewModel(r, null)
+        vm.showCode()
+        vm.edit(" teskatl1:ogGkAXg0MTJE ")
+        vm.submitCode()
+        advanceUntilIdle()
+        assertEquals(listOf<PairingInput>(PairingInput.QrPayload("teskatl1:ogGkAXg0MTJE")), seen)
     }
 
     @Test

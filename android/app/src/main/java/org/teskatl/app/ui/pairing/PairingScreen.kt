@@ -93,6 +93,10 @@ private val CODE = Regex("^\\d{3}([-.\\s]+[a-zà-ÿ]+){3}$")
 
 fun isPairingCode(text: String) = CODE.matches(text.trim().lowercase())
 
+// Contenu d'un QR code d'appairage, collé à la place du code court (caméra
+// absente ou refusée) : il garde sa casse.
+fun isPairingInvite(text: String) = text.trim().startsWith("teskatl1:", ignoreCase = true)
+
 class PairingViewModel(private val repo: TeskatlRepository, qrPayload: String?) : ViewModel() {
     private val _stage = MutableStateFlow<PairingStage>(PairingStage.Scan)
     val stage: StateFlow<PairingStage> = _stage
@@ -112,11 +116,15 @@ class PairingViewModel(private val repo: TeskatlRepository, qrPayload: String?) 
     }
 
     fun edit(text: String) {
-        _stage.value = PairingStage.Code(text.lowercase())
+        _stage.value = PairingStage.Code(if (isPairingInvite(text)) text else text.lowercase())
     }
 
     fun submitCode() {
         val text = (_stage.value as? PairingStage.Code)?.text?.trim() ?: return
+        if (isPairingInvite(text)) {
+            start(PairingInput.QrPayload(text))
+            return
+        }
         if (!isPairingCode(text)) {
             _stage.value = PairingStage.Code(text, invalid = true)
             return
