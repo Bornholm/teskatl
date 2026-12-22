@@ -49,6 +49,9 @@ type Options struct {
 	// ExpiryPrompt déclenche une demande qui expire sans réponse. Sans elle,
 	// le scénario d'expiration est sauté.
 	ExpiryPrompt string
+	// QuestionPrompt fait poser une ou plusieurs questions par l'agent. Sans
+	// elle, les scénarios de questionnaires sont sautés.
+	QuestionPrompt string
 	// CancelPrompt donne un tour assez long pour être interrompu. Sans
 	// elle, le scénario d'interruption est sauté.
 	CancelPrompt string
@@ -267,6 +270,13 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 			}
 			checkRejected(t, acks, opts.Timeout, proto.CodeCapabilityMissing)
 		}
+		if !info.HasCapability(proto.CapQuestions) {
+			acks, err := client.AnswerQuestions(proto.QuestionReply{CommandID: newCommandID("cap-questions"), SessionID: info.ID, QuestionnaireID: "q-x", Decline: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkRejected(t, acks, opts.Timeout, proto.CodeCapabilityMissing)
+		}
 		if !info.HasCapability(proto.CapCancel) {
 			acks, err := client.Cancel(proto.Cancel{CommandID: newCommandID("cap-cancel"), SessionID: info.ID, TurnID: "t-x"})
 			if err != nil {
@@ -277,6 +287,7 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 	})
 
 	runApprovals(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
+	runQuestions(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
 	runFiles(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
 
 	t.Run("journal", func(t *testing.T) {
@@ -329,6 +340,14 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 		t.Run("approval_daemon_restart", func(t *testing.T) {
 			s := &scenario{env: env, client: client, col: col, info: info, opts: opts}
 			approvalAfterRestart(t, top, s)
+			client, col = s.client, s.col
+		})
+	}
+
+	if info.HasCapability(proto.CapQuestions) && opts.QuestionPrompt != "" {
+		t.Run("question_daemon_restart", func(t *testing.T) {
+			s := &scenario{env: env, client: client, col: col, info: info, opts: opts}
+			questionAfterRestart(t, top, s)
 			client, col = s.client, s.col
 		})
 	}

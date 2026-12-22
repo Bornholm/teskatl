@@ -35,6 +35,9 @@ const (
 	TypeApprovalReply = "approval_reply"
 	// TypeCancel : interruption d'un tour précis. Aussi client vers démon.
 	TypeCancel = "cancel"
+	// TypeQuestionReply : réponse d'un client à un questionnaire. Aussi
+	// client vers démon.
+	TypeQuestionReply = "question_reply"
 
 	// Client vers démon.
 	TypeClientHello  = "client_hello"
@@ -90,7 +93,11 @@ type Hello struct {
 	// LocalPrompt est le dialogue local ouvert au moment de l'annonce : il
 	// remplace ce que le démon savait. Facultatif.
 	LocalPrompt *LocalPrompt `json:"local_prompt,omitempty"`
-	Extra       Extra        `json:"extra,omitempty"`
+	// Questions sont les questionnaires ouverts, et Tasks la liste de tâches,
+	// au moment de l'annonce ; mêmes règles que LocalPrompt.
+	Questions []Questionnaire `json:"questions,omitempty"`
+	Tasks     *TaskList       `json:"tasks,omitempty"`
+	Extra     Extra           `json:"extra,omitempty"`
 }
 
 // ClientHello ouvre une connexion de client.
@@ -481,6 +488,7 @@ var decoders = map[string]func() Message{
 	TypeApprovalResult:  func() Message { return &ApprovalResult{} },
 	TypeApprovalReply:   func() Message { return &ApprovalReply{} },
 	TypeCancel:          func() Message { return &Cancel{} },
+	TypeQuestionReply:   func() Message { return &QuestionReply{} },
 	TypeGetStatus:       func() Message { return &GetStatus{} },
 	TypeStatus:          func() Message { return &Status{} },
 	TypeListSessions:    func() Message { return &ListSessions{} },

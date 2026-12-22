@@ -92,6 +92,31 @@
 // reste celui du tour : un lecteur plus ancien ignore ces champs. Aucun
 // message n'y répond à distance.
 //
+// # Questions
+//
+// Une session qui déclare la capacité "questions" peut poser des questions :
+// question_asked ouvre un questionnaire (une ou plusieurs questions, choix
+// simple ou multiple, réponse libre), que le démon garde dans
+// SessionInfo.Questions jusqu'à question_closed. Un client répond par
+// "question_reply" ; le démon vérifie que la réponse convient
+// (bad_request) et que le questionnaire est ouvert (question_closed,
+// unknown_question), puis la transmet. L'adaptateur arbitre seul avec
+// l'interface locale : il publie question_closed, avec la réponse et son
+// origine, puis accuse la commande. Comme une décision, une réponse n'est
+// jamais rejouée après une coupure.
+//
+// Un questionnaire en attente survit à une coupure ou à un redémarrage du
+// démon : "hello" redit ceux qui sont ouverts. Ceux qu'une autre instance de
+// l'adaptateur ne redit pas sont clos par le démon ("closed"), de même à la
+// fin de la session. Le dialogue local qui montre un questionnaire n'est pas
+// signalé en plus par local_prompt_opened.
+//
+// # Tâches
+//
+// Un agent qui tient une liste de tâches la publie en entier par
+// tasks_updated à chaque changement, et la redit dans "hello". Le démon garde
+// la dernière dans SessionInfo.Tasks.
+//
 // # Interruption
 //
 // Un client envoie un "cancel" qui nomme le tour à interrompre. Le démon le
@@ -156,7 +181,7 @@
 // reprend : "get_status", "list_sessions", "subscribe", "unsubscribe", et
 // pour les fichiers "file_announce", "file_write", "file_read", "list_files". Il
 // envoie aussi des commandes visant une session ("prompt", "approval_reply",
-// "cancel"), que le démon accuse par "command_ack" : reçue, puis acceptée
+// "cancel", "question_reply"), que le démon accuse par "command_ack" : reçue, puis acceptée
 // par l'agent ou rejetée.
 // Un abonnement reçoit des "record" : un événement de session avec son numéro
 // de séquence, croissant et sans réutilisation dans la session, y compris

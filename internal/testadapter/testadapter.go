@@ -17,6 +17,9 @@
 //     ajoutée par la politique de l'adaptateur ; "agent-approval" : la
 //     demande vient du mécanisme de l'agent ;
 //   - "expire" : la demande expire vite (Config.ApprovalTimeout, ou 300 ms) ;
+//   - "ask" : l'agent pose deux questions et attend une réponse ; avec
+//     "ask local", l'interface locale simulée répond après quelques pas ;
+//   - "tasks" : l'agent publie une liste de tâches ;
 //   - "local-prompt" : un dialogue de l'interface locale, que Teskatl ne
 //     tranche pas, reste ouvert quelques pas ;
 //   - "local-accept", "local-deny" : l'interface locale simulée décide
@@ -101,7 +104,7 @@ func (c *Config) defaults() {
 		c.Capabilities = []string{
 			proto.CapStreaming, proto.CapSteer, proto.CapFollowUp,
 			proto.CapToolDetails, proto.CapSessionLinks,
-			proto.CapApprovals, proto.CapCancel,
+			proto.CapApprovals, proto.CapQuestions, proto.CapCancel,
 			proto.CapFileUpload, proto.CapFileOffer,
 		}
 		if c.Transcript != "" || len(c.History) > 0 {
@@ -166,6 +169,10 @@ type sessionState struct {
 	approvals map[string]*pendingApproval
 	resolved  map[string]proto.Resolution
 	approvalN int
+	// questions sont les questionnaires ouverts, closedQuestions les clos.
+	questions       map[string]*pendingQuestion
+	closedQuestions map[string]bool
+	tasks           *proto.TaskList
 	// localPrompt est le dialogue local ouvert.
 	localPrompt *proto.LocalPrompt
 	// offers attendent le résultat d'une offre de fichier ; placed garde
@@ -195,6 +202,7 @@ type numbered struct {
 func newState(cfg Config) *sessionState {
 	st := &sessionState{
 		stream: cfg.Stream, max: cfg.Buffer, keyPrefix: fmt.Sprintf("k%d-", time.Now().UnixNano()),
+		questions: map[string]*pendingQuestion{}, closedQuestions: map[string]bool{},
 		approvals: map[string]*pendingApproval{}, resolved: map[string]proto.Resolution{},
 		offers: map[string]chan proto.FileOfferResult{}, placed: map[string][]placed{},
 	}
@@ -303,11 +311,11 @@ func connect(ctx context.Context, cfg Config, st *sessionState, state, turnID st
 	a := &Adapter{cfg: cfg, nc: nc, w: proto.NewWriter(nc), r: proto.NewReader(nc), state: st}
 	_ = nc.SetDeadline(time.Now().Add(10 * time.Second))
 	st.mu.Lock()
-	localPrompt := st.localPrompt
+	localPrompt, questions, tasks := st.localPrompt, st.openQuestions(), st.tasks
 	st.mu.Unlock()
 	err = a.w.Write(&proto.Hello{
-		LocalPrompt: localPrompt,
-		Versions:    cfg.Versions, Agent: cfg.Agent, Capabilities: cfg.Capabilities,
+		LocalPrompt: localPrompt, Questions: questions, Tasks: tasks,
+		Versions: cfg.Versions, Agent: cfg.Agent, Capabilities: cfg.Capabilities,
 		Cwd: cfg.Cwd, AgentSessionID: cfg.AgentSessionID, Link: cfg.Link, State: state, TurnID: turnID,
 		Model: "scripted/echo", Stream: st.stream,
 		Extra: proto.Extra{cfg.Agent.Name: json.RawMessage(`{"scripted":true}`)},
@@ -378,6 +386,8 @@ func (a *Adapter) Run(ctx context.Context) error {
 			a.onReply(m)
 		case *proto.Cancel:
 			a.onCancel(m)
+		case *proto.QuestionReply:
+			a.onQuestionReply(m)
 		case *proto.FileOfferResult:
 			a.onOfferResult(m)
 		case *proto.Error:
@@ -542,6 +552,17 @@ func (a *Adapter) turn(p *proto.Prompt) {
 			interrupted()
 			return
 		}
+	}
+	if strings.Contains(text, "ask") && !a.questionStep(ctx, turnID, text, step) {
+		interrupted()
+		return
+	}
+	if strings.Contains(text, "tasks") {
+		list := &proto.TaskList{Items: []proto.Task{{ID: "1", Title: "Lire", Status: proto.TaskCompleted}, {ID: "2", Title: "Écrire", Status: proto.TaskInProgress, Activity: "écrit", DependsOn: []string{"1"}}}}
+		st.mu.Lock()
+		st.tasks = list
+		st.mu.Unlock()
+		emit(proto.Event{Kind: proto.EventTasksUpdated, Tasks: list})
 	}
 	if strings.Contains(text, "local-prompt") {
 		p := &proto.LocalPrompt{Kind: proto.PromptConfirm, Title: "Continuer ?"}

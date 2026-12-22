@@ -1,0 +1,1 @@
+{"type":"event","seq":35,"event":{"kind":"question_closed","turn_id":"t1","questionnaire":{"id":"q-51c0","questions":[{"text":"Quelle base ?","options":[{"label":"SQLite"},{"label":"bbolt"}]}],"resolution":{"outcome":"answered","answers":[{"question":0,"options":[0]}],"decided_by":{"kind":"client","client":"Pixel","command_id":"cmd-9"}}},"key":"q-51c0"}}

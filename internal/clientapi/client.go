@@ -388,6 +388,12 @@ func (c *Client) Cancel(p proto.Cancel) (<-chan proto.CommandAck, error) {
 	return c.command(p.CommandID, &p)
 }
 
+// AnswerQuestions soumet la réponse à un questionnaire. Les accusés arrivent
+// comme pour Prompt.
+func (c *Client) AnswerQuestions(p proto.QuestionReply) (<-chan proto.CommandAck, error) {
+	return c.command(p.CommandID, &p)
+}
+
 func (c *Client) command(commandID string, m proto.Message) (<-chan proto.CommandAck, error) {
 	if commandID == "" {
 		return nil, errors.New("commande sans identifiant")

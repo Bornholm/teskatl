@@ -387,6 +387,19 @@ func (l *Link) Cancel(ctx context.Context, c proto.Cancel) (proto.CommandAck, er
 	return finalAck(ctx, ch)
 }
 
+// AnswerQuestions répond à un questionnaire et rend l'accusé final.
+func (l *Link) AnswerQuestions(ctx context.Context, p proto.QuestionReply) (proto.CommandAck, error) {
+	conn, err := l.current()
+	if err != nil {
+		return proto.CommandAck{}, err
+	}
+	ch, err := conn.AnswerQuestions(p)
+	if err != nil {
+		return proto.CommandAck{}, err
+	}
+	return finalAck(ctx, ch)
+}
+
 // Follow est le suivi d'une session à travers les reconnexions.
 type Follow struct {
 	l       *Link

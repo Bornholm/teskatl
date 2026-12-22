@@ -21,6 +21,14 @@ var deadline = t0.Add(5 * time.Minute)
 
 var historyAt = t0.Add(-48 * time.Hour)
 
+var sampleQuestionnaire = Questionnaire{
+	ID: "q-51c0", TurnID: "t1", ToolCallID: "call-3", AskedAt: &t0,
+	Questions: []Question{
+		{Header: "Base", Text: "Quelle base ?", FreeText: true, Options: []QuestionOption{{Label: "SQLite", Description: "un fichier"}, {Label: "bbolt", Preview: true}}},
+		{Header: "Options", Text: "Quoi d'autre ?", Multiple: true, FreeText: true, Options: []QuestionOption{{Label: "Tests"}, {Label: "Docs"}, {Label: "CI"}}},
+	},
+}
+
 // samples donne un exemple de chaque message. Chaque exemple a son fichier
 // de référence dans testdata, qui fixe le format sur le fil.
 var samples = []struct {
@@ -119,6 +127,24 @@ var samples = []struct {
 		ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent"}, Capabilities: []string{CapLocalUI}, Cwd: "/w",
 		State: StateRunning, TurnID: "t1", StartedAt: t0, LastActivity: t0, FirstSeq: 1, LastSeq: 9,
 		LocalPrompt: &LocalPrompt{Kind: PromptConfirm, Title: "Lancer rm -rf build ?", OpenedAt: &t0},
+	}}}},
+	{"question_reply", &QuestionReply{CommandID: "cmd-9", SessionID: "a1b2c3d4e5f6", QuestionnaireID: "q-51c0", Note: "plutôt vite",
+		Answers: []QuestionAnswer{{Question: 0, Options: []int{1}}, {Question: 1, Options: []int{0, 2}, Text: "et du café", Note: "sans sucre"}}}},
+	{"question_reply_decline", &QuestionReply{CommandID: "cmd-10", QuestionnaireID: "q-51c0", Decline: true, Origin: &Origin{Kind: OriginClient, Client: "Pixel"}}},
+	{"event_question_asked", &EventMsg{Seq: 34, Event: Event{Kind: EventQuestionAsked, TurnID: "t1", Key: "q-51c0", Questionnaire: &sampleQuestionnaire}}},
+	{"event_question_closed", &EventMsg{Seq: 35, Event: Event{Kind: EventQuestionClosed, TurnID: "t1", Key: "q-51c0", Questionnaire: &Questionnaire{
+		ID: "q-51c0", Questions: []Question{{Text: "Quelle base ?", Options: []QuestionOption{{Label: "SQLite"}, {Label: "bbolt"}}}},
+		Resolution: &QuestionResolution{Outcome: QuestionAnswered, Answers: []QuestionAnswer{{Question: 0, Options: []int{0}}}, DecidedBy: Decider{Kind: DeciderClient, Client: "Pixel", CommandID: "cmd-9"}},
+	}}}},
+	{"event_tasks_updated", &EventMsg{Seq: 36, Event: Event{Kind: EventTasksUpdated, TurnID: "t1", Tasks: &TaskList{Items: []Task{
+		{ID: "1", Title: "Lire le code", Status: TaskCompleted}, {ID: "2", Title: "Écrire les tests", Status: TaskInProgress, Activity: "écrit les tests", DependsOn: []string{"1"}},
+	}}}}},
+	{"event_tasks_cleared", &EventMsg{Seq: 37, Event: Event{Kind: EventTasksUpdated, Tasks: &TaskList{Items: []Task{}}}}},
+	{"event_message_extension", &EventMsg{Seq: 38, Event: Event{Kind: EventMessageEnded, MessageID: "m3", Role: RoleAgent, Status: MessageComplete, Content: TextContent("Sous-agent terminé"), Origin: &Origin{Kind: OriginExtension, Name: "subagents"}}}},
+	{"sessions_questions", &Sessions{ID: "r7", Sessions: []SessionInfo{{
+		ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent"}, Capabilities: []string{CapQuestions}, Cwd: "/w",
+		State: StateRunning, TurnID: "t1", StartedAt: t0, LastActivity: t0, FirstSeq: 1, LastSeq: 9,
+		Questions: []Questionnaire{sampleQuestionnaire}, Tasks: &TaskList{Items: []Task{{ID: "1", Title: "Lire le code", Status: TaskPending}}},
 	}}}},
 	{"file_announce", &FileAnnounce{ID: "r8", SessionID: "a1b2c3d4e5f6", File: FileInfo{
 		Name: "capture.png", Size: 48213, MimeType: "image/png", Direction: DirectionToAgent,
@@ -315,5 +341,35 @@ func TestEmptyMessage(t *testing.T) {
 func TestByeCarriesOnlyReason(t *testing.T) {
 	if n := reflect.TypeOf(Bye{}).NumField(); n != 1 {
 		t.Fatalf("Bye a %d champs, seul le motif est attendu", n)
+	}
+}
+
+func TestQuestionnaireCheck(t *testing.T) {
+	q := sampleQuestionnaire
+	ok := []QuestionAnswer{{Question: 1, Options: []int{0, 2}, Text: "x"}, {Question: 0, Text: "autre"}}
+	if err := q.Check(ok, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Check(nil, true); err != nil {
+		t.Fatal(err)
+	}
+	second := QuestionAnswer{Question: 1, Options: []int{0}}
+	for name, answers := range map[string][]QuestionAnswer{
+		"rien":               nil,
+		"question manquante": {second},
+		"question en double": {second, second},
+		"hors bornes":        {{Question: 2, Text: "x"}, second},
+		"choix inconnu":      {{Question: 0, Options: []int{2}}, second},
+		"deux choix":         {{Question: 0, Options: []int{0, 1}}, second},
+		"choix et texte":     {{Question: 0, Options: []int{0}, Text: "x"}, second},
+		"choix répété":       {{Question: 0, Options: []int{0}}, {Question: 1, Options: []int{1, 1}}},
+		"texte vide":         {{Question: 0, Text: "  "}, second},
+	} {
+		if q.Check(answers, false) == nil {
+			t.Errorf("%s : réponse acceptée", name)
+		}
+	}
+	if q.Check(ok, true) == nil {
+		t.Error("refus avec des réponses accepté")
 	}
 }

@@ -226,6 +226,13 @@ func Serve(c Conn, h *proto.ClientHello, opts Options) {
 				reg.Cancel(p, origin, acker(id))
 			}
 
+		case *proto.QuestionReply:
+			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
+				p := *m
+				p.SessionID = id
+				reg.AnswerQuestions(p, origin, acker(id))
+			}
+
 		case *proto.Unknown:
 			log.Debug("type de message inconnu ignoré", "type", m.Type)
 

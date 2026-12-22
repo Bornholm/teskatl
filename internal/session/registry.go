@@ -332,6 +332,10 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		replay := h.Stream != "" && h.Stream == e.source.Stream
 		received := r.useStream(e, h.Stream)
 		r.adoptLocalPrompt(e, h.LocalPrompt, replay)
+		r.adoptQuestions(e, h.Questions, replay)
+		if h.Tasks != nil {
+			e.info.Tasks = h.Tasks
+		}
 		r.save(e)
 		e.setTurn(initial == proto.StateRunning, h.TurnID)
 		r.save(e)
@@ -351,6 +355,7 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		StartedAt:      now,
 		LastActivity:   now,
 		LocalPrompt:    openedAt(h.LocalPrompt, now),
+		Tasks:          h.Tasks,
 		Extra:          h.Extra,
 	}
 	if h.Link != nil {
@@ -370,6 +375,7 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		info.Link = &proto.Link{Relation: proto.RelationResumes, AgentSessionID: h.AgentSessionID, SessionID: prev}
 	}
 	e := newEntry(info)
+	r.adoptQuestions(e, h.Questions, false)
 	r.sessions[info.ID] = e
 	r.active[key] = info.ID
 	e.adapter = a
@@ -464,6 +470,14 @@ func checkEvent(ev proto.Event) error {
 	if ev.Kind == proto.EventLocalPromptOpened && ev.LocalPrompt == nil {
 		return errorf(proto.CodeBadRequest, "dialogue local sans description")
 	}
+	switch ev.Kind {
+	case proto.EventQuestionAsked, proto.EventQuestionClosed:
+		return checkQuestionnaire(ev)
+	case proto.EventTasksUpdated:
+		if ev.Tasks == nil {
+			return errorf(proto.CodeBadRequest, "changement de tâches sans liste")
+		}
+	}
 	return nil
 }
 
@@ -531,10 +545,22 @@ func (r *Registry) PublishSeq(sessionID string, a Adapter, ev proto.Event, seq u
 		r.skip(e, src)
 		return err
 	}
+	if ev.Kind == proto.EventQuestionAsked {
+		ev = asked(ev, r.opts.Now())
+	}
 	if _, err := r.append(e, ev, src); err != nil {
 		return errorf(proto.CodeInternal, "journalisation impossible : %v", err)
 	}
 	switch ev.Kind {
+	case proto.EventQuestionAsked:
+		e.openQuestion(*ev.Questionnaire)
+		r.save(e)
+	case proto.EventQuestionClosed:
+		e.closeQuestion(ev.Questionnaire.ID)
+		r.save(e)
+	case proto.EventTasksUpdated:
+		e.info.Tasks = ev.Tasks
+		r.save(e)
 	case proto.EventTurnStarted:
 		e.setTurn(true, ev.TurnID)
 		r.refreshState(e)
@@ -704,6 +730,7 @@ func (r *Registry) end(e *entry, reason string) []*command {
 	if r.active[key] == e.info.ID {
 		delete(r.active, key)
 	}
+	r.abandonQuestions(e)
 	e.info.EndReason = reason
 	e.info.LocalPrompt = nil
 	r.append(e, proto.Event{Kind: proto.EventSessionEnded, Reason: reason, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)

@@ -1,0 +1,1 @@
+{"type":"event","seq":36,"event":{"kind":"tasks_updated","turn_id":"t1","tasks":{"items":[{"id":"1","title":"Lire le code","status":"completed"},{"id":"2","title":"Écrire les tests","status":"in_progress","activity":"écrit les tests","depends_on":["1"]}]}}}

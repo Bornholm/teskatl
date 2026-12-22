@@ -32,6 +32,7 @@ func launcher(cfg testadapter.Config) conformance.Launcher {
 func scripted(o conformance.Options) conformance.Options {
 	o.ApprovalPrompt = "approve ceci"
 	o.ExpiryPrompt = "approve expire"
+	o.QuestionPrompt = "ask"
 	o.CancelPrompt = "slow, très lentement"
 	o.Repeat = 20
 	o.ReadPrompt = "read le fichier joint"

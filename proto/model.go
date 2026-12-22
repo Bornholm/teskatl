@@ -48,6 +48,9 @@ const (
 	CapCancel = "cancel"
 	// CapApprovals : la session émet des demandes d'approbation.
 	CapApprovals = "approvals"
+	// CapQuestions : l'agent peut poser des questions, et un client y
+	// répondre (question_reply).
+	CapQuestions = "questions"
 	// CapImages : une instruction peut contenir des images.
 	CapImages = "images"
 	// CapFileUpload : la session reçoit des fichiers.
@@ -213,6 +216,8 @@ type Origin struct {
 	CommandID string `json:"command_id,omitempty"`
 	// Client nomme le client à l'origine d'une commande.
 	Client string `json:"client,omitempty"`
+	// Name nomme l'extension, pour une origine "extension".
+	Name string `json:"name,omitempty"`
 }
 
 // Origines possibles.
@@ -221,6 +226,11 @@ const (
 	OriginClient  = "client"
 	OriginAgent   = "agent"
 	OriginDaemon  = "daemon"
+	// OriginExtension : une extension de l'agent a mis le message dans la
+	// conversation. Il porte le rôle "agent", faute de mieux pour un
+	// lecteur qui ne connaît pas cette origine, mais le modèle ne l'a pas
+	// écrit.
+	OriginExtension = "extension"
 )
 
 // Rôles d'un message.
@@ -406,6 +416,16 @@ const (
 	EventLocalPromptOpened = "local_prompt_opened"
 	EventLocalPromptClosed = "local_prompt_closed"
 
+	// Questionnaire, émis par l'adaptateur : question_asked à l'ouverture,
+	// question_closed à l'issue, avec sa Resolution. La clé des deux est
+	// l'identifiant du questionnaire. L'état de la session ne change pas.
+	EventQuestionAsked  = "question_asked"
+	EventQuestionClosed = "question_closed"
+
+	// EventTasksUpdated, émis par l'adaptateur : la liste de tâches de
+	// l'agent a changé. L'événement la porte en entier.
+	EventTasksUpdated = "tasks_updated"
+
 	// Journal : des événements manquent, par exemple pendant une coupure
 	// entre l'adaptateur et le démon.
 	EventHistoryGap = "history_gap"
@@ -446,6 +466,10 @@ type Event struct {
 	Approval *Approval `json:"approval,omitempty"`
 	// LocalPrompt, pour local_prompt_opened.
 	LocalPrompt *LocalPrompt `json:"local_prompt,omitempty"`
+	// Questionnaire, pour question_asked et question_closed.
+	Questionnaire *Questionnaire `json:"questionnaire,omitempty"`
+	// Tasks, pour tasks_updated.
+	Tasks *TaskList `json:"tasks,omitempty"`
 	// File d'un fichier offert ou reçu.
 	File *FileInfo `json:"file,omitempty"`
 
@@ -518,7 +542,12 @@ type SessionInfo struct {
 	// LocalPrompt est le dialogue qui attend une réponse dans l'interface
 	// locale, absent sinon.
 	LocalPrompt *LocalPrompt `json:"local_prompt,omitempty"`
-	Extra       Extra        `json:"extra,omitempty"`
+	// Questions sont les questionnaires en attente, dans l'ordre de leur
+	// arrivée : un client qui se (re)connecte les retrouve.
+	Questions []Questionnaire `json:"questions,omitempty"`
+	// Tasks est la liste de tâches de l'agent ; absente s'il n'en tient pas.
+	Tasks *TaskList `json:"tasks,omitempty"`
+	Extra Extra     `json:"extra,omitempty"`
 }
 
 // HasCapability indique si la session déclare la capacité.
@@ -575,6 +604,11 @@ const (
 	CodeApprovalResolved = "approval_resolved"
 	// CodeUnknownApproval : aucune demande de ce nom dans la session.
 	CodeUnknownApproval = "unknown_approval"
+	// CodeUnknownQuestion : aucun questionnaire de ce nom dans la session.
+	CodeUnknownQuestion = "unknown_question"
+	// CodeQuestionClosed : le questionnaire est déjà clos ; la réponse n'a
+	// pas été appliquée.
+	CodeQuestionClosed = "question_closed"
 	// CodeTurnEnded : le tour visé par une interruption est terminé ; rien
 	// n'a été interrompu (ERR-06).
 	CodeTurnEnded = "turn_ended"

@@ -1,0 +1,1 @@
+{"type":"event","seq":38,"event":{"kind":"message_ended","message_id":"m3","role":"agent","content":[{"type":"text","text":"Sous-agent terminé"}],"status":"complete","origin":{"kind":"extension","name":"subagents"}}}
