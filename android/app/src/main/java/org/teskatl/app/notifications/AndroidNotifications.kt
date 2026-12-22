@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -100,7 +102,15 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
             n.key, ID,
             build(n, if (failed) n.content.actions else listOf(NotificationAction.OPEN), text, timeout = if (failed) null else RESULT_SHOWN_MS, silent = true, result = !failed),
         )
+        // Android retire le résultat à l'échéance mais garde le résumé du
+        // groupe, qui resterait seul et vide : il est retiré après.
+        if (!failed) {
+            val g = group(n.content.ref)
+            main.postDelayed({ dropEmptySummary(g) }, RESULT_SHOWN_MS + 1_000)
+        }
     }
+
+    private val main = Handler(Looper.getMainLooper())
 
     private fun kindText(c: NotificationContent): String {
         val label = context.getString(
