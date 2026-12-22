@@ -289,12 +289,24 @@ func (c *Core) CancelTransfer(transferID string) error {
 	if !activeTransfer(t.State) {
 		return errorf(CodeBadRequest, "aucun transfert en cours (état %s)", t.State)
 	}
+	if cancelCheckedHook != nil {
+		cancelCheckedHook(transferID)
+	}
 	if !c.stopTransfer(transferID, stopCancelled) {
 		// Pas de goroutine (cœur en cours de fermeture) : l'état suffit.
 		c.finishCancelled(transferID)
 	}
+	// Un transfert arrivé à son terme pendant l'annulation garde son issue :
+	// l'appelant l'apprend comme s'il avait été fini avant l'appel.
+	if t, err := c.transferByID(transferID); err == nil && t.State != TransferCancelled {
+		return errorf(CodeBadRequest, "aucun transfert en cours (état %s)", t.State)
+	}
 	return nil
 }
+
+// cancelCheckedHook, pour les tests : appelé entre la vérification de
+// l'état et l'arrêt du transfert.
+var cancelCheckedHook func(id string)
 
 // finishCancelled marque annulé un transfert encore actif. Un transfert
 // arrivé à son terme entre-temps (vérifié, échoué) garde son issue : son

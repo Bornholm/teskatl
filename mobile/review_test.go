@@ -19,6 +19,29 @@ func TestCancelKeepsFinishedTransfer(t *testing.T) {
 	}
 }
 
+// Un transfert qui aboutit pendant son annulation (goroutine finie entre la
+// vérification et l'arrêt) n'est pas annoncé annulé : CancelTransfer rend la
+// même erreur que pour un transfert déjà fini.
+func TestCancelReportsTransferFinishedMeanwhile(t *testing.T) {
+	c := openCore(t, t.TempDir(), newRecorder())
+	if err := c.st.putTransfer(&transferView{ID: "tr-2", MachineID: "m", SessionID: "s", Direction: DirectionToAgent, State: TransferInProgress, Size: 3}); err != nil {
+		t.Fatal(err)
+	}
+	// La goroutine du transfert finit juste avant l'arrêt : elle n'est plus
+	// dans c.running et l'état est vérifié.
+	cancelCheckedHook = func(id string) {
+		c.setTransfer(id, func(x *transferView) bool { x.State, x.Transferred = TransferVerified, 3; return true })
+	}
+	defer func() { cancelCheckedHook = nil }()
+	err := c.CancelTransfer("tr-2")
+	if code := codeOf(err); code != CodeBadRequest {
+		t.Fatalf("annulation d'un transfert fini : %v", err)
+	}
+	if got, _ := c.st.transfer("tr-2"); got.State != TransferVerified {
+		t.Fatalf("issue perdue : %+v", got)
+	}
+}
+
 // Un transfert démarré pendant la fermeture n'est pas enregistré après
 // que Close a relevé les transferts à arrêter.
 func TestStartTransferDuringClose(t *testing.T) {
