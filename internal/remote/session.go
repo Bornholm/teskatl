@@ -28,12 +28,7 @@ func (d *deviceStream) Read() (proto.Message, error) { return d.r.Read() }
 func (d *deviceStream) Send(m proto.Message) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	t := time.AfterFunc(d.timeout, func() { d.st.Reset() })
-	err := d.w.Write(m)
-	if !t.Stop() || err != nil {
-		d.st.Reset()
-	}
-	return err
+	return transport.WriteWithin(d.timeout, func() { d.st.Reset() }, func() error { return d.w.Write(m) })
 }
 
 // handleSession sert /teskatl/session/1.

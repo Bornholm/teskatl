@@ -83,12 +83,7 @@ func (s *streamConn) Read() (proto.Message, error) { return s.r.Read() }
 func (s *streamConn) Write(m proto.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := time.AfterFunc(s.timeout, func() { s.st.Reset() })
-	err := s.w.Write(m)
-	if !t.Stop() || err != nil {
-		s.st.Reset()
-	}
-	return err
+	return transport.WriteWithin(s.timeout, func() { s.st.Reset() }, func() error { return s.w.Write(m) })
 }
 
 func (s *streamConn) Close() error { return s.st.Reset() }
