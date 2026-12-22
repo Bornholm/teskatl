@@ -185,7 +185,9 @@ On every connection the machine sends its current addresses, relays and rendezvo
 
 ### `session`
 
-A session as described by the daemon contract (`proto.SessionInfo`, see `proto/doc.go`), flattened, with two more fields, `machine_id` and `gone` (the machine no longer lists the session; only the local history remains). The main fields are `id`, `agent` (`name`, `version`), `capabilities`, `cwd`, `model`, `title`, `state` (`idle`, `running`, `awaiting_approval`, `unavailable`, `ended`), `turn_id` (current turn, target of an interrupt), `link`, `end_reason`, `started_at`, `last_activity`, `first_seq`, `last_seq`, `approvals` (pending requests) and `extra`. Example: [`sessions.json`](../mobile/testdata/sessions.json).
+A session as described by the daemon contract (`proto.SessionInfo`, see `proto/doc.go`), flattened, with two more fields, `machine_id` and `gone` (the machine no longer lists the session; only the local history remains). The main fields are `id`, `agent` (`name`, `version`), `capabilities`, `cwd`, `model`, `title`, `state` (`idle`, `running`, `awaiting_approval`, `unavailable`, `ended`), `turn_id` (current turn, target of an interrupt), `link`, `end_reason`, `started_at`, `last_activity`, `first_seq`, `last_seq`, `approvals` (pending requests), `local_prompt` and `extra`. Example: [`sessions.json`](../mobile/testdata/sessions.json).
+
+`local_prompt` is present while a dialog waits for an answer in the agent's terminal: `kind` (`confirm`, `select`, `input`, or `other` for a screen that may not need an answer), `title` (optional) and `opened_at`. The phone cannot answer it. `state` stays `running` during a turn, so check this field before showing the agent as working. An `awaiting_approval` state takes precedence, since the phone can act on it.
 
 ### `event`
 
@@ -197,7 +199,7 @@ A session as described by the daemon contract (`proto.SessionInfo`, see `proto/d
 | `event` | object | Common model event (`proto.Event`): `kind` and the fields that kind uses. |
 | `gap` | object? | Gap noticed by the phone: `from_seq`, `to_seq`. |
 
-Event kinds (`event.kind`) are those of the contract: `state_changed`, `session_ended`, `session_linked`, `session_updated`, `turn_started`, `turn_ended`, `message_started`, `message_delta`, `message_ended`, `tool_call_started`, `tool_call_updated`, `tool_call_ended`, `approval_requested`, `approval_resolved` and `history_gap`. An unknown kind is stored and ignored for display.
+Event kinds (`event.kind`) are those of the contract: `state_changed`, `session_ended`, `session_linked`, `session_updated`, `turn_started`, `turn_ended`, `message_started`, `message_delta`, `message_ended`, `tool_call_started`, `tool_call_updated`, `tool_call_ended`, `approval_requested`, `approval_resolved`, `local_prompt_opened` (`local_prompt`, without `opened_at`; use the event's `time`), `local_prompt_closed` and `history_gap`. An unknown kind is stored and ignored for display.
 
 A gap has two sources. The machine can log one itself, with `kind = history_gap` and no `gap`. The phone can notice one when the machine's log was purged past the last number it kept. Then `kind = history_gap`, `event.missing` is the number of lost events, `gap` holds the bounds, and `seq` is `gap.to_seq`, just before the first event kept. Examples: [`event_message.json`](../mobile/testdata/event_message.json), [`event_gap.json`](../mobile/testdata/event_gap.json).
 

@@ -466,7 +466,8 @@ func (sub *followSub) OnRecord(rec proto.Record) {
 	}
 	switch rec.Event.Kind {
 	case proto.EventStateChanged, proto.EventSessionEnded, proto.EventApprovalRequested,
-		proto.EventApprovalResolved, proto.EventTurnStarted, proto.EventTurnEnded, proto.EventSessionUpdated:
+		proto.EventApprovalResolved, proto.EventTurnStarted, proto.EventTurnEnded, proto.EventSessionUpdated,
+		proto.EventLocalPromptOpened, proto.EventLocalPromptClosed:
 		// La liste des sessions (état, tour, demandes en attente) a changé.
 		fo.ml.poke()
 	}

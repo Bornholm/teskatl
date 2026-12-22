@@ -634,6 +634,33 @@ func TestApprovalAndInterrupt(t *testing.T) {
 	}
 }
 
+// Un dialogue local se voit dans la session, puis en disparaît.
+func TestLocalPrompt(t *testing.T) {
+	d := newDaemon(t)
+	r := newRecorder()
+	c := openCore(t, t.TempDir(), r)
+	m := pair(t, c, d)
+	r.wait(t, "connexion", func() bool { return connected(r, m.ID) })
+	if err := c.Follow(m.ID, d.session); err != nil {
+		t.Fatal(err)
+	}
+	session := func() sessionView {
+		for _, s := range decode[[]sessionView](t, must(c.Sessions(m.ID))) {
+			if s.ID == d.session {
+				return s
+			}
+		}
+		return sessionView{}
+	}
+	must(c.SendInstruction(m.ID, d.session, "a1", "slow local-prompt", "", ""))
+	r.wait(t, "dialogue ouvert", func() bool {
+		s := session()
+		return s.LocalPrompt != nil && s.LocalPrompt.Title != "" && s.LocalPrompt.OpenedAt != nil && s.State == proto.StateRunning
+	})
+	r.wait(t, "dialogue fermé", func() bool { return session().LocalPrompt == nil })
+	d.waitIdle(t)
+}
+
 // Coupure de la machine pendant le suivi : hors ligne, l'historique se
 // lit, une instruction est mise en file (et survit à la fermeture du
 // cœur), une réorientation, une approbation et une interruption sont
