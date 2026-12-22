@@ -117,6 +117,8 @@ func originLabel(o *proto.Origin) string {
 		return ""
 	}
 	switch o.Kind {
+	case proto.OriginExtension:
+		return " [extension " + o.Name + "]"
 	case proto.OriginLocalUI:
 		return " [interface locale]"
 	case proto.OriginClient:
@@ -185,6 +187,18 @@ func (r *renderer) record(rec proto.Record) {
 	case proto.EventApprovalRequested:
 		if ev.Approval != nil {
 			r.approvalRequested(*ev.Approval)
+		}
+	case proto.EventQuestionAsked:
+		if ev.Questionnaire != nil {
+			r.questionnaire(*ev.Questionnaire)
+		}
+	case proto.EventQuestionClosed:
+		if q := ev.Questionnaire; q != nil && q.Resolution != nil {
+			r.questionClosed(*q)
+		}
+	case proto.EventTasksUpdated:
+		if ev.Tasks != nil {
+			r.tasks(*ev.Tasks)
 		}
 	case proto.EventLocalPromptOpened:
 		r.line(ansiBold+ansiYellow, "⌨ réponse attendue dans le terminal de l'agent%s", promptTitle(ev.LocalPrompt))
@@ -279,7 +293,7 @@ func (r *renderer) messageEnded(ev proto.Event) {
 	if !streamed {
 		// Sans fragments, le contenu final s'affiche en une fois.
 		if text := contentText(ev.Content, false); text != "" {
-			r.line("", "● %s", indent(text))
+			r.line("", "●%s %s", originLabel(ev.Origin), indent(text))
 		}
 	} else {
 		r.endLine()
@@ -314,6 +328,13 @@ func (r *renderer) commandAck(kind string, a proto.CommandAck) {
 			r.line(ansiRed, "  décision non appliquée : la demande est déjà %s", resolutionLabel(*a.Resolution))
 		default:
 			r.line(ansiRed, "  décision rejetée : %s (%s)", a.Message, a.Code)
+		}
+	case kindAnswer:
+		switch a.Status {
+		case proto.AckAccepted:
+			r.line(ansiDim, "  réponse prise par l'agent")
+		case proto.AckRejected:
+			r.line(ansiRed, "  réponse rejetée : %s (%s)", a.Message, a.Code)
 		}
 	case kindCancel:
 		switch a.Status {

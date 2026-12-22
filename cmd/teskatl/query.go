@@ -177,6 +177,9 @@ func runSessions(args []string) int {
 		if s.State == proto.StateEnded && s.EndReason != "" {
 			state += " (" + s.EndReason + ")"
 		}
+		if len(s.Questions) > 0 && s.State != proto.StateUnavailable {
+			state += " (question posée)"
+		}
 		if s.LocalPrompt != nil && s.State != proto.StateUnavailable {
 			state += " (réponse attendue au terminal)"
 		}

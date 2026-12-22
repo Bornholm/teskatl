@@ -31,6 +31,9 @@ Une ligne finie par \ continue sur la suivante.
   /accept [demande]  accepte la demande d'approbation en attente
   /deny [demande]    refuse la demande d'approbation en attente
   /abort             interrompt le tour en cours (si la session le permet)
+  /answer <réponse>  répond aux questions de l'agent : numéros de choix ou
+                     texte, une réponse par question séparée par ;
+  /decline           refuse de répondre aux questions de l'agent
   /file <chemin> [texte]   envoie un fichier à l'agent, avec une instruction
   /save [fichier] [destination]   récupère un fichier offert (le dernier,
                      ou celui dont l'identifiant commence ainsi) ; rien
@@ -124,6 +127,7 @@ func runAttach(args []string) int {
 	// cours : les cibles de /accept, /deny et /abort.
 	pending := newApprovalSet(info.Approvals)
 	turn := info.TurnID
+	questions := info.Questions
 	// offered suit les fichiers de la session, cibles de /save.
 	offered := newFileSet()
 	if fc, err := c.files(); err == nil {
@@ -137,6 +141,9 @@ func runAttach(args []string) int {
 				name = ap.ToolCall.Name
 			}
 			out.line(ansiYellow, "en attente d'approbation : demande %s (%s)", ap.ID, name)
+		}
+		for _, q := range info.Questions {
+			out.questionnaire(q)
 		}
 		if info.LocalPrompt != nil {
 			out.line(ansiYellow, "réponse attendue dans le terminal de l'agent%s", promptTitle(info.LocalPrompt))
@@ -235,6 +242,7 @@ func runAttach(args []string) int {
 				// coupure arrive avec le rejeu.
 				pending = pending.resubscribed(sub.Session.Approvals)
 				turn = sub.Session.TurnID
+				questions = sub.Session.Questions
 				continue
 			}
 			if rec.Seq <= cursor {
@@ -262,6 +270,8 @@ func runAttach(args []string) int {
 				turn = ""
 			case proto.EventApprovalRequested, proto.EventApprovalResolved:
 				pending.update(ev)
+			case proto.EventQuestionAsked, proto.EventQuestionClosed:
+				questions = trackQuestions(questions, ev)
 			case proto.EventFileOffered:
 				if ev.File != nil {
 					offered.add(*ev.File)
@@ -370,6 +380,24 @@ func runAttach(args []string) int {
 				}
 				out.line(ansiGreen, "  %s enregistré : %s (%s, empreinte vérifiée)", f.Name, path, files.FormatSize(f.Size))
 				continue
+			case actionAnswer, actionDecline:
+				if len(questions) == 0 {
+					out.line(ansiRed, "aucune question en attente")
+					continue
+				}
+				// Les plus anciennes d'abord.
+				reply := proto.QuestionReply{CommandID: commandID, SessionID: info.ID, QuestionnaireID: questions[0].ID, Decline: act.kind == actionDecline}
+				if !reply.Decline {
+					if reply.Answers, err = parseAnswers(questions[0], act.arg); err != nil {
+						out.line(ansiRed, "%v", err)
+						continue
+					}
+				}
+				if ch, err = c.AnswerQuestions(reply); err != nil {
+					out.line(ansiRed, "réponse non envoyée : %v", err)
+					continue
+				}
+				others[commandID] = kindAnswer
 			case actionAbort:
 				if turn == "" {
 					out.line(ansiRed, "aucun tour en cours à interrompre")
@@ -560,12 +588,15 @@ const (
 	actionAbort
 	actionFile
 	actionSave
+	actionAnswer
+	actionDecline
 )
 
 // Genres de commandes autres que les instructions, pour leurs accusés.
 const (
 	kindDecision = "decision"
 	kindCancel   = "cancel"
+	kindAnswer   = "answer"
 )
 
 type action struct {
@@ -596,6 +627,10 @@ func parseInput(in string) (action, error) {
 			return action{kind: actionAccept, arg: rest}, nil
 		case "/deny":
 			return action{kind: actionDeny, arg: rest}, nil
+		case "/answer":
+			return action{kind: actionAnswer, arg: rest}, nil
+		case "/decline":
+			return action{kind: actionDecline}, nil
 		case "/abort":
 			if rest != "" {
 				return action{}, fmt.Errorf("/abort ne prend pas d'argument : il vise le tour en cours")
