@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"reflect"
 	"testing"
 
@@ -32,5 +33,21 @@ func TestParseAnswers(t *testing.T) {
 	}
 	if _, err := parseAnswers(two, "1"); err == nil {
 		t.Error("réponse manquante acceptée")
+	}
+}
+
+func TestAwaitedOnlyWhenAnswerable(t *testing.T) {
+	info := proto.SessionInfo{
+		State:       proto.StateRunning,
+		LocalPrompt: &proto.LocalPrompt{Kind: proto.PromptConfirm, Title: "Lancer ?"},
+		Questions:   []proto.Questionnaire{{ID: "q", Questions: []proto.Question{{Text: "Quoi ?", FreeText: true}}}},
+	}
+	for state, want := range map[string]bool{proto.StateRunning: true, proto.StateIdle: true, proto.StateUnavailable: false, proto.StateEnded: false} {
+		var out bytes.Buffer
+		info.State = state
+		newRenderer(&out, false).awaited(info)
+		if (out.Len() > 0) != want {
+			t.Errorf("%s : %q", state, out.String())
+		}
 	}
 }

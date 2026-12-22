@@ -181,10 +181,10 @@ func runSessions(args []string) int {
 		if s.State == proto.StateEnded && s.EndReason != "" {
 			state += " (" + s.EndReason + ")"
 		}
-		if len(s.Questions) > 0 && s.State != proto.StateUnavailable {
+		if len(s.Questions) > 0 && answerable(s) {
 			state += " (question posée)"
 		}
-		if s.LocalPrompt != nil && s.State != proto.StateUnavailable {
+		if s.LocalPrompt != nil && answerable(s) {
 			state += " (réponse attendue au terminal)"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, agent, state, shortPath(s.Cwd), dash(s.Model), since(s.LastActivity), linkLabel(s.Link))

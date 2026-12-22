@@ -247,6 +247,25 @@ func (r *renderer) record(rec proto.Record) {
 	}
 }
 
+// answerable dit si ce que la session attend peut encore recevoir une
+// réponse : sans adaptateur, son terminal n'est peut-être plus là.
+func answerable(s proto.SessionInfo) bool {
+	return s.State != proto.StateUnavailable && s.State != proto.StateEnded
+}
+
+// awaited affiche ce que l'agent attend à l'ouverture d'une session.
+func (r *renderer) awaited(s proto.SessionInfo) {
+	if !answerable(s) {
+		return
+	}
+	for _, q := range s.Questions {
+		r.questionnaire(q)
+	}
+	if s.LocalPrompt != nil {
+		r.line(ansiYellow, "réponse attendue dans le terminal de l'agent%s", promptTitle(s.LocalPrompt))
+	}
+}
+
 // promptTitle rend le titre d'un dialogue local, précédé de sa ponctuation.
 func promptTitle(p *proto.LocalPrompt) string {
 	if p == nil || p.Title == "" {
