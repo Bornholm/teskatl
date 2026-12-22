@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -240,5 +241,50 @@ func TestLastingAddrs(t *testing.T) {
 	direct := "/ip4/192.168.1.5/tcp/1"
 	if got := n.lastingAddrs([]string{direct, a[0] + "/p2p-circuit", b[0] + "/p2p-circuit"}); !slices.Equal(got, []string{direct, b[0] + "/p2p-circuit"}) {
 		t.Fatalf("%v", got)
+	}
+}
+
+// Close attend la lecture en cours : rien n'écrit plus le cache ensuite.
+func TestCloseWaitsForSites(t *testing.T) {
+	started, ended := make(chan struct{}, 8), make(chan struct{}, 8)
+	site := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-r.Context().Done()
+		ended <- struct{}{}
+	}))
+	defer site.Close()
+	n := New(Options{ListenAddrs: loopback, Relays: []string{site.URL}, KeyFile: filepath.Join(t.TempDir(), "k"), watch: fastWatch})
+	if err := n.Start(); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	start := time.Now()
+	n.Close()
+	select {
+	case <-n.watched:
+	default:
+		t.Fatal("suivi des sites encore actif après Close")
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("arrêt en %s", d)
+	}
+	n.Close()
+}
+
+// Un site muet ne rallonge pas sans fin une recherche par code.
+func TestPairSearchIsBounded(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer site.Close()
+	c := newClient(t, "Pixel", client.Options{Relays: []string{site.URL}, Rendezvous: []string{site.URL, startRelay(t)[0]}})
+	f := newFixture(t, Options{})
+	p, err := f.node.StartPairing(time.Minute, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Cancel()
+	start := time.Now()
+	_, err = c.Pair(t.Context(), p.Offer().Code)
+	if d := time.Since(start); !errors.Is(err, client.ErrNotFound) || d > 11*time.Second {
+		t.Fatalf("%v en %s", err, d)
 	}
 }

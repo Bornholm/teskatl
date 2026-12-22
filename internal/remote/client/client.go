@@ -115,6 +115,9 @@ type Client struct {
 	machines   map[string]Machine
 	relays     []string
 	rendezvous []string
+	// closing : Close est appelé, plus aucune lecture de site ne part.
+	closing  bool
+	fetching sync.WaitGroup
 }
 
 // New ouvre le répertoire d'état et démarre l'hôte du client.
@@ -159,9 +162,14 @@ func New(opts Options) (*Client, error) {
 	return c, nil
 }
 
-// Close arrête le client.
+// Close arrête le client. Il attend les lectures de sites en cours, qui
+// écrivent leur cache.
 func (c *Client) Close() error {
 	c.cancel()
+	c.mu.Lock()
+	c.closing = true
+	c.mu.Unlock()
+	c.fetching.Wait()
 	return c.tr.Close()
 }
 

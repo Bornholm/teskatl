@@ -114,24 +114,28 @@ func (c *Client) rendezvousClient(more []string) *rendezvous.Client {
 // relire. Un échec laisse la dernière bonne réponse.
 func (c *Client) refreshSites(maxAge time.Duration) <-chan struct{} {
 	var wg sync.WaitGroup
-	any := false
+	var due []string
 	for _, a := range c.sites() {
 		e := c.dir.Get(a)
 		if time.Since(e.FetchedAt) < maxAge || e.Code != "" && maxAge > pairSiteAge && time.Since(e.CheckedAt) < retrySiteAge {
 			continue
 		}
-		any = true
+		due = append(due, a)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(due) == 0 || c.closing {
+		return nil
+	}
+	for _, a := range due {
 		wg.Go(func() {
 			if _, err := c.dir.Refresh(c.ctx, a); err != nil {
 				c.opts.Logger.Warn("site de relais non résolu", "site", a, "err", err)
 			}
 		})
 	}
-	if !any {
-		return nil
-	}
 	done := make(chan struct{})
-	go func() { wg.Wait(); close(done) }()
+	c.fetching.Go(func() { wg.Wait(); close(done) })
 	return done
 }
 

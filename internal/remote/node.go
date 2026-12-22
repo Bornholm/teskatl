@@ -93,6 +93,8 @@ type Node struct {
 	// à l'hôte, que seul watchSites change après le démarrage.
 	sites   *relayurl.Directory
 	applied relayLists
+	// watched se ferme quand watchSites a rendu la main ; nil sans site.
+	watched chan struct{}
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -186,7 +188,11 @@ func (n *Node) start() error {
 		}
 	}
 	if len(n.siteURLs()) > 0 {
-		go n.watchSites()
+		n.watched = make(chan struct{})
+		go func() {
+			defer close(n.watched)
+			n.watchSites()
+		}()
 	}
 	return nil
 }
@@ -205,9 +211,13 @@ func (n *Node) PeerID() string {
 // Transport rend le transport (tests).
 func (n *Node) Transport() *libp2p.Transport { return n.tr }
 
-// Close arrête l'accès distant et coupe tous les flux.
+// Close arrête l'accès distant et coupe tous les flux. Il attend la fin du
+// suivi des sites, qui écrit leur cache.
 func (n *Node) Close() error {
 	n.cancel()
+	if n.watched != nil {
+		<-n.watched
+	}
 	if n.tr == nil {
 		return nil
 	}
