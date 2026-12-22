@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/bornholm/teskatl/internal/session"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -366,8 +367,13 @@ func TestUnpairedPeerRefused(t *testing.T) {
 	f.node.RevokeDevice("A")
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel2()
-	if _, err := a.Dial(ctx2, "poste"); !errors.Is(err, client.ErrUnauthorized) {
+	_, err = a.Dial(ctx2, "poste")
+	if !errors.Is(err, client.ErrUnauthorized) {
 		t.Fatalf("appareil révoqué : %v", err)
+	}
+	// Le motif donné par la machine est gardé.
+	if !strings.Contains(err.Error(), "non autorisé sur cette machine") {
+		t.Fatalf("motif du refus perdu : %v", err)
 	}
 }
 

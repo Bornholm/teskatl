@@ -72,7 +72,7 @@ func (s *Conn) Files(ctx context.Context) (*clientapi.Client, error) {
 	if err != nil {
 		var re *clientapi.RemoteError
 		if errors.As(err, &re) && re.Code == proto.CodeUnauthorized {
-			return nil, ErrUnauthorized
+			return nil, fmt.Errorf("%w : %s", ErrUnauthorized, re.Message)
 		}
 		return nil, err
 	}

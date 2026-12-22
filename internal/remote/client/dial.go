@@ -143,7 +143,7 @@ func (c *Client) Dial(ctx context.Context, ref string) (*Conn, error) {
 	if err != nil {
 		var re *clientapi.RemoteError
 		if errors.As(err, &re) && re.Code == proto.CodeUnauthorized {
-			return nil, ErrUnauthorized
+			return nil, fmt.Errorf("%w : %s", ErrUnauthorized, re.Message)
 		}
 		return nil, err
 	}
