@@ -245,7 +245,7 @@ class ConversationViewModel(
         val tl = view.timeline
         val byId = transfers.associateBy { it.id }
         ConversationUiState(
-            loaded = loaded && view.ready && ctx.session != null,
+            loaded = loaded && view.opened && ctx.session != null,
             session = ctx.session,
             machine = ctx.machine,
             network = ctx.network,

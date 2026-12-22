@@ -28,7 +28,12 @@ val EMPTY_TIMELINE = Timeline(emptyList(), 0, null, null, null)
 // redemander.
 enum class Older { NONE, AVAILABLE, LOADING, FAILED }
 
-data class TimelineView(val timeline: Timeline, val older: Older, val ready: Boolean)
+// [ready] : la fin du journal est lue, ce que le fil ne dit pas n'y est pas.
+// Une première lecture en échec n'est pas un journal vide : [ready] reste
+// faux, et [opened] dit qu'il y a un état à montrer.
+data class TimelineView(val timeline: Timeline, val older: Older, val ready: Boolean) {
+    val opened get() = ready || older != Older.NONE
+}
 
 // Lignes qu'une page doit apporter : de quoi remplir l'écran. Une réponse en
 // flux fait des centaines d'événements et une longue série d'outils une
@@ -114,7 +119,7 @@ class TimelineSource(
         var wait = FIRST_RETRY_MS
         while (true) {
             readPage(0)?.let { return it }
-            publish(Older.FAILED)
+            progress.value = Progress(older = Older.FAILED)
             withTimeoutOrNull(wait) { retry.receive() }
             wait = (wait * 2).coerceAtMost(MAX_RETRY_MS)
         }
@@ -135,11 +140,12 @@ class TimelineSource(
     fun loadOlder() {
         val older = progress.value.older
         if (older != Older.AVAILABLE && older != Older.FAILED) return
-        publish(Older.LOADING)
-        if (firstSeq == 0L) {
+        if (!progress.value.ready) {
+            progress.value = Progress(older = Older.LOADING)
             retry.trySend(Unit)
             return
         }
+        publish(Older.LOADING)
         scope.launch {
             val page = readPage(firstSeq)
             if (page != null) prepend(page)
@@ -185,8 +191,9 @@ class TimelineSource(
         events.addAll(loaded)
         context = page.context
         firstSeq = page.first
-        // Date du premier événement ; à défaut celle de son import, que son
-        // journal ne précède pas non plus.
+        // Sert à placer les instructions de ce téléphone, qui suivent l'ordre
+        // du journal : sans date d'origine, celle de l'import convient mieux
+        // que la date d'origine d'une entrée voisine, bien antérieure.
         firstAt = page.events.first().at
         builder = TimelineBuilder()
         context.forEach(builder::apply)

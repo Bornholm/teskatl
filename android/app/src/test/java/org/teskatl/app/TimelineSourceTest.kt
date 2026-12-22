@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.Serializable
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.teskatl.app.conversation.Timeline
@@ -40,6 +41,7 @@ import org.teskatl.app.model.Transfer
 import org.teskatl.app.model.TurnEndReason
 import org.teskatl.app.ui.conversation.Older
 import org.teskatl.app.ui.conversation.TimelineSource
+import org.teskatl.app.ui.conversation.TimelineView
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimelineSourceTest {
@@ -238,15 +240,21 @@ class TimelineSourceTest {
         val s = TimelineSource(r, ref, backgroundScope)
         runCurrent()
         assertEquals(Older.FAILED, s.view.value.older)
-        assertTrue(s.view.value.ready)
+        // Rien n'est lu : le fil n'est pas prêt, et l'échec répété ne
+        // redessine rien.
+        assertFalse(s.view.value.ready)
+        val states = mutableListOf<TimelineView>()
+        backgroundScope.launch { s.view.collect { states += it } }
         advanceTimeBy(1_100)
         runCurrent()
         assertEquals(2, r.reads.size)
+        assertEquals(1, states.size)
         r.fail = false
         s.loadOlder()
         runCurrent()
         advanceTimeBy(100)
         runCurrent()
+        assertTrue(s.view.value.ready)
         assertEquals(Older.AVAILABLE, s.view.value.older)
         assertEquals(w.out.last().seq, s.view.value.timeline.lastSeq)
         val at = w.out.size
@@ -308,6 +316,24 @@ class TimelineSourceTest {
         val s = TimelineSource(r, ref, backgroundScope)
         runCurrent()
         assertEquals(Older.AVAILABLE, s.view.value.older)
+        assertTrue(s.view.value.timeline.items.none { it.key == "cmd-ancienne" })
+    }
+
+    // La date d'origine d'une entrée importée ne situe pas une instruction :
+    // celle-ci est plus ancienne que la page dès qu'elle précède l'import.
+    // Préférer le premier événement daté la ferait revenir en bas du fil.
+    @Test
+    fun acceptedCommandIsPlacedByTheImportNotByOriginalDates() = runTest {
+        val w = Writer(t0)
+        repeat(300) { i ->
+            w.add { n, t ->
+                SessionEvent.MessageStarted(n, if (i % 2 == 1) t.minusSeconds(86_400) else t, "u$i", null, MessageRole.USER, Origin.LocalUi, "Question", dated = i % 2 == 1)
+            }
+        }
+        val r = repo(w.out)
+        r.sent = listOf(OutgoingCommand("ancienne", "m", "s", "x", DeliveryMode.STANDARD, state = CommandState.ACCEPTED_BY_AGENT, createdAt = t0.minusSeconds(3_600)))
+        val s = TimelineSource(r, ref, backgroundScope)
+        runCurrent()
         assertTrue(s.view.value.timeline.items.none { it.key == "cmd-ancienne" })
     }
 
