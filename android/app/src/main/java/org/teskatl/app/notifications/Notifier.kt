@@ -137,9 +137,10 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
                 }
                 for (key in (shown.keys.filter { it.startsWith(APPROVAL_PREFIX) } + seen + decided).toSet() - keys) {
                     seen -= key
-                    // Tranchée depuis la notification : le résultat reste ;
-                    // ailleurs : la notification n'a plus d'objet.
-                    if (!decided.remove(key)) cancel(key)
+                    // Tranchée depuis la notification : le résultat reste,
+                    // Android l'efface à son échéance, et la clé n'est plus
+                    // suivie ; ailleurs : la notification n'a plus d'objet.
+                    if (decided.remove(key)) shown.remove(key) else cancel(key)
                 }
             }
     }

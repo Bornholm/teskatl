@@ -196,6 +196,14 @@ class NotifierTest {
         repo.pending.value = emptyList()
         runCurrent()
         assertTrue(sink.cancelled.isEmpty())
+        // Ni aux émissions suivantes : Android l'efface à son échéance.
+        repo.pending.value = listOf(approval.copy(id = "a2"))
+        runCurrent()
+        repo.settingsState.value = repo.settingsState.value.copy(lockScreen = LockScreenContent.REDUCED)
+        runCurrent()
+        repo.pending.value = emptyList()
+        runCurrent()
+        assertFalse(approvalKey("m1", "a1") in sink.cancelled)
     }
 
     @Test
