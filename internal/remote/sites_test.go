@@ -248,6 +248,29 @@ func TestLastingAddrs(t *testing.T) {
 	}
 }
 
+// Même avec quatre relais actuels, qui prennent toutes les places.
+func TestLastingAddrsWithFullList(t *testing.T) {
+	addr := func(i int) string {
+		return fmt.Sprintf("/dns4/r%d.example.org/tcp/1/p2p/%s", i, testPeerID(t, i))
+	}
+	site := newRelaySite(t, []string{addr(0)})
+	n := New(Options{Relays: []string{site.URL}})
+	defer n.Close()
+	if err := n.openSites(); err != nil {
+		t.Fatal(err)
+	}
+	current := []string{addr(1), addr(2), addr(3), addr(4)}
+	for _, addrs := range [][]string{{addr(0)}, current} {
+		site.publish(addrs)
+		if _, err := n.sites.Refresh(t.Context(), site.URL); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := n.lastingAddrs([]string{addr(0) + "/p2p-circuit", addr(4) + "/p2p-circuit"}); !slices.Equal(got, []string{addr(4) + "/p2p-circuit"}) {
+		t.Fatalf("%v", got)
+	}
+}
+
 // Close attend la lecture en cours : rien n'écrit plus le cache ensuite.
 func TestCloseWaitsForSites(t *testing.T) {
 	started, ended := make(chan struct{}, 8), make(chan struct{}, 8)

@@ -106,14 +106,14 @@ func firstPeers(addrs []string, max int) []string {
 	return out
 }
 
-// wantedRelays ajoute aux adresses actuelles celles retirées depuis peu, dans
-// les places que les relais actuels laissent.
-func (n *Node) wantedRelays() relayLists {
+// retiredAddrs rend les adresses retirées depuis peu par les sites, qui ne
+// sont pas revenues par ailleurs.
+func (n *Node) retiredAddrs() relayLists {
 	var l relayLists
-	l.relays, l.rendezvous = n.currentRelays()
-	add := func(list *[]string, retired []relayurl.Retired) {
+	relays, rendezvous := n.sites.Expand(n.opts.Relays, n.opts.Rendezvous)
+	add := func(list *[]string, current []string, retired []relayurl.Retired) {
 		for _, r := range retired {
-			if !slices.Contains(*list, r.Addr) {
+			if !slices.Contains(current, r.Addr) && !slices.Contains(*list, r.Addr) {
 				*list = append(*list, r.Addr)
 			}
 		}
@@ -121,25 +121,31 @@ func (n *Node) wantedRelays() relayLists {
 	for _, u := range n.siteURLs() {
 		e := n.sites.Get(u)
 		if slices.Contains(n.opts.Relays, u) {
-			add(&l.relays, e.RetiredRelays)
+			add(&l.relays, relays, e.RetiredRelays)
 		}
 		if slices.Contains(n.opts.Rendezvous, u) {
-			add(&l.rendezvous, e.RetiredRendezvous)
+			add(&l.rendezvous, rendezvous, e.RetiredRendezvous)
 		}
 	}
-	l.relays = firstPeers(l.relays, libp2p.MaxReservations)
 	return l
+}
+
+// wantedRelays ajoute aux adresses actuelles celles retirées depuis peu, dans
+// les places que les relais actuels laissent.
+func (n *Node) wantedRelays() relayLists {
+	relays, rendezvous := n.currentRelays()
+	retired := n.retiredAddrs()
+	return relayLists{
+		relays:     firstPeers(slices.Concat(relays, retired.relays), libp2p.MaxReservations),
+		rendezvous: slices.Concat(rendezvous, retired.rendezvous),
+	}
 }
 
 // lastingAddrs ôte de addrs les circuits par un relais retiré.
 func (n *Node) lastingAddrs(addrs []string) []string {
-	current, _ := n.currentRelays()
-	keep, retired := peerSet(current), map[string]bool{}
-	for id := range peerSet(n.wantedRelays().relays) {
-		if !keep[id] {
-			retired[id] = true
-		}
-	}
+	current, _ := n.sites.Expand(n.opts.Relays, n.opts.Rendezvous)
+	keep, retired := peerSet(current), peerSet(n.retiredAddrs().relays)
+	maps.DeleteFunc(retired, func(id string, _ bool) bool { return keep[id] })
 	if len(retired) == 0 {
 		return addrs
 	}
