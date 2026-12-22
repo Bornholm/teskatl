@@ -28,6 +28,7 @@ import org.teskatl.app.model.Failure
 import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.ModelInfo
+import org.teskatl.app.model.ModelPage
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.SessionState
@@ -55,8 +56,11 @@ data class ModelList(
     // La réponse se fait attendre.
     val slow: Boolean = false,
     val failure: Failure? = null,
+    // Rang, pour la machine, du modèle qui suit : ceux qu'elle répète d'une
+    // page à l'autre ne sont montrés qu'une fois.
+    val next: Int = models.size,
 ) {
-    val more get() = models.size < total
+    val more get() = next < total
 }
 
 data class ModelsUiState(
@@ -145,11 +149,15 @@ class ModelsViewModel(private val repo: TeskatlRepository, private val ref: Sess
         load(query, SEARCH_WAIT_MS)
     }
 
-    fun retry() = load(text.value.trim(), 0)
+    // Reprend là où la lecture a échoué, sans perdre les pages lues.
+    fun retry() {
+        val l = list.value
+        if (l.models.isNotEmpty() && l.query == text.value.trim()) fetch(l.query, l.next, 0) else load(text.value.trim(), 0)
+    }
 
     fun more() {
         val l = list.value
-        if (!l.loading && l.more && l.failure == null) fetch(l.query, l.models.size, 0)
+        if (!l.loading && l.more && l.failure == null) fetch(l.query, l.next, 0)
     }
 
     private fun load(query: String, wait: Long) {
@@ -166,27 +174,36 @@ class ModelsViewModel(private val repo: TeskatlRepository, private val ref: Sess
                 delay(SLOW_MS)
                 list.update { it.copy(slow = true) }
             }
-            var r = repo.models(ref, query, offset)
-            // Machine encombrée : passager, redemandé quelques fois.
-            var again = BUSY_RETRY_MS
-            while (((r.exceptionOrNull() as? CoreException)?.code == FailureCode.BUSY.wire) && again <= BUSY_RETRY_MS * 4) {
-                delay(again)
-                again *= 2
-                r = repo.models(ref, query, offset)
+            val r = try {
+                ask(query, offset)
+            } finally {
+                slow.cancel()
             }
-            slow.cancel()
             r.onSuccess { page ->
                 list.update { l ->
                     // Une liste qui a changé entre deux pages peut répéter un
                     // modèle, ou en annoncer plus qu'elle n'en rend.
                     val known = l.models.mapTo(HashSet()) { it.id }
                     val all = l.models + page.models.filter { known.add(it.id) }
-                    l.copy(models = all, total = if (page.models.isEmpty()) all.size else page.total, loading = false, slow = false)
+                    val next = offset + page.models.size
+                    l.copy(models = all, next = next, total = if (page.models.isEmpty()) next else page.total, loading = false, slow = false)
                 }
             }.onFailure { e ->
                 list.update { it.copy(loading = false, slow = false, failure = (e as? CoreException)?.toFailure() ?: Failure.of("internal", e.message)) }
             }
         }
+    }
+
+    // Machine encombrée : passager, redemandé quelques fois.
+    private suspend fun ask(query: String, offset: Int): Result<ModelPage> {
+        var r = repo.models(ref, query, offset)
+        var wait = BUSY_RETRY_MS
+        while (((r.exceptionOrNull() as? CoreException)?.code == FailureCode.BUSY.wire) && wait <= BUSY_RETRY_MS * 4) {
+            delay(wait)
+            wait *= 2
+            r = repo.models(ref, query, offset)
+        }
+        return r
     }
 
     fun setModel(m: ModelInfo) {

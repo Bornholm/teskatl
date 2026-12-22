@@ -80,6 +80,8 @@ class ModelsTest {
         val sent = mutableListOf<String>()
         var gate: CompletableDeferred<Unit>? = null
         var failure: String? = null
+        // Modèles entrés en tête de la liste depuis la première page.
+        var shift = 0
         var result: ChangeResult = ChangeResult.Applied
         var refreshed = true
         override fun session(ref: SessionRef): Flow<Session?> = sessionState
@@ -91,7 +93,7 @@ class ModelsTest {
             gate?.await()
             failure?.let { return Result.failure(CoreException(it, null)) }
             val found = all.filter { query.lowercase() in it.name.lowercase() }
-            return Result.success(ModelPage(found.drop(offset).take(100), found.size))
+            return Result.success(ModelPage(found.drop(if (offset == 0) 0 else offset - shift).take(100), found.size))
         }
         override suspend fun setModel(ref: SessionRef, model: ModelInfo): ChangeResult {
             sent += model.id
@@ -103,7 +105,13 @@ class ModelsTest {
             sent += level
             return result
         }
-        override suspend fun refreshSession(ref: SessionRef) = refreshed
+        var refreshGate: CompletableDeferred<Unit>? = null
+        var refreshes = 0
+        override suspend fun refreshSession(ref: SessionRef): Boolean {
+            refreshes++
+            refreshGate?.await()
+            return refreshed
+        }
     }
 
     private fun TestScope.repo() = Repo(FakeTeskatlRepository(backgroundScope, clock = { t0 }))
@@ -127,6 +135,23 @@ class ModelsTest {
         assertEquals(551, vm.state.value.list.models.size)
         assertEquals(listOf(":0", ":100", ":200", ":300", ":400", ":500"), r.asked)
         assertFalse(vm.state.value.list.more)
+    }
+
+    // La liste de la machine change entre deux pages : un modèle répété ne
+    // décale pas la page suivante.
+    @Test
+    fun serverOffsetIsNotTheNumberOfModelsShown() = runTest(main) {
+        val r = repo()
+        r.shift = 10
+        val vm = ModelsViewModel(r, ref)
+        settle()
+        vm.more()
+        settle()
+        assertEquals(190, vm.state.value.list.models.size)
+        r.shift = 0
+        vm.more()
+        settle()
+        assertEquals(listOf(":0", ":100", ":200"), r.asked)
     }
 
     // La machine cherche : seule la dernière saisie lui est demandée, et une
@@ -186,6 +211,12 @@ class ModelsTest {
         settle()
         assertEquals(100, vm.state.value.list.models.size)
         assertEquals(3, r.asked.size)
+        // La reprise repart de la page en échec, sans perdre les autres.
+        r.failure = null
+        vm.retry()
+        settle()
+        assertEquals(":100", r.asked.last())
+        assertEquals(200, vm.state.value.list.models.size)
     }
 
     @Test
