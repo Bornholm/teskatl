@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,13 +28,8 @@ func runPair(args []string) int {
 	}
 	// Fermer la connexion annule la procédure (F02-06).
 	defer c.Close()
-	updates := make(chan proto.PairUpdate, 16)
-	c.OnPairUpdate(func(u proto.PairUpdate) {
-		select {
-		case updates <- u:
-		default:
-		}
-	})
+	updates := newUpdateQueue()
+	c.OnPairUpdate(updates.push)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	m, err := c.Request(ctx, func(id string) proto.Message {
 		return &proto.PairStart{ID: id, TTL: int(ttl.Seconds()), Attempts: *attempts}
@@ -73,7 +69,11 @@ func runPair(args []string) int {
 			return exitFailure
 		case <-c.Done():
 			return fail(errors.New("connexion au démon perdue, procédure annulée"))
-		case u := <-updates:
+		case <-updates.ready():
+			u, ok := updates.pop()
+			if !ok {
+				continue
+			}
 			if *asJSON {
 				jsonLine(os.Stdout, &u)
 			} else {
@@ -87,6 +87,51 @@ func runPair(args []string) int {
 			}
 		}
 	}
+}
+
+// updateQueue garde les étapes d'appairage dans l'ordre, sans en perdre :
+// push est appelé par le lecteur de la connexion et ne doit pas bloquer,
+// et l'état final doit toujours arriver. Les étapes d'une procédure sont
+// peu nombreuses (deux par essai au plus) : la file n'a pas de borne.
+type updateQueue struct {
+	mu    sync.Mutex
+	queue []proto.PairUpdate
+	wake  chan struct{}
+}
+
+func newUpdateQueue() *updateQueue { return &updateQueue{wake: make(chan struct{}, 1)} }
+
+func (q *updateQueue) push(u proto.PairUpdate) {
+	q.mu.Lock()
+	q.queue = append(q.queue, u)
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+// ready est prêt quand une étape attend ; pop la prend.
+func (q *updateQueue) ready() <-chan struct{} {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.queue) > 0 {
+		ch := make(chan struct{})
+		close(ch)
+		return ch
+	}
+	return q.wake
+}
+
+func (q *updateQueue) pop() (proto.PairUpdate, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.queue) == 0 {
+		return proto.PairUpdate{}, false
+	}
+	u := q.queue[0]
+	q.queue = q.queue[1:]
+	return u, true
 }
 
 func printPairUpdate(u proto.PairUpdate) {
