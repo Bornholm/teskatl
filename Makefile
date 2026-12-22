@@ -1,4 +1,4 @@
-.PHONY: all build relay dist test-release test-release-apk test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service install-relay uninstall uninstall-relay
+.PHONY: all build relay dist packages test-release test-release-apk test-packages test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service install-relay uninstall uninstall-relay
 
 all: lint test
 
@@ -23,6 +23,10 @@ else
 	sh scripts/dist.sh '$(VERSION)'
 endif
 
+# Archives, puis paquets Debian et pacman, dans dist/ (scripts/packages.sh).
+packages: dist
+	sh scripts/packages.sh '$(VERSION)'
+
 # Tests des scripts de release : versions tirées des tags (rapide), puis
 # signature de l'APK release avec un keystore jetable (SDK Android, JDK et
 # archive android/app/libs/teskatl.aar requis).
@@ -31,6 +35,10 @@ test-release:
 
 test-release-apk:
 	bash scripts/test-release-apk.sh
+
+# Paquets et PKGBUILD, essayés dans des conteneurs Debian et Arch (docker).
+test-packages:
+	bash scripts/test-packages.sh
 
 # Installation pour l'utilisateur courant, sans droits d'administration :
 # binaire dans $(PREFIX)/bin (~/.local/bin par défaut), unité systemd
