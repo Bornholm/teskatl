@@ -32,7 +32,8 @@ import org.teskatl.app.model.TurnEndReason
 // Une notification émise : sa clé (une par demande d'approbation, une par
 // type et par session pour les autres), son contenu, et la demande qu'elle
 // porte pour une approbation.
-data class Posted(val key: String, val content: NotificationContent, val approval: ApprovalRequest? = null)
+// [quiet] : déjà vue par l'utilisateur, la notification n'alerte pas.
+data class Posted(val key: String, val content: NotificationContent, val approval: ApprovalRequest? = null, val quiet: Boolean = false)
 
 // Ce que le système affiche. AndroidNotifications l'implémente ; les tests
 // le simulent.
@@ -45,7 +46,9 @@ interface NotificationSink {
     fun decided(n: Posted, decision: ApprovalDecision, result: ApprovalReplyResult)
 }
 
-fun approvalKey(machineId: String, approvalId: String) = "approval:$machineId:$approvalId"
+private const val APPROVAL_PREFIX = "approval:"
+
+fun approvalKey(machineId: String, approvalId: String) = "$APPROVAL_PREFIX$machineId:$approvalId"
 
 fun eventKey(kind: NotificationKind, ref: SessionRef) = "${kind.name.lowercase()}:${ref.machineId}:${ref.sessionId}"
 
@@ -93,9 +96,10 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     private val shown = ConcurrentHashMap<String, Posted>()
-    // Demandes d'approbation déjà traitées (notifiées ou non), et celles
-    // tranchées depuis la notification, dont le résultat reste affiché.
-    private val handled = ConcurrentHashMap.newKeySet<String>()
+    // Demandes d'approbation vues à l'écran sans être notifiées : notifiées
+    // ensuite sans alerte. Et celles tranchées depuis la notification, dont
+    // le résultat reste affiché.
+    private val seen = ConcurrentHashMap.newKeySet<String>()
     private val decided = ConcurrentHashMap.newKeySet<String>()
     // Dernier numéro vu par session : rien en dessous n'est notifié.
     private val watermarks = ConcurrentHashMap<SessionRef, Long>()
@@ -113,19 +117,24 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
         combine(repo.pendingApprovals, context.filterNotNull(), repo.visibleSession) { p, c, v -> Triple(p, c, v) }
             .collect { (pending, ctx, visible) ->
                 val keys = pending.map { approvalKey(it.machineId, it.id) }.toSet()
+                // Une demande en attente non notifiée l'est dès que la raison
+                // de ne pas la notifier disparaît : conversation quittée,
+                // session ou machine de nouveau notifiée, réglage réactivé.
                 for (p in pending) {
                     val key = approvalKey(p.machineId, p.id)
-                    if (key in handled) continue
+                    if (shown.containsKey(key) || key in decided) continue
                     val ref = SessionRef(p.machineId, p.sessionId)
                     val machine = ctx.machines.firstOrNull { it.id == p.machineId } ?: continue
                     val session = ctx.sessions[ref] ?: continue
-                    handled += key
                     val s = ctx.settings
-                    approvalNotification(p, machine, session, s.notifications, s.lockScreen, ref in s.mutedSessions, visible)
-                        ?.let { post(Posted(key, it, p)) }
+                    val n = approvalNotification(p, machine, session, s.notifications, s.lockScreen, ref in s.mutedSessions, visible)
+                    when {
+                        n != null -> post(Posted(key, n, p, quiet = key in seen))
+                        ref == visible -> seen += key
+                    }
                 }
-                for (key in handled.toList() - keys) {
-                    handled -= key
+                for (key in (shown.keys.filter { it.startsWith(APPROVAL_PREFIX) } + seen + decided).toSet() - keys) {
+                    seen -= key
                     // Tranchée depuis la notification : le résultat reste ;
                     // ailleurs : la notification n'a plus d'objet.
                     if (!decided.remove(key)) cancel(key)
@@ -199,8 +208,13 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
     }
 
     // Notifications d'une session devenue visible : l'utilisateur la voit.
+    // Une demande encore en attente sera notifiée de nouveau, sans alerte,
+    // quand il la quitte.
     private fun cancelSession(ref: SessionRef) {
-        shown.values.filter { it.content.ref == ref }.forEach { cancel(it.key) }
+        shown.values.filter { it.content.ref == ref }.forEach {
+            if (it.approval != null) seen += it.key
+            cancel(it.key)
+        }
     }
 
     private fun post(n: Posted) {

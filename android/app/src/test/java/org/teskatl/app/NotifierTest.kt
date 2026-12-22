@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.teskatl.app.background.ServiceCommand
@@ -211,6 +212,53 @@ class NotifierTest {
         repo.live.emit(ref to SessionEvent.TurnEnded(11, t0, "t1", TurnEndReason.COMPLETED))
         runCurrent()
         assertEquals(1, sink.posted.size)
+    }
+
+    // Une demande encore en attente est notifiée dès que la raison de ne pas
+    // la notifier disparaît : conversation quittée (sans alerte, elle a été
+    // vue), session de nouveau notifiée, réglage réactivé.
+    @Test
+    fun pendingApprovalIsNotifiedOnceTheReasonNotToGoesAway() = runTest {
+        val (repo, sink, _) = setup()
+        repo.setVisibleSession(ref)
+        repo.pending.value = listOf(approval)
+        runCurrent()
+        assertTrue(sink.posted.isEmpty())
+        repo.setVisibleSession(null)
+        runCurrent()
+        val n = sink.posted.single()
+        assertEquals(approvalKey("m1", "a1"), n.key)
+        assertTrue(n.quiet)
+
+        // Session muette, puis de nouveau notifiée.
+        repo.settingsState.value = repo.settingsState.value.copy(mutedSessions = setOf(ref))
+        runCurrent()
+        repo.pending.value = listOf(approval, approval.copy(id = "a2"))
+        runCurrent()
+        assertEquals(1, sink.posted.size)
+        repo.settingsState.value = repo.settingsState.value.copy(mutedSessions = emptySet())
+        runCurrent()
+        assertEquals(approvalKey("m1", "a2"), sink.posted.last().key)
+        assertFalse(sink.posted.last().quiet)
+
+        // Approbations coupées dans les réglages, puis réactivées.
+        val notif = repo.settingsState.value.notifications
+        repo.settingsState.value = repo.settingsState.value.copy(notifications = notif.copy(approvals = false))
+        runCurrent()
+        repo.pending.value = listOf(approval, approval.copy(id = "a2"), approval.copy(id = "a3"))
+        runCurrent()
+        assertEquals(2, sink.posted.size)
+        repo.settingsState.value = repo.settingsState.value.copy(notifications = notif)
+        runCurrent()
+        assertEquals(approvalKey("m1", "a3"), sink.posted.last().key)
+
+        // Vue de nouveau puis quittée : retirée, puis remontrée sans alerte.
+        repo.setVisibleSession(ref)
+        runCurrent()
+        repo.setVisibleSession(null)
+        runCurrent()
+        assertEquals(6, sink.posted.size)
+        assertTrue(sink.posted.takeLast(3).all { it.quiet })
     }
 
     @Test

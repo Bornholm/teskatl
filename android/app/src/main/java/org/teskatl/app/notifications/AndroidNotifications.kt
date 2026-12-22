@@ -78,7 +78,7 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
 
     override fun post(n: Posted) {
         if (!allowed()) return
-        nm.notify(n.key, ID, build(n, n.content.actions, kindText(n.content), timeout = null))
+        nm.notify(n.key, ID, build(n, n.content.actions, kindText(n.content), timeout = null, silent = n.quiet))
         summary(n.content.ref, Channels.of(n.content.kind))
     }
 
@@ -163,6 +163,10 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
             .setOnlyAlertOnce(silent)
             .setCategory(if (c.kind == NotificationKind.APPROVAL) Notification.CATEGORY_REMINDER else Notification.CATEGORY_STATUS)
         timeout?.let { b.setTimeoutAfter(it) }
+        // Sans alerte même pour une notification nouvelle (demande déjà vue
+        // à l'écran, puis notifiée en quittant la conversation) : seul le
+        // résumé alerterait, et il n'alerte jamais.
+        if (silent) b.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         val approval = n.approval
         for (a in actions) {
             when (a) {
