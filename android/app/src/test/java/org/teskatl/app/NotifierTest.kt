@@ -316,12 +316,20 @@ class NotifierTest {
         runCurrent()
         assertEquals(before + 2, sink.posted.size)
 
+        // Deux dialogues sans date : deux notifications, chacune à son titre.
+        for (title in listOf("Écraser ?", "Supprimer ?")) {
+            repo.sessionList.value = listOf(session.copy(localPrompt = LocalPrompt(PromptKind.CONFIRM, title)))
+            runCurrent()
+            assertEquals(title, sink.posted.last().content.detail)
+        }
+        val dialogs = sink.posted.size
+
         // Réglage coupé ; question vue à l'écran, puis quittée : sans alerte.
         val notif = repo.settingsState.value.notifications
         repo.settingsState.value = repo.settingsState.value.copy(notifications = notif.copy(questions = false))
         repo.sessionList.value = listOf(asking)
         runCurrent()
-        assertEquals(before + 2, sink.posted.size)
+        assertEquals(dialogs, sink.posted.size)
         repo.setVisibleSession(ref)
         repo.settingsState.value = repo.settingsState.value.copy(notifications = notif)
         runCurrent()

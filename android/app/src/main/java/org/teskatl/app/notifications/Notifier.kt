@@ -56,8 +56,8 @@ private const val WAIT_PREFIX = "wait:"
 fun questionKey(ref: SessionRef, id: String) = "${WAIT_PREFIX}question:${ref.machineId}:${ref.sessionId}:$id"
 
 // Un dialogue n'a pas d'identifiant : sa date d'ouverture distingue le
-// suivant.
-fun promptKey(ref: SessionRef, p: LocalPrompt) = "${WAIT_PREFIX}prompt:${ref.machineId}:${ref.sessionId}:${p.openedAt?.toEpochMilli() ?: 0}"
+// suivant. Sans elle (champ facultatif), son genre et son titre.
+fun promptKey(ref: SessionRef, p: LocalPrompt) = "${WAIT_PREFIX}prompt:${ref.machineId}:${ref.sessionId}:${p.openedAt?.toEpochMilli() ?: "${p.kind}:${p.title.orEmpty()}"}"
 
 fun approvalKey(machineId: String, approvalId: String) = "$APPROVAL_PREFIX$machineId:$approvalId"
 
