@@ -20,9 +20,18 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
@@ -34,6 +43,7 @@ import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -64,7 +74,7 @@ private const val CURSOR = "cursor"
 fun MarkdownView(text: String, streaming: Boolean, modifier: Modifier = Modifier) {
     val blocks = remember(text) { Markdown.parse(text) }
     val c = Teskatl.colors
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (blocks.isEmpty() && streaming) StreamingCursorOnly()
         blocks.forEachIndexed { index, block ->
             val last = streaming && index == blocks.lastIndex
@@ -73,11 +83,13 @@ fun MarkdownView(text: String, streaming: Boolean, modifier: Modifier = Modifier
                 is Block.Heading -> Prose(
                     block.inlines,
                     Teskatl.type.message.copy(
-                        fontWeight = if (block.level <= 2) FontWeight.Medium else FontWeight.Medium,
-                        fontSize = when (block.level) { 1 -> 18.sp; 2 -> 16.sp; else -> 15.sp },
-                        lineHeight = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = when (block.level) { 1 -> 20.sp; 2 -> 18.sp; else -> 17.sp },
+                        lineHeight = when (block.level) { 1 -> 28.sp; else -> 24.sp },
                     ),
                     last,
+                    // Un titre tient à ce qui le suit.
+                    Modifier.padding(top = if (index > 0) 8.dp else 0.dp),
                 )
                 is Block.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     block.items.forEachIndexed { i, item ->
@@ -130,7 +142,34 @@ private fun Prose(inlines: List<Inline>, style: TextStyle, cursor: Boolean, modi
             },
         )
     } else emptyMap()
-    Text(text, style = style, color = style.color.takeOrElse(c.onSurface), inlineContent = inline, modifier = modifier)
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text, style = style, color = style.color.takeOrElse(c.onSurface), inlineContent = inline, onTextLayout = { layout = it },
+        modifier = modifier.drawBehind { layout?.let { drawInlineCode(it, c.surfaceContainerHigh) } },
+    )
+}
+
+private const val CODE_TAG = "code"
+
+// Fond du code en ligne, à la hauteur des caractères : celui d'un style de
+// texte prend toute la hauteur de ligne, et deux lignes voisines se
+// touchent.
+private fun DrawScope.drawInlineCode(layout: TextLayoutResult, color: Color) {
+    val text = layout.layoutInput.text
+    val radius = CornerRadius(4.dp.toPx())
+    val above = 13.sp.toPx()
+    val below = 4.sp.toPx()
+    for (range in text.getStringAnnotations(CODE_TAG, 0, text.length)) {
+        for (line in layout.getLineForOffset(range.start)..layout.getLineForOffset(range.end - 1)) {
+            val start = maxOf(range.start, layout.getLineStart(line))
+            val end = minOf(range.end, layout.getLineEnd(line, visibleEnd = true))
+            if (end <= start) continue
+            val left = layout.getBoundingBox(start).left
+            val right = layout.getBoundingBox(end - 1).right
+            val base = layout.getLineBaseline(line)
+            drawRoundRect(color, Offset(left, base - above), Size(right - left, above + below), radius)
+        }
+    }
 }
 
 private fun androidx.compose.ui.graphics.Color.takeOrElse(other: androidx.compose.ui.graphics.Color) =
@@ -140,10 +179,14 @@ private fun AnnotatedString.Builder.appendInlines(inlines: List<Inline>, c: Tesk
     for (i in inlines) {
         when (i) {
             is Inline.Text -> append(i.text)
-            is Inline.Code -> withStyle(SpanStyle(fontFamily = Mono, fontSize = 13.sp, background = c.surfaceContainerHigh)) {
-                append('\u2009')
-                append(i.text)
-                append('\u2009')
+            is Inline.Code -> {
+                pushStringAnnotation(CODE_TAG, "")
+                withStyle(SpanStyle(fontFamily = Mono, fontSize = 13.sp)) {
+                    append('\u2009')
+                    append(i.text)
+                    append('\u2009')
+                }
+                pop()
             }
             is Inline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendInlines(i.children, c) }
             is Inline.Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInlines(i.children, c) }
