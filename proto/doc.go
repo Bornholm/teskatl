@@ -221,7 +221,11 @@
 // de séquence, croissant et sans réutilisation dans la session, y compris
 // d'un redémarrage du démon à l'autre. Un abonnement part d'un curseur (le
 // dernier numéro intégré) : le démon rejoue la suite puis enchaîne sur le
-// direct, sans trou ni doublon. Si le curseur est plus ancien que le journal
+// direct, sans perte ni doublon. Les numéros peuvent sauter : le démon retire
+// du journal les événements que leur suite remplace (fragments d'un message
+// dont la fin porte le contenu, mises à jour d'un appel d'outil suivies d'une
+// plus récente). Un client qui en a reçu une partie arrive au même état, et
+// seul gap signale un historique perdu. Si le curseur est plus ancien que le journal
 // conservé, "subscribed" porte gap et les bornes du journal ; si la purge
 // rattrape un rejeu en cours, l'abonnement se termine par une "error" de code
 // cursor_expired et le client se réabonne.

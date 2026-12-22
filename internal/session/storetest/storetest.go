@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/journal/journaltest"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -214,6 +215,99 @@ func Run(t *testing.T, f Factory) {
 		}
 		if recs, _ := s.ReadSized("s1", 3, 1); len(recs) != 1 || recs[0].Seq != 4 {
 			t.Fatalf("ReadSized paginé : %+v", recs)
+		}
+	})
+
+	t.Run("pack", func(t *testing.T) {
+		s := f.New(t)
+		must(t, s.SaveSession(info("s1")))
+		var full []proto.Record
+		publish := func(events []proto.Event) {
+			for i, ev := range events {
+				rec, err := s.Append("s1", t0.Add(time.Duration(i)*time.Second), ev, nil)
+				must(t, err)
+				full = append(full, rec)
+			}
+		}
+		fold := func(recs []proto.Record) string {
+			var events []proto.Event
+			for _, r := range recs {
+				events = append(events, r.Event)
+			}
+			return journaltest.Fold(events)
+		}
+		check := func(step string) {
+			t.Helper()
+			got, err := s.ReadSized("s1", 0, 0)
+			must(t, err)
+			var recs []proto.Record
+			var sum int64
+			for _, r := range got {
+				recs = append(recs, r.Record)
+				sum += r.Size
+			}
+			if err := journaltest.Same(full, recs); err != nil {
+				t.Fatalf("%s : %v", step, err)
+			}
+			if fold(recs) != fold(full) {
+				t.Fatalf("%s : repli différent", step)
+			}
+			if size, _ := s.Size("s1"); size != sum {
+				t.Fatalf("%s : taille %d, somme des événements %d", step, size, sum)
+			}
+			if a, b := bounds(t, s, "s1"); a != full[0].Seq || b != full[len(full)-1].Seq {
+				t.Fatalf("%s : bornes %d %d", step, a, b)
+			}
+		}
+		for i := range uint64(4) {
+			publish(journaltest.Hard(3, i))
+			before, _ := s.Size("s1")
+			n, err := s.Pack("s1")
+			must(t, err)
+			if after, _ := s.Size("s1"); n == 0 || after >= before {
+				t.Fatalf("rien de retiré : %d événements, %d octets puis %d", n, before, after)
+			}
+			check("rangé")
+			if f.Reopen != nil {
+				s = f.Reopen(t, s)
+				check("rouvert")
+			}
+		}
+		if n, err := s.Pack("s1"); n != 0 || err != nil {
+			t.Fatalf("second rangement : %d %v", n, err)
+		}
+		// Un curseur au milieu d'un trou reprend à l'événement suivant.
+		all, err := s.Read("s1", 0, 0)
+		must(t, err)
+		for i := 1; i < len(all); i++ {
+			for after := all[i-1].Seq; after < all[i].Seq; after++ {
+				got, err := s.Read("s1", after, 1)
+				must(t, err)
+				if len(got) != 1 || got[0].Seq != all[i].Seq {
+					t.Fatalf("après %d : %+v", after, got)
+				}
+			}
+		}
+		// Les clés des événements retirés ou rangés restent connues.
+		for _, r := range full {
+			if r.Event.Key == "" {
+				continue
+			}
+			if known, _ := s.HasKeys("s1", []session.EventKey{{Kind: r.Event.Kind, Key: r.Event.Key}}); !known[0] {
+				t.Fatalf("clé de l'événement %d oubliée", r.Seq)
+			}
+		}
+		// La coupe passe au milieu de ce qui est rangé.
+		cut := all[len(all)/2].Seq
+		must(t, s.Trim("s1", cut))
+		full = full[cut-full[0].Seq:]
+		if a, _ := bounds(t, s, "s1"); a != cut {
+			t.Fatalf("premier numéro %d après la coupe à %d", a, cut)
+		}
+		got, err := s.Read("s1", 0, 0)
+		must(t, err)
+		if len(got) != len(all)-len(all)/2 || got[0].Seq != cut {
+			t.Fatalf("après la coupe : %d événements à partir de %d", len(got), got[0].Seq)
 		}
 	})
 

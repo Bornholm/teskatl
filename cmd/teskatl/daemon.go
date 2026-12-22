@@ -57,6 +57,7 @@ func runDaemon(args []string) int {
 	maxAge := fs.Duration("retention-age", session.DefaultMaxAge, "âge au-delà duquel un événement du journal est purgé (négatif : sans limite)")
 	maxSize := fs.String("retention-size", "32MiB", "taille maximale du journal d'une session (0 ou négatif : sans limite)")
 	endedTTL := fs.Duration("ended-retention", session.DefaultEndedTTL, "délai avant d'effacer une session terminée (négatif : jamais)")
+	maxTotal := fs.String("retention-total", "512MiB", "taille maximale des journaux de toutes les sessions (0 ou négatif : sans limite)")
 	maxKeys := fs.Int("retention-keys", session.DefaultMaxKeys, "clés d'historique retenues par session pour ne pas réimporter l'historique (négatif : sans limite)")
 	configPath := fs.String("config", "", "fichier de configuration de l'accès distant (défaut : config.json à côté du fichier d'état)")
 	name := fs.String("name", "", "nom proposé de la machine aux appareils (défaut : nom d'hôte)")
@@ -99,6 +100,11 @@ func runDaemon(args []string) int {
 		fmt.Fprintf(os.Stderr, "teskatl : --retention-size : %v\n", err)
 		return exitUsage
 	}
+	maxJournals, err := parseSize(*maxTotal)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "teskatl : --retention-total : %v\n", err)
+		return exitUsage
+	}
 	maxFile, err := parseSize(*fileMax)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "teskatl : --file-max-size : %v\n", err)
@@ -125,6 +131,11 @@ func runDaemon(args []string) int {
 		return fail(err)
 	}
 	defer st.Close()
+	if u := st.Upkeep(); u.Err != nil {
+		logger.Warn("entretien du fichier d'état inachevé, repris au prochain démarrage", "err", u.Err)
+	} else if u.Dropped > 0 || u.After < u.Before {
+		logger.Info("journaux rangés", "before", u.Before, "after", u.After, "dropped", u.Dropped, "duration", u.Duration)
+	}
 	if *filesDir == "" {
 		*filesDir = filepath.Join(filepath.Dir(st.Path()), "files")
 	}
@@ -136,7 +147,7 @@ func runDaemon(args []string) int {
 		Files:              fstore,
 		Store:              st,
 		UnavailableTimeout: *timeout,
-		Retention:          session.Retention{MaxAge: *maxAge, MaxBytes: maxBytes, EndedTTL: *endedTTL, MaxKeys: *maxKeys},
+		Retention:          session.Retention{MaxAge: *maxAge, MaxBytes: maxBytes, MaxTotal: maxJournals, EndedTTL: *endedTTL, MaxKeys: *maxKeys},
 		Logger:             logger,
 	})
 	if err != nil {

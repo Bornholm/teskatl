@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/bornholm/teskatl/internal/files"
+	"github.com/bornholm/teskatl/internal/journal/journaltest"
 	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/internal/store"
@@ -345,10 +346,8 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 		checkAcks(t, acks, opts.Timeout, proto.AckAccepted)
 		col.untilTurnEnded(t, opts.Timeout)
 		col.drain(300 * time.Millisecond)
-		for i, rec := range before {
-			if i >= len(col.all) || col.all[i].Seq != rec.Seq || col.all[i].Event.Kind != rec.Event.Kind {
-				t.Fatalf("journal modifié au redémarrage, position %d", i)
-			}
+		if err := journaltest.Same(before, col.all); err != nil {
+			t.Fatalf("journal modifié au redémarrage : %v", err)
 		}
 		checkJournal(t, col.all)
 		checkKeys(t, col.all)
@@ -707,15 +706,15 @@ func contentText(cs []proto.Content) string {
 func checkJournal(t *testing.T, recs []proto.Record) {
 	t.Helper()
 	checkIDs(t, recs)
+	if err := journaltest.Holes(recs, 0); err != nil {
+		t.Fatal(err)
+	}
 	open := map[string]bool{}
 	ended := map[string]bool{}
 	tools := map[string]bool{}
 	requested := map[string]bool{}
 	resolved := map[string]bool{}
-	for i, r := range recs {
-		if r.Seq != uint64(i+1) {
-			t.Fatalf("numéro %d à la position %d : trou ou doublon", r.Seq, i)
-		}
+	for _, r := range recs {
 		ev := r.Event
 		switch ev.Kind {
 		case proto.EventMessageStarted:

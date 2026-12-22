@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bornholm/teskatl/internal/conformance"
+	"github.com/bornholm/teskatl/internal/journal/journaltest"
 	"github.com/bornholm/teskatl/internal/testadapter"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -178,10 +179,8 @@ func records(t *testing.T, out string) []proto.Record {
 
 func contiguous(t *testing.T, recs []proto.Record, after uint64) {
 	t.Helper()
-	for i, r := range recs {
-		if r.Seq != after+uint64(i)+1 {
-			t.Fatalf("position %d : numéro %d après %d, trou ou doublon", i, r.Seq, after)
-		}
+	if err := journaltest.Holes(recs, after); err != nil {
+		t.Fatal(err)
 	}
 }
 

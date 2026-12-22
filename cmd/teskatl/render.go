@@ -26,15 +26,20 @@ type renderer struct {
 	color bool
 	// midLine indique une ligne de fragments en cours, sans saut final.
 	midLine bool
-	// streamed retient les messages dont des fragments ont été affichés, et
-	// la partie du dernier fragment.
+	// streamed retient le texte affiché des messages dont des fragments sont
+	// déjà passés.
 	streamed map[string]string
 	current  string
 	tools    map[string]string
+	// last est le dernier numéro affiché. Un trou dans les numéros vient de
+	// fragments que la machine n'a pas renvoyés après une coupure : partial
+	// retient les messages en cours, que leur fin complète.
+	last    uint64
+	partial map[string]bool
 }
 
 func newRenderer(w io.Writer, color bool) *renderer {
-	return &renderer{w: w, color: color, streamed: map[string]string{}, tools: map[string]string{}}
+	return &renderer{w: w, color: color, streamed: map[string]string{}, tools: map[string]string{}, partial: map[string]bool{}}
 }
 
 const (
@@ -135,6 +140,12 @@ func originLabel(o *proto.Origin) string {
 
 // record affiche un événement.
 func (r *renderer) record(rec proto.Record) {
+	if r.last > 0 && rec.Seq > r.last+1 {
+		for id := range r.streamed {
+			r.partial[id] = true
+		}
+	}
+	r.last = rec.Seq
 	ev := rec.Event
 	switch ev.Kind {
 	case proto.EventStateChanged:
@@ -306,15 +317,28 @@ func (r *renderer) delta(ev proto.Event) {
 	// Un fragment qui finit par un saut de ligne laisse la ligne close, mais
 	// le message continue sans nouveau préfixe.
 	r.midLine = !strings.HasSuffix(ev.Text, "\n")
-	r.streamed[ev.MessageID] = part
+	shown := r.streamed[ev.MessageID]
+	if part == proto.PartText {
+		shown += ev.Text
+	}
+	r.streamed[ev.MessageID] = shown
 }
 
 func (r *renderer) messageEnded(ev proto.Event) {
 	if ev.Role == proto.RoleUser {
 		return
 	}
-	_, streamed := r.streamed[ev.MessageID]
+	shown, streamed := r.streamed[ev.MessageID]
+	partial := r.partial[ev.MessageID]
+	if text := contentText(ev.Content, false); partial && text != "" {
+		if rest, ok := strings.CutPrefix(text, shown); ok {
+			r.delta(proto.Event{MessageID: ev.MessageID, Text: rest})
+		} else {
+			streamed = false
+		}
+	}
 	delete(r.streamed, ev.MessageID)
+	delete(r.partial, ev.MessageID)
 	if !streamed {
 		// Sans fragments, le contenu final s'affiche en une fois.
 		if text := contentText(ev.Content, false); text != "" {

@@ -101,8 +101,10 @@ type Registry struct {
 	// modelsN numérote les demandes de modèles aux adaptateurs.
 	modelsN uint64
 	stop    chan struct{}
-	// purging évite deux purges simultanées.
+	// purging évite deux purges ou rangements simultanés.
 	purging sync.Mutex
+	// packs nomme les sessions dont le journal est à ranger.
+	packs chan string
 }
 
 type agentKey struct{ agent, agentSessionID string }
@@ -125,6 +127,9 @@ type entry struct {
 	// announced est l'état annoncé par l'adaptateur à sa dernière connexion
 	// sur le même flux, gardé au cas où il signale des messages perdus.
 	announced *announced
+	// unpacked compte les événements journalisés depuis la dernière demande de
+	// rangement.
+	unpacked int
 	// models est la demande de liste de modèles en cours.
 	models *modelsCall
 	// running : un tour est en cours, d'après les événements de
@@ -176,7 +181,7 @@ func New(opts Options) (*Registry, error) {
 		opts.ReplayPage = 256
 	}
 	opts.Retention.defaults()
-	r := &Registry{opts: opts, sessions: map[string]*entry{}, active: map[agentKey]string{}, stop: make(chan struct{})}
+	r := &Registry{opts: opts, sessions: map[string]*entry{}, active: map[agentKey]string{}, stop: make(chan struct{}), packs: make(chan string, 64)}
 	stored, err := opts.Store.LoadSessions()
 	if err != nil {
 		return nil, err
@@ -796,6 +801,7 @@ func (r *Registry) append(e *entry, ev proto.Event, src *Source) (proto.Record, 
 	}
 	e.info.LastSeq = rec.Seq
 	e.info.LastActivity = now
+	r.askPack(e, ev.Kind)
 	for s := range e.subs {
 		select {
 		case s.c <- rec:

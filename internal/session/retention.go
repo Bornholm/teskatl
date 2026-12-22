@@ -1,6 +1,7 @@
 package session
 
 import (
+	"sort"
 	"time"
 
 	"github.com/bornholm/teskatl/proto"
@@ -13,6 +14,10 @@ const (
 	// DefaultMaxBytes : le journal d'une session garde au plus 32 Mio
 	// d'événements encodés, quelques milliers de tours d'un agent bavard.
 	DefaultMaxBytes = 32 << 20
+	// DefaultMaxTotal : les journaux de toutes les sessions gardent ensemble
+	// au plus 512 Mio d'événements encodés, soit 200 Mio environ sur le
+	// disque une fois compressés.
+	DefaultMaxTotal = 512 << 20
 	// DefaultEndedTTL : une session terminée est effacée quatorze jours
 	// après sa dernière activité.
 	DefaultEndedTTL = 14 * 24 * time.Hour
@@ -29,8 +34,16 @@ const (
 type Retention struct {
 	// MaxAge est l'âge au-delà duquel un événement est purgé.
 	MaxAge time.Duration
-	// MaxBytes borne la taille du journal d'une session.
+	// MaxBytes borne la taille du journal d'une session. Les tailles se
+	// comptent en octets encodés, sans les événements que leur suite remplace
+	// (Store.Pack) et avant compression : c'est ce qu'un client reçoit à sa
+	// première synchronisation, et la borne ne dépend pas du compresseur.
 	MaxBytes int64
+	// MaxTotal borne la taille de tous les journaux ensemble. Au-delà, les
+	// sessions terminées partent avant leur délai, les plus anciennes
+	// d'abord ; si les autres dépassent encore la borne, chacune est ramenée
+	// à une part égale.
+	MaxTotal int64
 	// EndedTTL est le délai après lequel une session terminée est effacée,
 	// avec son journal.
 	EndedTTL time.Duration
@@ -59,6 +72,9 @@ func (r *Retention) defaults() {
 	if r.MaxBytes == 0 {
 		r.MaxBytes = DefaultMaxBytes
 	}
+	if r.MaxTotal == 0 {
+		r.MaxTotal = DefaultMaxTotal
+	}
 	if r.EndedTTL == 0 {
 		r.EndedTTL = DefaultEndedTTL
 	}
@@ -73,18 +89,71 @@ func (r *Retention) defaults() {
 func (r *Registry) retentionLoop() {
 	t := time.NewTicker(r.opts.Retention.Interval)
 	defer t.Stop()
+	r.Purge()
 	for {
-		r.Purge()
 		select {
 		case <-r.stop:
 			return
+		case id := <-r.packs:
+			r.pack(id)
 		case <-t.C:
+			r.Purge()
 		}
 	}
 }
 
+// packEvery est le nombre d'événements après lequel un journal est rangé sans
+// attendre la fin du tour : un tour peut durer des heures.
+const packEvery = 500
+
+// askPack demande le rangement du journal, sous le verrou : à la fin d'un tour,
+// et de temps en temps pendant un long tour. Une demande qui ne trouve pas de
+// place est abandonnée ; la prochaine, ou la purge, y pourvoit.
+func (r *Registry) askPack(e *entry, kind string) {
+	e.unpacked++
+	switch kind {
+	case proto.EventTurnEnded, proto.EventSessionEnded:
+	case proto.EventMessageEnded, proto.EventToolCallEnded:
+		if e.unpacked < packEvery {
+			return
+		}
+	default:
+		return
+	}
+	select {
+	case r.packs <- e.info.ID:
+		e.unpacked = 0
+	default:
+	}
+}
+
+// pack range le journal d'une session. Seule l'écriture finale retarde les
+// événements des autres.
+func (r *Registry) pack(id string) {
+	r.purging.Lock()
+	defer r.purging.Unlock()
+	r.packLocked(id)
+}
+
+func (r *Registry) packLocked(id string) {
+	r.mu.Lock()
+	_, ok := r.sessions[id]
+	ok = ok && !r.closed
+	r.mu.Unlock()
+	if !ok {
+		return
+	}
+	n, err := r.opts.Store.Pack(id)
+	if err != nil {
+		r.opts.Logger.Error("rangement du journal impossible", "session", id, "err", err)
+	} else if n > 0 {
+		r.opts.Logger.Debug("journal rangé", "session", id, "dropped", n)
+	}
+}
+
 // Purge applique la rétention : elle efface les sessions terminées depuis
-// trop longtemps et raccourcit les journaux trop vieux ou trop gros.
+// trop longtemps, range les journaux et raccourcit ceux qui sont trop vieux ou
+// trop gros.
 func (r *Registry) Purge() {
 	r.purging.Lock()
 	defer r.purging.Unlock()
@@ -95,13 +164,71 @@ func (r *Registry) Purge() {
 	}
 	r.mu.Unlock()
 	for _, id := range ids {
-		if err := r.purgeSession(id); err != nil {
+		r.packLocked(id)
+		if err := r.purgeSession(id, r.opts.Retention.MaxBytes); err != nil {
 			r.opts.Logger.Error("purge du journal impossible", "session", id, "err", err)
+		}
+	}
+	r.purgeTotal()
+}
+
+// purgeTotal ramène l'ensemble des journaux sous MaxTotal.
+func (r *Registry) purgeTotal() {
+	limit := r.opts.Retention.MaxTotal
+	if limit <= 0 {
+		return
+	}
+	type journal struct {
+		info proto.SessionInfo
+		size int64
+	}
+	var ended, others []journal
+	var total int64
+	for _, info := range r.List() {
+		size, err := r.opts.Store.Size(info.ID)
+		if err != nil {
+			continue
+		}
+		total += size
+		if info.State == proto.StateEnded {
+			ended = append(ended, journal{info, size})
+		} else {
+			others = append(others, journal{info, size})
+		}
+	}
+	sort.SliceStable(ended, func(i, j int) bool { return ended[i].info.LastActivity.Before(ended[j].info.LastActivity) })
+	for _, j := range ended {
+		if total <= limit {
+			return
+		}
+		r.mu.Lock()
+		e, ok := r.sessions[j.info.ID]
+		var err error
+		if ok && !r.closed {
+			err = r.deleteSession(e)
+		}
+		r.mu.Unlock()
+		if err != nil {
+			r.opts.Logger.Error("effacement d'une session terminée impossible", "session", j.info.ID, "err", err)
+			continue
+		}
+		total -= j.size
+	}
+	if total <= limit || len(others) == 0 {
+		return
+	}
+	share := limit / int64(len(others))
+	r.opts.Logger.Warn("journaux au-delà de la place totale : chacun est ramené à une part égale", "sessions", len(others), "share", share)
+	for _, j := range others {
+		if err := r.purgeSession(j.info.ID, share); err != nil {
+			r.opts.Logger.Error("purge du journal impossible", "session", j.info.ID, "err", err)
 		}
 	}
 }
 
-func (r *Registry) purgeSession(id string) error {
+// purgeSession applique la rétention à une session, dont le journal garde au
+// plus maxBytes.
+func (r *Registry) purgeSession(id string, maxBytes int64) error {
 	ret := r.opts.Retention
 	now := r.opts.Now()
 	r.mu.Lock()
@@ -118,7 +245,7 @@ func (r *Registry) purgeSession(id string) error {
 
 	// Le journal avant la coupe ne change plus : la recherche se fait hors
 	// du verrou, seule la coupe elle-même touche au stockage.
-	cut, forced, err := r.cutPoint(id, now)
+	cut, forced, err := r.cutPoint(id, now, maxBytes)
 	if err != nil {
 		return err
 	}
@@ -187,7 +314,7 @@ func (r *Registry) deleteSession(e *entry) error {
 // client qui reprend avant la coupe reçoit alors la lacune (Subscribed.Gap).
 //
 // Les tailles viennent du stockage, sans réencodage.
-func (r *Registry) cutPoint(id string, now time.Time) (cut uint64, forced bool, err error) {
+func (r *Registry) cutPoint(id string, now time.Time, maxBytes int64) (cut uint64, forced bool, err error) {
 	ret := r.opts.Retention
 	st := r.opts.Store
 	first, last, err := st.Bounds(id)
@@ -203,11 +330,11 @@ func (r *Registry) cutPoint(id string, now time.Time) (cut uint64, forced bool, 
 		cutoff = now.Add(-ret.MaxAge)
 		hardCutoff = now.Add(-2 * ret.MaxAge)
 	}
-	tooBig := func(remaining int64) bool { return ret.MaxBytes > 0 && remaining > ret.MaxBytes }
+	tooBig := func(remaining int64) bool { return maxBytes > 0 && remaining > maxBytes }
 	tooOld := func(t time.Time) bool { return !cutoff.IsZero() && t.Before(cutoff) }
 	// held : garder depuis le point sûr dépasserait la borne dure.
 	held := func(safeRemaining int64, safeTime time.Time) bool {
-		return (ret.MaxBytes > 0 && safeRemaining > 2*ret.MaxBytes) ||
+		return (maxBytes > 0 && safeRemaining > 2*maxBytes) ||
 			(!hardCutoff.IsZero() && safeTime.Before(hardCutoff))
 	}
 

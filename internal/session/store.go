@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/journal"
 	"github.com/bornholm/teskatl/proto"
 )
 
@@ -83,20 +84,30 @@ type Store interface {
 	// rend le nombre de clés oubliées.
 	PruneKeys(sessionID string, keep int, before uint64) (int, error)
 	// Read rend au plus limit événements de numéro strictement supérieur à
-	// afterSeq, dans l'ordre (limit <= 0 : sans limite).
+	// afterSeq, dans l'ordre (limit <= 0 : sans limite). Les numéros peuvent
+	// avoir des trous : ceux que Pack a retirés.
 	Read(sessionID string, afterSeq uint64, limit int) ([]proto.Record, error)
 	// ReadSized fait comme Read et rend aussi la taille encodée de chaque
 	// événement, sans le réencoder.
 	ReadSized(sessionID string, afterSeq uint64, limit int) ([]Sized, error)
 	// Bounds rend le premier numéro conservé et le dernier numéro attribué :
 	// 0 et 0 pour un journal jamais écrit, last+1 et last pour un journal
-	// entièrement purgé.
+	// entièrement purgé. Un événement retiré par Pack compte comme conservé :
+	// rien ne manque à qui lit la suite.
 	Bounds(sessionID string) (first, last uint64, err error)
-	// Size rend la taille du journal conservé, en octets encodés.
+	// Size rend la taille du journal conservé, en octets encodés, avant
+	// toute compression.
 	Size(sessionID string) (int64, error)
 	// Trim supprime les événements de numéro strictement inférieur à
 	// firstKept. Les clés de ces événements restent connues.
 	Trim(sessionID string, firstKept uint64) error
+	// Pack retire du journal les événements que leur suite remplace
+	// (journal.Superseded) et range le reste au plus serré. Bounds et les
+	// clés n'en changent pas, et un lecteur qui a reçu une partie de ce qui
+	// est retiré arrive au même état. Elle rend le nombre d'événements
+	// retirés. Append et Read peuvent courir en même temps, pas Trim ni un
+	// autre Pack.
+	Pack(sessionID string) (dropped int, err error)
 
 	// SaveCommand enregistre ou met à jour l'accusé d'une commande.
 	SaveCommand(sessionID string, ack proto.CommandAck) error
@@ -121,11 +132,15 @@ type MemoryStore struct {
 }
 
 type memSession struct {
-	info     proto.SessionInfo
-	journal  []proto.Record
-	sizes    []int64
-	size     int64
-	last     uint64
+	info    proto.SessionInfo
+	journal []proto.Record
+	sizes   []int64
+	size    int64
+	last    uint64
+	// first est le premier numéro conservé, et packed le dernier que Pack a
+	// examiné ; first est nul tant que rien n'est écrit.
+	first    uint64
+	packed   uint64
 	source   Source
 	keys     map[EventKey]uint64 // numéro de l'événement qui a apporté la clé
 	commands map[string]proto.CommandAck
@@ -200,6 +215,9 @@ func (m *MemoryStore) Append(sessionID string, at time.Time, ev proto.Event, src
 		return proto.Record{}, err
 	}
 	s.last++
+	if s.first == 0 {
+		s.first = s.last
+	}
 	rec := proto.Record{SessionID: sessionID, Seq: s.last, Time: at, Event: ev}
 	size := RecordSize(rec)
 	s.journal = append(s.journal, rec)
@@ -296,11 +314,7 @@ func (m *MemoryStore) ReadSized(sessionID string, afterSeq uint64, limit int) ([
 	if len(j) == 0 || afterSeq >= j[len(j)-1].Seq {
 		return nil, nil
 	}
-	// Les numéros se suivent à partir du premier conservé.
-	start := 0
-	if afterSeq >= j[0].Seq {
-		start = int(afterSeq - j[0].Seq + 1)
-	}
+	start := sort.Search(len(j), func(i int) bool { return j[i].Seq > afterSeq })
 	end := len(j)
 	if limit > 0 && start+limit < end {
 		end = start + limit
@@ -312,15 +326,7 @@ func (m *MemoryStore) ReadSized(sessionID string, afterSeq uint64, limit int) ([
 	return out, nil
 }
 
-func (s *memSession) bounds() (uint64, uint64) {
-	if len(s.journal) == 0 {
-		if s.last == 0 {
-			return 0, 0
-		}
-		return s.last + 1, s.last
-	}
-	return s.journal[0].Seq, s.last
-}
+func (s *memSession) bounds() (uint64, uint64) { return s.first, s.last }
 
 // Bounds implémente Store.
 func (m *MemoryStore) Bounds(sessionID string) (uint64, uint64, error) {
@@ -360,7 +366,42 @@ func (m *MemoryStore) Trim(sessionID string, firstKept uint64) error {
 	}
 	s.journal = append([]proto.Record(nil), s.journal[n:]...)
 	s.sizes = append([]int64(nil), s.sizes[n:]...)
+	if s.first < firstKept {
+		s.first = min(firstKept, s.last+1)
+	}
 	return nil
+}
+
+// Pack implémente Store. Rien à compresser en mémoire : seuls partent les
+// événements remplacés.
+func (m *MemoryStore) Pack(sessionID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.get(sessionID)
+	if err != nil {
+		return 0, err
+	}
+	start := sort.Search(len(s.journal), func(i int) bool { return s.journal[i].Seq > s.packed })
+	var events []proto.Event
+	for _, rec := range s.journal[start:] {
+		events = append(events, rec.Event)
+	}
+	drop, pending := journal.Superseded(events)
+	kept, sizes := s.journal[:start:start], s.sizes[:start:start]
+	n := 0
+	for i, rec := range s.journal[start:] {
+		if i < pending {
+			s.packed = rec.Seq
+			if drop[i] {
+				s.size -= s.sizes[start+i]
+				n++
+				continue
+			}
+		}
+		kept, sizes = append(kept, rec), append(sizes, s.sizes[start+i])
+	}
+	s.journal, s.sizes = kept, sizes
+	return n, nil
 }
 
 // SaveCommand implémente Store.

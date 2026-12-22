@@ -20,6 +20,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
+	"github.com/bornholm/teskatl/internal/journal"
 	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/internal/privdir"
 	"github.com/bornholm/teskatl/internal/session"
@@ -75,6 +76,7 @@ var (
 	bDevices  = []byte("devices")
 	bMeta     = []byte("meta")
 	bEvents   = []byte("events")
+	bBlocks   = []byte("blocks")
 	bKeys     = []byte("keys")
 	bKeyOrder = []byte("key_order")
 	bCommands = []byte("commands")
@@ -85,27 +87,37 @@ var (
 )
 
 // formatVersion est la version du format du fichier.
+//
+// Les blocs compressés (compartiment blocks de chaque session) sont venus
+// sans la changer. Une version du démon qui ne les connaît pas ouvre le
+// fichier et n'y voit que les événements récents : le journal lui paraît purgé
+// avant eux, ce qu'elle sait déjà traiter. Les sessions, les appareils et la
+// numérotation restent, et les blocs reparaissent avec une version récente.
+// Deux règles y tiennent : les événements récents se suivent sans trou, et
+// kSize ne compte qu'eux.
 const formatVersion = 1
 
 // Bolt est un session.Store dans un fichier bbolt.
 type Bolt struct {
-	db *bolt.DB
+	db     *bolt.DB
+	path   string
+	upkeep Upkeep
 }
 
 var _ session.Store = (*Bolt)(nil)
 
 // Open ouvre ou crée le fichier d'état. Le répertoire est préparé par
 // PrepareDir, le fichier créé en 0600.
+//
+// Elle range ensuite les journaux qui ne le sont pas, ceux d'une version plus
+// ancienne surtout, et rend au système la place libérée (voir Upkeep).
 func Open(path string) (*Bolt, error) {
 	if err := PrepareDir(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
-	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: time.Second})
+	db, err := openFile(path)
 	if err != nil {
-		if errors.Is(err, bolt.ErrTimeout) {
-			return nil, fmt.Errorf("%w : %s", ErrLocked, path)
-		}
-		return nil, fmt.Errorf("ouverture de %s : %w", path, err)
+		return nil, err
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
 		if _, err := tx.CreateBucketIfNotExists(bSessions); err != nil {
@@ -130,14 +142,16 @@ func Open(path string) (*Bolt, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Bolt{db: db}, nil
+	b := &Bolt{db: db, path: path}
+	b.tidy()
+	return b, nil
 }
 
 // Close ferme le fichier.
 func (b *Bolt) Close() error { return b.db.Close() }
 
 // Path rend le chemin du fichier.
-func (b *Bolt) Path() string { return b.db.Path() }
+func (b *Bolt) Path() string { return b.path }
 
 func u64(n uint64) []byte {
 	var k [8]byte
@@ -180,16 +194,16 @@ func (b *Bolt) SaveSession(info proto.SessionInfo) error {
 // bounds rend le premier numéro conservé et le dernier attribué. Le dernier
 // vient de la séquence du compartiment, qui ne recule jamais.
 func bounds(s *bolt.Bucket) (first, last uint64) {
-	ev := s.Bucket(bEvents)
-	last = ev.Sequence()
-	k, _ := ev.Cursor().First()
-	switch {
-	case k != nil:
-		first = binary.BigEndian.Uint64(k)
-	case last > 0:
+	last = s.Bucket(bEvents).Sequence()
+	if first = logOf(s).First(); first == 0 && last > 0 {
 		first = last + 1
 	}
 	return first, last
+}
+
+// logOf rend le journal d'une session.
+func logOf(s *bolt.Bucket) journal.Log {
+	return journal.Log{Recent: s.Bucket(bEvents), Blocks: s.Bucket(bBlocks)}
 }
 
 // LoadSessions implémente session.Store.
@@ -212,7 +226,7 @@ func (b *Bolt) LoadSessions() ([]session.Stored, error) {
 				}
 			}
 			st.Info.FirstSeq, st.Info.LastSeq = bounds(s)
-			if _, v := s.Bucket(bEvents).Cursor().Last(); v != nil {
+			if _, v := logOf(s).Cursor().Last(); v != nil {
 				var rec proto.Record
 				if json.Unmarshal(v, &rec) == nil && rec.Time.After(st.Info.LastActivity) {
 					st.Info.LastActivity = rec.Time
@@ -310,7 +324,7 @@ func (b *Bolt) Append(sessionID string, at time.Time, ev proto.Event, src *sessi
 		if err != nil {
 			return err
 		}
-		if err := events.Put(u64(seq), v); err != nil {
+		if err := logOf(s).Append(seq, v); err != nil {
 			return err
 		}
 		if err := addSize(s, int64(len(v))); err != nil {
@@ -354,6 +368,7 @@ func putKey(s *bolt.Bucket, k session.EventKey, seq uint64) error {
 	if err := s.Bucket(bKeys).Put(kb, u64(seq)); err != nil {
 		return err
 	}
+	order.FillPercent = journal.AppendFill
 	return order.Put(append(u64(seq), kb...), nil)
 }
 
@@ -447,7 +462,7 @@ func (b *Bolt) Read(sessionID string, afterSeq uint64, limit int) ([]proto.Recor
 }
 
 // ReadSized implémente session.Store. La taille est celle de la valeur
-// stockée, celle que compte kSize.
+// encodée, avant compression : celle que compte Size.
 func (b *Bolt) ReadSized(sessionID string, afterSeq uint64, limit int) ([]session.Sized, error) {
 	var out []session.Sized
 	err := b.db.View(func(tx *bolt.Tx) error {
@@ -458,18 +473,18 @@ func (b *Bolt) ReadSized(sessionID string, afterSeq uint64, limit int) ([]sessio
 		if afterSeq == ^uint64(0) {
 			return nil
 		}
-		c := s.Bucket(bEvents).Cursor()
-		for k, v := c.Seek(u64(afterSeq + 1)); k != nil; k, v = c.Next() {
+		c := logOf(s).Cursor()
+		for seq, v := c.Seek(afterSeq + 1); v != nil; seq, v = c.Next() {
 			var rec proto.Record
 			if err := json.Unmarshal(v, &rec); err != nil {
-				return fmt.Errorf("événement %d illisible : %w", binary.BigEndian.Uint64(k), err)
+				return fmt.Errorf("événement %d illisible : %w", seq, err)
 			}
 			out = append(out, session.Sized{Record: rec, Size: int64(len(v))})
 			if limit > 0 && len(out) >= limit {
 				break
 			}
 		}
-		return nil
+		return c.Err()
 	})
 	return out, err
 }
@@ -498,7 +513,9 @@ func (b *Bolt) Size(sessionID string) (int64, error) {
 		if v := s.Get(kSize); v != nil {
 			size = int64(binary.BigEndian.Uint64(v))
 		}
-		return nil
+		packed, err := logOf(s).PackedUsage()
+		size += packed.Raw
+		return err
 	})
 	return size, err
 }
@@ -510,23 +527,51 @@ func (b *Bolt) Trim(sessionID string, firstKept uint64) error {
 		if err != nil {
 			return err
 		}
-		events := s.Bucket(bEvents)
-		// Supprimer en parcourant ferait sauter des clés au curseur : les
-		// clés sont d'abord relevées.
-		var keys [][]byte
-		var freed int64
-		c := events.Cursor()
-		for k, v := c.First(); k != nil && binary.BigEndian.Uint64(k) < firstKept; k, v = c.Next() {
-			freed += int64(len(v))
-			keys = append(keys, append([]byte(nil), k...))
-		}
-		for _, k := range keys {
-			if err := events.Delete(k); err != nil {
-				return err
-			}
+		freed, err := logOf(s).Trim(firstKept, nil)
+		if err != nil {
+			return err
 		}
 		return addSize(s, -freed)
 	})
+}
+
+// Pack implémente session.Store. Chaque passage est une transaction : un arrêt
+// au milieu laisse un journal entier, rangé en partie.
+func (b *Bolt) Pack(sessionID string) (dropped int, err error) {
+	for {
+		var batch *journal.Batch
+		err := b.db.View(func(tx *bolt.Tx) error {
+			s, err := mustSession(tx, sessionID)
+			if err != nil {
+				return err
+			}
+			batch, err = logOf(s).Prepare(journal.Options{})
+			return err
+		})
+		if err != nil || batch == nil {
+			return dropped, err
+		}
+		if ok, err := batch.Build(); err != nil || !ok {
+			return dropped, err
+		}
+		err = b.db.Update(func(tx *bolt.Tx) error {
+			s, err := mustSession(tx, sessionID)
+			if err != nil {
+				return err
+			}
+			if _, err := s.CreateBucketIfNotExists(bBlocks); err != nil {
+				return err
+			}
+			if err := batch.Commit(logOf(s)); err != nil {
+				return err
+			}
+			return addSize(s, -batch.Freed)
+		})
+		if err != nil {
+			return dropped, err
+		}
+		dropped += batch.Dropped
+	}
 }
 
 // SaveCommand implémente session.Store.

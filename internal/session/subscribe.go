@@ -10,7 +10,8 @@ import (
 //
 // Replay rejoue le journal qui suit le curseur, jusqu'au dernier événement
 // connu à l'abonnement ; C livre ensuite le direct, à partir de l'événement
-// suivant. Le rejeu lit le stockage par pages, hors du verrou du registre,
+// suivant. Les numéros croissent, avec des trous là où Store.Pack a retiré
+// des événements que leur suite remplace. Le rejeu lit le stockage par pages, hors du verrou du registre,
 // et le direct s'accumule dans C pendant ce temps : le passage de l'un à
 // l'autre ne perd ni ne double rien (F12-10, F12-11).
 //
@@ -66,8 +67,19 @@ func (s *Subscription) Replay(fn func(proto.Record) error) error {
 		if err != nil {
 			return errorf(proto.CodeInternal, "lecture du journal impossible : %v", err)
 		}
-		if len(recs) == 0 || recs[0].Seq != next {
+		// Un trou dans les numéros ne dit rien : le rangement en laisse
+		// exprès. Seule la borne du journal, qui ne recule jamais, dit si une
+		// purge a rattrapé la page qui vient d'être lue.
+		first, _, err := s.reg.opts.Store.Bounds(s.SessionID)
+		if err != nil {
+			return errorf(proto.CodeInternal, "lecture du journal impossible : %v", err)
+		}
+		if first > next {
 			return errorf(proto.CodeCursorExpired, "le journal a été purgé pendant le rejeu : réabonnement nécessaire depuis %d", next-1)
+		}
+		if len(recs) == 0 {
+			// Le reste a été remplacé par un événement que livre le direct.
+			return nil
 		}
 		for _, rec := range recs {
 			if rec.Seq > s.until {
