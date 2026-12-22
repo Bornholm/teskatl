@@ -375,3 +375,54 @@ func TestFilesCutResumeCancel(t *testing.T) {
 }
 
 var jsonUnmarshal = json.Unmarshal
+
+// Une relance qui échoue (pièce jointe annulée) ne perd pas la commande
+// d'origine : elle reste, avec son texte, relançable plus tard.
+func TestRetryFailureKeepsCommand(t *testing.T) {
+	d := newDaemonWith(t, 64<<20)
+	rec, tr := newRecorder(), newTransferRecorder()
+	c := openCore(t, t.TempDir(), rec)
+	c.SetTransferListener(tr)
+	m := pair(t, c, d)
+	big, _ := randomFile(t, t.TempDir(), "gros.bin", 48<<20)
+	js, err := c.SendFile(m.ID, d.session, big, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	att := decode[transferView](t, js)
+	if _, err := c.SendInstructionWithFiles(m.ID, d.session, "cmd-a", "texte précieux", "", "", `["`+att.ID+`"]`); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CancelTransfer(att.ID); err != nil {
+		t.Fatal(err)
+	}
+	if v := tr.waitState(t, att.ID, TransferCancelled, TransferVerified); v.State != TransferCancelled {
+		t.Skipf("envoi terminé avant l'annulation : %+v", v)
+	}
+	waitCommand(t, rec, "cmd-a", CommandFailed)
+	if _, err := c.RetryCommand("cmd-a", "cmd-b"); CodeOf(errText(err)) != CodeAttachmentFailed {
+		t.Fatalf("relance avec une pièce jointe annulée : %v", err)
+	}
+	js, err = c.Commands(m.ID, d.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := decode[[]commandView](t, js)
+	if len(list) != 1 || list[0].ID != "cmd-a" || list[0].Text != "texte précieux" {
+		t.Fatalf("commande perdue après une relance en échec : %s", js)
+	}
+	// Une fois la pièce jointe relancée, la relance réussit et remplace la
+	// commande.
+	if _, err := c.ResumeTransfer(att.ID); err != nil {
+		t.Fatal(err)
+	}
+	tr.waitState(t, att.ID, TransferVerified)
+	if _, err := c.RetryCommand("cmd-a", "cmd-b"); err != nil {
+		t.Fatal(err)
+	}
+	waitCommand(t, rec, "cmd-b", CommandAccepted)
+	js, _ = c.Commands(m.ID, d.session)
+	if list := decode[[]commandView](t, js); len(list) != 1 || list[0].ID != "cmd-b" {
+		t.Fatalf("commandes après la relance : %s", js)
+	}
+}

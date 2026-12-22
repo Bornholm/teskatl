@@ -62,35 +62,46 @@ func (c *Core) SendInstructionWithFiles(machineID, sessionID, commandID, text, d
 }
 
 func (c *Core) sendInstruction(machineID, sessionID, commandID, text, delivery, targetTurn string, attachments []string) (string, error) {
-	ml, err := c.linkOf(machineID)
+	c.cmdMu.Lock()
+	defer c.cmdMu.Unlock()
+	cmd, err := c.createCommandLocked(machineID, sessionID, commandID, text, delivery, targetTurn, attachments, "")
 	if err != nil {
 		return "", err
 	}
+	return mustJSON(cmd), nil
+}
+
+// createCommandLocked crée et garde une commande, sous cmdMu. replaces est
+// la commande qu'elle remplace (RetryCommand) : ses pièces jointes peuvent
+// passer à la nouvelle.
+func (c *Core) createCommandLocked(machineID, sessionID, commandID, text, delivery, targetTurn string, attachments []string, replaces string) (*commandView, error) {
+	ml, err := c.linkOf(machineID)
+	if err != nil {
+		return nil, err
+	}
 	if sessionID == "" {
-		return "", errorf(CodeBadRequest, "session manquante")
+		return nil, errorf(CodeBadRequest, "session manquante")
 	}
 	if strings.TrimSpace(text) == "" && len(attachments) == 0 {
-		return "", errorf(CodeBadRequest, "instruction vide")
+		return nil, errorf(CodeBadRequest, "instruction vide")
 	}
 	switch delivery {
 	case "":
 		delivery = proto.DeliveryStandard
 	case proto.DeliveryStandard, proto.DeliverySteer, proto.DeliveryFollowUp:
 	default:
-		return "", errorf(CodeBadRequest, "mode de livraison inconnu : %s", delivery)
+		return nil, errorf(CodeBadRequest, "mode de livraison inconnu : %s", delivery)
 	}
 	if commandID == "" {
 		commandID = NewCommandID()
 	}
-	c.cmdMu.Lock()
-	defer c.cmdMu.Unlock()
 	if old, err := c.st.command(commandID); err != nil {
-		return "", err
+		return nil, err
 	} else if old != nil {
 		if old.MachineID != machineID || old.SessionID != sessionID {
-			return "", errorf(CodeBadRequest, "identifiant de commande déjà employé pour une autre session")
+			return nil, errorf(CodeBadRequest, "identifiant de commande déjà employé pour une autre session")
 		}
-		return mustJSON(old), nil
+		return old, nil
 	}
 	now := time.Now().UTC()
 	cmd := &commandView{
@@ -100,9 +111,9 @@ func (c *Core) sendInstruction(machineID, sessionID, commandID, text, delivery, 
 	}
 	c.tmu.Lock()
 	defer c.tmu.Unlock()
-	ready, err := c.checkAttachments(machineID, sessionID, commandID, attachments)
+	ready, err := c.checkAttachments(machineID, sessionID, commandID, replaces, attachments)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if sv, ok := ml.session(sessionID); ok && (sv.Gone || sv.State == proto.StateEnded) {
 		cmd.State, cmd.Undeliverable = CommandFailed, true
@@ -115,7 +126,7 @@ func (c *Core) sendInstruction(machineID, sessionID, commandID, text, delivery, 
 		cmd.Failure = &failure{Code: CodeAttachmentPending, Message: "une réorientation ne part qu'avec des pièces jointes vérifiées"}
 	}
 	if err := c.st.putCommand(cmd); err != nil {
-		return "", err
+		return nil, err
 	}
 	var bound []*transferView
 	if cmd.State == CommandQueued {
@@ -126,7 +137,7 @@ func (c *Core) sendInstruction(machineID, sessionID, commandID, text, delivery, 
 		c.emitTransfer(t)
 	}
 	ml.poke()
-	return mustJSON(cmd), nil
+	return cmd, nil
 }
 
 func (c *Core) emitCommand(cmd *commandView) {
@@ -227,16 +238,21 @@ func (c *Core) RetryCommand(commandID, newCommandID string) (string, error) {
 		}
 		return "", errorf(CodeBadRequest, "identifiant de commande déjà employé")
 	}
-	if err := c.st.deleteCommands(func(x *commandView) bool { return x.ID == commandID }); err != nil {
-		c.cmdMu.Unlock()
+	// La nouvelle commande d'abord : si sa création échoue, l'ancienne
+	// reste telle quelle, texte compris. Puis l'ancienne est retirée, sous
+	// le même verrou : la file montre toujours l'une ou l'autre.
+	defer c.cmdMu.Unlock()
+	created, err := c.createCommandLocked(cmd.MachineID, cmd.SessionID, newCommandID, cmd.Text, cmd.Delivery, cmd.TargetTurn, cmd.Attachments, commandID)
+	if err != nil {
 		return "", err
 	}
-	c.releaseAttachments(cmd)
+	if err := c.st.deleteCommands(func(x *commandView) bool { return x.ID == commandID }); err != nil {
+		return "", err
+	}
 	old := *cmd
 	old.Deleted = true
 	c.emitCommand(&old)
-	c.cmdMu.Unlock()
-	return c.sendInstruction(cmd.MachineID, cmd.SessionID, newCommandID, cmd.Text, cmd.Delivery, cmd.TargetTurn, cmd.Attachments)
+	return mustJSON(created), nil
 }
 
 // flushOutbox transmet les commandes de la machine, une à une, dans

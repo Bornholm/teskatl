@@ -737,8 +737,9 @@ func parseTransferIDs(js string) ([]string, error) {
 }
 
 // checkAttachments vérifie des pièces jointes pour une instruction ; c.tmu
-// est tenu. Rend vrai si toutes sont déjà vérifiées.
-func (c *Core) checkAttachments(machineID, sessionID, commandID string, ids []string) (bool, error) {
+// est tenu. Rend vrai si toutes sont déjà vérifiées. Une pièce jointe de
+// la commande replaces (relance) est libre pour commandID.
+func (c *Core) checkAttachments(machineID, sessionID, commandID, replaces string, ids []string) (bool, error) {
 	ready := true
 	for _, id := range ids {
 		t, err := c.transferByID(id)
@@ -750,7 +751,7 @@ func (c *Core) checkAttachments(machineID, sessionID, commandID string, ids []st
 			return false, errorf(CodeBadRequest, "pièce jointe %s destinée à une autre session", id)
 		case t.Direction != DirectionToAgent:
 			return false, errorf(CodeBadRequest, "pièce jointe %s : pas un envoi du téléphone", id)
-		case t.CommandID != "" && t.CommandID != commandID:
+		case t.CommandID != "" && t.CommandID != commandID && (replaces == "" || t.CommandID != replaces):
 			return false, errorf(CodeTransferInUse, "pièce jointe %s déjà jointe à l'instruction %s", id, t.CommandID)
 		case t.State == TransferFailed || t.State == TransferCancelled:
 			return false, errorf(CodeAttachmentFailed, "pièce jointe %s en état %s", id, t.State)
