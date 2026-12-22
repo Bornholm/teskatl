@@ -34,10 +34,15 @@ type Conn struct {
 	machine string
 
 	// fmu protège files, le flux de fichiers (/teskatl/file/1), ouvert à
-	// la première requête de fichier.
-	fmu    sync.Mutex
-	files  *clientapi.Client
-	closed bool
+	// la première requête de fichier, closed et opening. Il n'est jamais
+	// tenu pendant l'ouverture du flux : omu fait passer les ouvertures
+	// l'une après l'autre, et opening permet à la fermeture d'interrompre
+	// celle en cours.
+	fmu     sync.Mutex
+	omu     sync.Mutex
+	files   *clientapi.Client
+	closed  bool
+	opening context.CancelFunc
 }
 
 // Path rend le chemin de la connexion : LinkDirect ou LinkRelayed, ou

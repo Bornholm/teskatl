@@ -34,6 +34,9 @@ func (s *Conn) closeFiles() {
 	s.fmu.Lock()
 	fc := s.files
 	s.files, s.closed = nil, true
+	if s.opening != nil {
+		s.opening()
+	}
 	s.fmu.Unlock()
 	if fc != nil {
 		fc.Close()
@@ -45,24 +48,69 @@ func (s *Conn) closeFiles() {
 // (AnnounceFile, WriteChunk, ReadChunk, Files, Upload) sont celles du
 // client local.
 func (s *Conn) Files(ctx context.Context) (*clientapi.Client, error) {
-	s.fmu.Lock()
-	defer s.fmu.Unlock()
-	if s.closed {
-		return nil, fmt.Errorf("%w : connexion fermée", ErrUnreachable)
+	if fc, ok, err := s.currentFiles(); ok || err != nil {
+		return fc, err
 	}
-	if s.files != nil {
-		select {
-		case <-s.files.Done():
-			s.files = nil
-		default:
-			return s.files, nil
-		}
+	s.omu.Lock()
+	defer s.omu.Unlock()
+	// Une autre ouverture a pu aboutir pendant l'attente.
+	if fc, ok, err := s.currentFiles(); ok || err != nil {
+		return fc, err
 	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, fileOpenTimeout)
 		defer cancel()
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.fmu.Lock()
+	if s.closed {
+		s.fmu.Unlock()
+		return nil, fmt.Errorf("%w : connexion fermée", ErrUnreachable)
+	}
+	s.opening = cancel
+	s.fmu.Unlock()
+	defer func() {
+		s.fmu.Lock()
+		s.opening = nil
+		s.fmu.Unlock()
+	}()
+	fc, err := s.openFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.fmu.Lock()
+	defer s.fmu.Unlock()
+	if s.closed {
+		fc.Close()
+		return nil, fmt.Errorf("%w : connexion fermée", ErrUnreachable)
+	}
+	s.files = fc
+	return fc, nil
+}
+
+// currentFiles rend le flux de fichiers ouvert, s'il y en a un vivant ;
+// une erreur si la connexion est fermée.
+func (s *Conn) currentFiles() (*clientapi.Client, bool, error) {
+	s.fmu.Lock()
+	defer s.fmu.Unlock()
+	if s.closed {
+		return nil, false, fmt.Errorf("%w : connexion fermée", ErrUnreachable)
+	}
+	if s.files != nil {
+		select {
+		case <-s.files.Done():
+			s.files = nil
+		default:
+			return s.files, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// openFiles ouvre le flux de fichiers et y fait la poignée de main.
+func (s *Conn) openFiles(ctx context.Context) (*clientapi.Client, error) {
 	st, err := s.c.tr.OpenStream(ctx, transport.PeerID(s.machine), proto.ProtocolFile)
 	if err != nil {
 		return nil, fmt.Errorf("%w : flux de fichiers : %v", ErrUnreachable, err)
@@ -76,7 +124,6 @@ func (s *Conn) Files(ctx context.Context) (*clientapi.Client, error) {
 		}
 		return nil, err
 	}
-	s.files = fc
 	return fc, nil
 }
 
