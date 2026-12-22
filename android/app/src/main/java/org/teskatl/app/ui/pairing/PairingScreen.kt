@@ -57,7 +57,9 @@ import kotlinx.coroutines.launch
 import org.teskatl.app.R
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.PairingInput
+import org.teskatl.app.model.Failure
 import org.teskatl.app.model.PairingProgress
+import org.teskatl.app.ui.failureText
 import org.teskatl.app.model.PairingStep
 import org.teskatl.app.ui.BtnKind
 import org.teskatl.app.ui.CardBox
@@ -82,10 +84,12 @@ sealed interface PairingStage {
     data class Exhausted(val code: String) : PairingStage
     data object Expired : PairingStage
     data class AlreadyPaired(val name: String) : PairingStage
+    // Échec sans tentative décomptée, avec son motif.
+    data class Error(val reason: Failure) : PairingStage
 }
 
 // Format du code court : trois chiffres, puis trois mots.
-private val CODE = Regex("^\\d{3}(-[a-zà-ÿ]+){3}$")
+private val CODE = Regex("^\\d{3}([-.\\s]+[a-zà-ÿ]+){3}$")
 
 fun isPairingCode(text: String) = CODE.matches(text.trim().lowercase())
 
@@ -137,6 +141,7 @@ class PairingViewModel(private val repo: TeskatlRepository, qrPayload: String?) 
                     PairingProgress.Expired -> PairingStage.Expired
                     is PairingProgress.AlreadyPaired -> PairingStage.AlreadyPaired(p.localName)
                     PairingProgress.Cancelled -> PairingStage.Scan
+                    is PairingProgress.Failed -> PairingStage.Error(p.reason)
                 }
             }
         }
@@ -277,6 +282,9 @@ fun PairingScreen(
                     CommandHint(R.string.pairing_relaunch_before, R.string.pairing_relaunch_after, c.onSurface, small = false)
                     TerminalBox(listOf("$ teskatl pair"))
                 }
+                is PairingStage.Error -> {
+                    ResultHeader(TkIcons.Warning, c.error, stringResource(R.string.pairing_error_title), failureText(stage.reason))
+                }
                 is PairingStage.AlreadyPaired -> {
                     ResultHeader(TkIcons.Desktop, c.primary, stringResource(R.string.pairing_known_title), stringResource(R.string.pairing_known_body, stage.name))
                 }
@@ -298,6 +306,11 @@ fun PairingScreen(
                 is PairingStage.Name -> PillButton(stringResource(R.string.action_finish), onFinish, full)
                 is PairingStage.Failed -> {
                     PillButton(stringResource(R.string.pairing_fix_code), onEnterCode, full, icon = TkIcons.Edit)
+                    PillButton(stringResource(R.string.pairing_scan), onScan, full, BtnKind.OUTLINED, TkIcons.Qr)
+                    PillButton(stringResource(R.string.action_cancel), onCancel, full, BtnKind.TEXT)
+                }
+                is PairingStage.Error -> {
+                    PillButton(stringResource(R.string.pairing_enter_code), onEnterCode, full, icon = TkIcons.Keyboard)
                     PillButton(stringResource(R.string.pairing_scan), onScan, full, BtnKind.OUTLINED, TkIcons.Qr)
                     PillButton(stringResource(R.string.action_cancel), onCancel, full, BtnKind.TEXT)
                 }

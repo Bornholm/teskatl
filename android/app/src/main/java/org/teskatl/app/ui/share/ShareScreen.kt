@@ -89,7 +89,12 @@ fun ShareRoute(repo: TeskatlRepository, nav: Navigator, screen: org.teskatl.app.
     val vm = viewModel { ShareViewModel(repo) }
     val state by vm.state.collectAsStateWithLifecycle()
     if (!state.loaded) return
-    ShareScreen(state, sources, tooLarge = screen.tooLarge, unreadable = screen.unreadable, onCancel = { nav.pop() }) { ref -> nav.openConversation(ref, sources) }
+    // Sans prise en charge des fichiers, aucune session n'est proposée.
+    val supported = repo.features.files
+    ShareScreen(
+        if (supported) state else ShareUiState(emptyList(), true), sources,
+        tooLarge = screen.tooLarge, unreadable = screen.unreadable, filesSupported = supported, onCancel = { nav.pop() },
+    ) { ref -> nav.openConversation(ref, sources) }
 }
 
 @Composable
@@ -99,6 +104,7 @@ fun ShareScreen(
     initial: SessionRef? = null,
     tooLarge: Int = 0,
     unreadable: Int = 0,
+    filesSupported: Boolean = true,
     onCancel: () -> Unit,
     onContinue: (SessionRef) -> Unit,
 ) {
@@ -138,7 +144,17 @@ fun ShareScreen(
                     )
                 }
             }
-            if (state.groups.isEmpty()) {
+            if (!filesSupported) {
+                item(key = "unsupported") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(TkIcons.Warning, null, Modifier.size(18.dp), tint = c.attention)
+                        Text(stringResource(R.string.share_unsupported), style = Teskatl.type.label, color = c.onSurface)
+                    }
+                }
+            } else if (state.groups.isEmpty()) {
                 item { Text(stringResource(R.string.share_empty), style = Teskatl.type.body, color = c.onSurfaceVariant, modifier = Modifier.padding(8.dp)) }
             }
             state.groups.forEach { g ->

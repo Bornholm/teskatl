@@ -38,7 +38,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.teskatl.app.R
 import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.defaultDeviceName
 import org.teskatl.app.model.DeviceIdentity
+import org.teskatl.app.model.Features
 import org.teskatl.app.model.LockScreenContent
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.NotificationSettings
@@ -47,6 +49,7 @@ import org.teskatl.app.model.StorageUsage
 import org.teskatl.app.model.ThemeChoice
 import org.teskatl.app.ui.BtnKind
 import org.teskatl.app.ui.IconBtn
+import org.teskatl.app.ui.LabeledField
 import org.teskatl.app.ui.Navigator
 import org.teskatl.app.ui.PillButton
 import org.teskatl.app.ui.RadioMark
@@ -99,6 +102,7 @@ fun SettingsRoute(repo: TeskatlRepository, nav: Navigator) {
         onMachine = { nav.push(Screen.MachineSettings(it)) },
         onQueue = { nav.push(Screen.Queue) },
         onPurge = vm::purge,
+        features = repo.features,
     )
 }
 
@@ -112,6 +116,9 @@ fun SettingsScreen(
     onQueue: () -> Unit,
     onPurge: () -> Unit,
     initialDialog: String? = null,
+    features: Features = Features(),
+    // Nom proposé quand aucun n'est choisi : le modèle du téléphone.
+    defaultName: String = defaultDeviceName(),
 ) {
     val c = Teskatl.colors
     val s = state.settings
@@ -147,11 +154,13 @@ fun SettingsScreen(
                 ),
                 s.lockScreen, { l -> onUpdate { it.copy(lockScreen = l) } }, Modifier.padding(horizontal = 16.dp),
             )
-            Header(R.string.settings_files)
-            SettingRow(
-                TkIcons.Download, stringResource(R.string.auto_download), autoHelp(s.autoDownloadLimit),
-                onClick = { dialog = "limit" },
-            )
+            if (features.files) {
+                Header(R.string.settings_files)
+                SettingRow(
+                    TkIcons.Download, stringResource(R.string.auto_download), autoHelp(s.autoDownloadLimit),
+                    onClick = { dialog = "limit" },
+                )
+            }
             Header(R.string.settings_machines)
             state.machines.forEach { m ->
                 SettingRow(TkIcons.Desktop, m.localName, connectionLook(m.connection).label, onClick = { onMachine(m.id) })
@@ -165,12 +174,18 @@ fun SettingsScreen(
             SettingRow(TkIcons.Clock, stringResource(R.string.storage_history)) {
                 Text(storageSize(state.storage.historyBytes), style = Teskatl.type.body, color = c.onSurfaceVariant)
             }
-            SettingRow(TkIcons.Folder, stringResource(R.string.storage_files)) {
+            if (features.files) SettingRow(TkIcons.Folder, stringResource(R.string.storage_files)) {
                 Text(storageSize(state.storage.filesBytes), style = Teskatl.type.body, color = c.onSurfaceVariant)
             }
             Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 PillButton(stringResource(R.string.purge), { dialog = "purge" }, kind = BtnKind.DANGER_OUTLINED, icon = TkIcons.Trash)
             }
+            Header(R.string.settings_device)
+            SettingRow(
+                TkIcons.Phone, stringResource(R.string.device_name),
+                s.deviceName.ifBlank { stringResource(R.string.device_name_default, defaultName) },
+                onClick = { dialog = "name" },
+            )
             Header(R.string.settings_about)
             SettingRow(TkIcons.Lock, stringResource(R.string.device_identity), shortIdentity(identity.id), subtitleMono = true) {
                 IconBtn(TkIcons.Copy, stringResource(R.string.copy_identity), { clipboard.setText(AnnotatedString(identity.id)) }, tint = c.onSurfaceVariant)
@@ -181,6 +196,10 @@ fun SettingsScreen(
         }
     }
     when (dialog) {
+        "name" -> NameDialog(s.deviceName.ifBlank { defaultName }, { dialog = null }) { v ->
+            onUpdate { it.copy(deviceName = if (v.trim() == defaultName) "" else v.trim()) }
+            dialog = null
+        }
         "limit" -> LimitDialog(s.autoDownloadLimit, { dialog = null }) { v ->
             onUpdate { it.copy(autoDownloadLimit = v) }
             dialog = null
@@ -223,6 +242,25 @@ private fun lockHelp(l: LockScreenContent) = stringResource(
 @Composable
 private fun autoHelp(limit: Long) =
     if (limit <= 0) stringResource(R.string.auto_download_off) else stringResource(R.string.auto_download_help, fileSize(limit))
+
+@Composable
+private fun NameDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    val c = Teskatl.colors
+    var name by rememberSaveable { mutableStateOf(current) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surfaceContainerHigh,
+        title = { Text(stringResource(R.string.device_name), style = Teskatl.type.screenTitle, color = c.onSurface) },
+        text = {
+            LabeledField(
+                stringResource(R.string.device_name), name, { name = it },
+                supporting = stringResource(R.string.device_name_help), onDone = { if (name.isNotBlank()) onSave(name) },
+            )
+        },
+        dismissButton = { PillButton(stringResource(R.string.action_cancel), onDismiss, kind = BtnKind.TEXT) },
+        confirmButton = { PillButton(stringResource(R.string.action_save), { onSave(name) }, kind = BtnKind.TEXT, enabled = name.isNotBlank()) },
+    )
+}
 
 @Composable
 private fun LimitDialog(current: Long, onDismiss: () -> Unit, onPick: (Long) -> Unit) {

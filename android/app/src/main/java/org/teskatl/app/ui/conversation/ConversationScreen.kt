@@ -221,7 +221,7 @@ private fun ConversationHeader(state: ConversationUiState, machineName: String, 
                 Text(machineName, style = Teskatl.type.conversationTitle, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(session.workingDirectory, style = Teskatl.type.codeMeta, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconBtn(TkIcons.File, stringResource(R.string.session_files), actions.files)
+            if (state.filesSupported) IconBtn(TkIcons.File, stringResource(R.string.session_files), actions.files)
             Box {
                 IconBtn(TkIcons.More, stringResource(R.string.action_more_actions), { menu = true })
                 DropdownMenu(menu, { menu = false }, containerColor = c.surfaceContainerHigh) {

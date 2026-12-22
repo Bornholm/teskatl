@@ -46,6 +46,7 @@ object TkIcons {
     val Server = stroke("server", "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01")
     val Queue = stroke("queue", "M4 6h16M4 12h10M4 18h10M18 14v6M15 17h6")
     val Desktop = stroke("desktop", "M3 5h18v11H3zM8 20h8M12 16v4")
+    val Phone = stroke("phone", "M7 2h10v20H7zM11 18h2")
     val Retry = stroke("retry", "M21 12a9 9 0 1 1 -3 -6.7M21 4v5h-5")
     val Qr = stroke("qr", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 19h.01M19 14h.01")
     val Unplugged = stroke("unplugged", "M3 3l18 18M9 4v3M15 4v3M12 8h5v4a5 5 0 0 1 -.6 2.4M13.5 16.8A5 5 0 017 12V8M12 17v4")

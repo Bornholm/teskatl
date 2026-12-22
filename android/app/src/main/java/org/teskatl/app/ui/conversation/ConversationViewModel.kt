@@ -79,6 +79,8 @@ fun composerModel(
     text: String,
     chosen: DeliveryMode?,
     attachments: List<Transfer>,
+    // Le dépôt prend en charge l'envoi de fichiers.
+    filesSupported: Boolean = true,
 ): ComposerModel {
     val link = when {
         machine?.connection == ConnectionState.ACCESS_DENIED -> Link.DENIED
@@ -130,7 +132,7 @@ fun composerModel(
         canSend = showSend && hasContent,
         sendKind = kind,
         showInterrupt = live && turnActive && session.can(Capability.CANCEL),
-        canAttach = !readOnly && session.can(Capability.FILE_UPLOAD) && link != Link.UNAVAILABLE,
+        canAttach = filesSupported && !readOnly && session.can(Capability.FILE_UPLOAD) && link != Link.UNAVAILABLE,
         approvalPending = approvalPending && live,
         noTurnInstruction = noTurnInstruction && !approvalPending,
     )
@@ -159,9 +161,11 @@ data class ConversationUiState(
     val message: UiMessage? = null,
     val queued: Int = 0,
     val notificationsMuted: Boolean = false,
+    // Fichiers pris en charge : sinon, ni pièce jointe ni liste des fichiers.
+    val filesSupported: Boolean = true,
 ) {
     val composer: ComposerModel?
-        get() = session?.let { composerModel(it, machine, network, timeline, text, chosenMode, attachments) }
+        get() = session?.let { composerModel(it, machine, network, timeline, text, chosenMode, attachments, filesSupported) }
 }
 
 // TimelineSource replie les événements d'une session en fil, à mesure qu'ils
@@ -243,6 +247,7 @@ class ConversationViewModel(
             message = l.message,
             queued = ctx.queued,
             notificationsMuted = ctx.muted,
+            filesSupported = repo.features.files,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ConversationUiState())
 

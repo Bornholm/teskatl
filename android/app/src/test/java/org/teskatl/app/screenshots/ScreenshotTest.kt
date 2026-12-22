@@ -109,6 +109,9 @@ class ScreenshotTest {
     fun pairingFailed() = pairing("pairing_5_failed", PairingStage.Failed("482-cactus-violon-sabre", 2))
 
     @Test
+    fun pairingError() = pairing("pairing_5_error", PairingStage.Error(Failure.Known(FailureCode.MACHINE_NOT_FOUND)))
+
+    @Test
     fun pairingExpired() = pairing("pairing_6_expired", PairingStage.Expired)
 
     @Test
@@ -287,4 +290,31 @@ class ScreenshotTest {
 
     private fun upload(id: String, name: String, size: Long, mime: String, state: TransferState, progress: Float, failure: Failure? = null) =
         Transfer(id, TransferDirection.TO_AGENT, Demo.STATION, SITE.sessionId, name, size, mime, state = state, progress = progress, failure = failure, createdAt = now)
+
+    // --- Façade réelle : fichiers et révocation pas encore pris en charge --------
+
+    private val limited = org.teskatl.app.model.Features(files = false, revocation = false)
+
+    @Test
+    @Config(qualifiers = "fr-w390dp-h1800dp-xxhdpi")
+    fun settingsCore() = capture(rule, "settings_core") {
+        SettingsScreen(settingsState(), DeviceIdentity("12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB", "0.1.0"), {}, {}, {}, {}, {}, features = limited, defaultName = "Google Pixel 8")
+    }
+
+    @Test
+    fun machineForgetCore() = capture(rule, "machine_forget_dialog_core") {
+        MachineSettingsScreen(
+            MachineSettingsUiState(Shots.world.machines.first { it.id == Demo.STATION }, 2, null, true),
+            {}, {}, {}, {}, {}, initialForgetDialog = true, revocationSupported = false,
+        )
+    }
+
+    @Test
+    fun shareCore() = capture(rule, "share_core") {
+        org.teskatl.app.ui.share.ShareScreen(
+            org.teskatl.app.ui.share.ShareUiState(emptyList(), true),
+            listOf(org.teskatl.app.model.AttachmentSource("/o/1/capture-accueil.png", "capture-accueil.png", 482_000, "image/png")),
+            filesSupported = false, onCancel = {}, onContinue = {},
+        )
+    }
 }

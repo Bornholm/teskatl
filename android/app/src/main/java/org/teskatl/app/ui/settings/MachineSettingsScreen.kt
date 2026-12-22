@@ -102,6 +102,7 @@ fun MachineSettingsRoute(repo: TeskatlRepository, nav: Navigator, machineId: Str
         onNotifications = vm::notifications,
         onRevoke = vm::revoke,
         onForget = { revoke -> vm.forget(revoke) { nav.popToRoot() } },
+        revocationSupported = repo.features.revocation,
     )
 }
 
@@ -114,6 +115,9 @@ fun MachineSettingsScreen(
     onRevoke: () -> Unit,
     onForget: (Boolean) -> Unit,
     initialForgetDialog: Boolean = false,
+    // Révocation demandable depuis le téléphone ; sinon elle se fait sur la
+    // machine, et l'interface ne la propose pas.
+    revocationSupported: Boolean = true,
 ) {
     val c = Teskatl.colors
     val m = state.machine ?: return
@@ -142,7 +146,7 @@ fun MachineSettingsScreen(
                 toggle = m.notificationsEnabled to onNotifications,
             )
             Divider()
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (revocationSupported) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(stringResource(R.string.request_revocation), onRevoke, kind = BtnKind.OUTLINED, icon = TkIcons.Lock, enabled = reachable)
                 Text(
                     stringResource(if (reachable) R.string.request_revocation_help else R.string.request_revocation_unreachable),
@@ -178,14 +182,15 @@ fun MachineSettingsScreen(
                         else stringResource(R.string.forget_body),
                         style = Teskatl.type.body, color = c.onSurfaceVariant,
                     )
-                    if (reachable) TkCheckbox(revoke, stringResource(R.string.forget_also_revoke)) { revoke = it }
+                    if (reachable && revocationSupported) TkCheckbox(revoke, stringResource(R.string.forget_also_revoke)) { revoke = it }
+                    if (!revocationSupported) Text(stringResource(R.string.forget_revoke_on_machine), style = Teskatl.type.label, color = c.onSurfaceVariant)
                 }
             },
             dismissButton = { PillButton(stringResource(R.string.action_cancel), { forget = false }, kind = BtnKind.TEXT) },
             confirmButton = {
                 PillButton(stringResource(R.string.forget_confirm), {
                     forget = false
-                    onForget(revoke && reachable)
+                    onForget(revoke && reachable && revocationSupported)
                 }, kind = BtnKind.TEXT)
             },
         )
