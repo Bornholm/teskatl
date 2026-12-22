@@ -17,9 +17,11 @@ Started by hand (Actions tab, "Run workflow"), the workflow is a dry run. It bui
 
 | File | Contents |
 |---|---|
-| `teskatl_<version>_linux_{amd64,arm64}.tar.gz` | daemon and CLI, systemd user unit, `README.md`, `LICENSE` |
+| `teskatl_<version>_linux_{amd64,arm64}.tar.gz` | daemon and CLI, systemd user unit, `README.md`, user docs, `LICENSE` |
 | `teskatl_<version>_darwin_{amd64,arm64}.tar.gz` | daemon and CLI for macOS, built but untested |
-| `teskatl-relay_<version>_linux_{amd64,arm64}.tar.gz` | relay, systemd system unit, `README.md`, `LICENSE` |
+| `teskatl-relay_<version>_linux_{amd64,arm64}.tar.gz` | relay, systemd system unit, `README.md`, user docs, `LICENSE` |
+| `teskatl_<version>_linux_{amd64,arm64}.{deb,pkg.tar.zst}` | Debian and pacman packages: daemon, CLI, systemd user unit, Pi extension |
+| `teskatl-relay_<version>_linux_{amd64,arm64}.{deb,pkg.tar.zst}` | Debian and pacman packages: relay, systemd system unit |
 | `teskatl-pi_<version>.tar.gz` | Pi extension as source, with `LICENSE`: `tar xzf`, then `pi install ./teskatl-pi_<version>` |
 | `teskatl_<version>_android.apk` | signed Android app (arm64-v8a and x86_64) |
 | `SHA256SUMS` | SHA-256 sums of all these files |
@@ -27,6 +29,39 @@ Started by hand (Actions tab, "Run workflow"), the workflow is a dry run. It bui
 Binaries are static (`CGO_ENABLED=0`). Windows is not published because the daemon does not build there. Archives are reproducible: fixed file order, owner and date (the last commit's date, or `SOURCE_DATE_EPOCH`).
 
 `make dist VERSION=v0.2.0` builds the same archives locally in `dist/`. `VERSION` is required and must have the form of a release tag (`vX.Y.Z` or `vX.Y.Z-rc.N`); anything else fails before building. `make dist` needs GNU tar for the reproducibility options. On macOS, `brew install gnu-tar` and put its `gtar` in the `PATH` under the name `tar`.
+
+## Packages
+
+`make packages VERSION=v0.2.0` builds the archives, then the Debian and pacman packages from them. `scripts/nfpm.sh` downloads [nfpm](https://nfpm.goreleaser.com) into `build/bin`, at a version and SHA-256 sum fixed in the script. The packages are reproducible like the archives.
+
+Package managers do not read `-rc.1` as earlier than the final version, so `scripts/release-version.sh` rewrites it:
+
+| Tag | Debian version | pacman version |
+|---|---|---|
+| `v0.2.0-rc.1` | `0.2.0~rc.1` | `0.2.0rc.1-1` |
+| `v0.2.0` | `0.2.0` | `0.2.0-1` |
+
+File names keep the tag's form, because GitHub renames release files that contain `~`.
+
+The packages start and enable nothing. Debian usually starts services on install, but this would expose a relay before its owner has configured it, and would run a daemon for every user of the machine. An upgrade leaves running services alone and prints the restart command. The text and the few commands run at install time are in `deploy/packaging/`, shared by every package format.
+
+## AUR
+
+After a final release, the `aur` job pushes [`teskatl-bin`](https://aur.archlinux.org/packages/teskatl-bin) to the AUR. It contains the same files as the `teskatl` pacman package, which it replaces, but downloads the release archives. A pre-release or a dry run never pushes.
+
+| Name | Kind | Value |
+|---|---|---|
+| `AUR_KEY` | secret | private SSH key registered on the AUR account, without a passphrase |
+
+The job runs after the release is public, so its failure does not affect the release. Without `AUR_KEY` it fails with a message. Set the secret and use "Re-run failed jobs". Running it twice is safe: it pushes nothing if the AUR is up to date, and refuses to go back to an older version.
+
+Every run, dry runs included, keeps `PKGBUILD`, `.SRCINFO` and the install script in the `aur` artifact. To generate them locally:
+
+```sh
+sh scripts/aur.sh v0.2.0 dist/SHA256SUMS build/aur
+```
+
+`scripts/aur-push.sh` accepts only the AUR host key written in it. If the AUR changes its key, the push fails. Compare the new key with the fingerprints on [aur.archlinux.org](https://aur.archlinux.org) before you update the script.
 
 ## Android version numbers
 
@@ -59,6 +94,9 @@ Before publishing, the workflow checks the APK with `scripts/check-apk-signature
 ```sh
 make test-release        # versions derived from tags: valid and invalid tags, bounds, versionCode order
 make test-release-apk    # release APK signing end to end, with a throwaway keystore
+make test-packages       # packages and PKGBUILD, in Debian and Arch containers
 ```
 
-`make test-release-apk` needs none of the release secrets. It checks that an APK built without a keystore is unsigned and refused by `scripts/check-apk-signature.sh`, that an APK signed with a throwaway keystore passes with its own fingerprint and fails with another, and that a debug APK is refused. It needs the Android SDK (`ANDROID_HOME`), a JDK for `keytool`, and `android/app/libs/teskatl.aar`. CI runs both.
+`make test-release-apk` needs none of the release secrets. It checks that an APK built without a keystore is unsigned and refused by `scripts/check-apk-signature.sh`, that an APK signed with a throwaway keystore passes with its own fingerprint and fails with another, and that a debug APK is refused. It needs the Android SDK (`ANDROID_HOME`), a JDK for `keytool`, and `android/app/libs/teskatl.aar`.
+
+`make test-packages` needs Docker and network access. In throwaway containers it checks the version order, installs a pre-release, upgrades it to the final version and removes it, and verifies that state and identity files survive. It also builds the `PKGBUILD` with `makepkg` from the local archives and compares the result with the pacman package. CI runs all three.

@@ -2,7 +2,7 @@
 
 ## Using Teskatl
 
-- [Installation](install.md): release archives, building from source, the systemd user service, default paths.
+- [Installation](install.md): Arch and Debian packages, release archives, building from source, the systemd user service, default paths.
 - [Configuration](configuration.md): `teskatl init`, relays and rendezvous servers, daemon options, environment variables.
 - [Command line](cli.md): every `teskatl` command, and the terminal client that stands in for a phone.
 - [Pi extension](pi-adapter.md): loading the extension, what it shows of other extensions, files sent to and from the agent.

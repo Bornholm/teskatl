@@ -1,6 +1,77 @@
 # Installation
 
-## From a release
+## Arch Linux
+
+[`teskatl-bin`](https://aur.archlinux.org/packages/teskatl-bin) on the AUR follows the final releases. With an AUR helper:
+
+```sh
+yay -S teskatl-bin
+```
+
+Or install the `teskatl` package from a [release](https://github.com/Bornholm/teskatl/releases). Both contain the same files, and one replaces the other.
+
+```sh
+sudo pacman -U teskatl_<version>_linux_amd64.pkg.tar.zst
+```
+
+Then [start the daemon](#after-installing-a-package).
+
+## Debian and Ubuntu
+
+```sh
+sudo apt install ./teskatl_<version>_linux_amd64.deb
+```
+
+There is no apt repository, so install each new version by hand.
+
+## After installing a package
+
+The package starts nothing. If you already run Teskatl from `~/.local/bin`, read [Switching to a package](#switching-to-a-package) first. Otherwise, as your own user:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now teskatl
+pi install /usr/share/teskatl/pi
+```
+
+The Pi extension comes with the package. It recognizes the packaged service like the one from `make install-service`.
+
+After an upgrade, the daemon that is running keeps the old version until you restart it. Then run `/reload` in each open Pi session.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user restart teskatl
+teskatl status          # shows the new version
+```
+
+Before you remove the package, stop the daemon with `systemctl --user disable --now teskatl` and run `pi remove /usr/share/teskatl/pi`. Removing or purging the package never deletes `~/.local/state/teskatl`, which holds your sessions, the machine's identity and the paired devices.
+
+### Switching to a package
+
+After `make install`, or an installation from an archive, your own files win over the package. systemd reads `~/.config/systemd/user/teskatl.service` before `/usr/lib/systemd/user/teskatl.service`, and that unit runs `~/.local/bin/teskatl`. Installing the package changes nothing until you remove both files:
+
+```sh
+systemctl --user disable teskatl
+rm ~/.config/systemd/user/teskatl.service ~/.local/bin/teskatl
+systemctl --user daemon-reload
+systemctl --user enable teskatl
+systemctl --user restart teskatl
+hash -r                 # make the shell forget the old path
+teskatl status
+```
+
+The daemon runs until the `restart`, so an open Pi session does not start another one in between. The state is in the same place for both, so paired phones stay paired. If you changed the unit, move your changes to `systemctl --user edit teskatl`.
+
+Then replace the extension, or Pi loads it twice. `pi list` shows the path to remove.
+
+```sh
+pi remove /path/to/teskatl/adapters/pi
+pi install /usr/share/teskatl/pi
+```
+
+To go back, stop the daemon, remove the package, then run `make install install-service`.
+
+## From a release archive
 
 Each [GitHub release](https://github.com/Bornholm/teskatl/releases) publishes:
 
@@ -9,6 +80,8 @@ Each [GitHub release](https://github.com/Bornholm/teskatl/releases) publishes:
 | `teskatl_<version>_linux_{amd64,arm64}.tar.gz` | daemon and CLI, systemd user unit |
 | `teskatl_<version>_darwin_{amd64,arm64}.tar.gz` | daemon and CLI for macOS, built but untested |
 | `teskatl-relay_<version>_linux_{amd64,arm64}.tar.gz` | relay, systemd system unit |
+| `teskatl_<version>_linux_{amd64,arm64}.{deb,pkg.tar.zst}` | Debian and pacman packages of the daemon and the Pi extension |
+| `teskatl-relay_<version>_linux_{amd64,arm64}.{deb,pkg.tar.zst}` | Debian and pacman packages of the relay |
 | `teskatl-pi_<version>.tar.gz` | Pi extension, as source |
 | `teskatl_<version>_android.apk` | signed Android app (arm64-v8a and x86_64) |
 | `SHA256SUMS` | SHA-256 sums of all the files above |
@@ -55,6 +128,8 @@ Without systemd, `teskatl daemon` runs the daemon in the foreground. The Pi exte
 Only one daemon can hold a given socket and state file. A second one exits with code 4, and systemd does not restart it. The Pi extension leaves the daemon to the service once the service is enabled, so enable it before you open Pi. If the extension started a daemon first, `teskatl status` gives its pid; stop it, then `systemctl --user restart teskatl`.
 
 ## Updating
+
+This is for an installation from an archive or from source. For a package, see [above](#after-installing-a-package).
 
 1. Replace the binary. Use `install`, as above, or `make install`: it writes a new file, so the running daemon is not disturbed.
 

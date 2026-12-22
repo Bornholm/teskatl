@@ -33,7 +33,7 @@ Teskatl is young. It is tested on Linux, and the app on the Android emulator. Th
 
 ## Quick start
 
-1. Install `teskatl` and start the daemon. With a [release archive](https://github.com/Bornholm/teskatl/releases), put the binary in your `PATH`; from source, run `make install`. Details in [docs/install.md](docs/install.md).
+1. Install `teskatl` and start the daemon. There are packages for [Arch](docs/install.md#arch-linux) and [Debian](docs/install.md#debian-and-ubuntu). With a [release archive](https://github.com/Bornholm/teskatl/releases), put the binary in your `PATH`; from source, run `make install`. Details in [docs/install.md](docs/install.md).
 
    ```sh
    make install install-service

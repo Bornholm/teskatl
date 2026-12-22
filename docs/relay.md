@@ -160,6 +160,22 @@ If you are only moving the relay to another server, there is nothing to change o
 
 ## As a system service
 
+### From a package
+
+Each release has a `teskatl-relay` package for Arch and for Debian. It installs `/usr/bin/teskatl-relay` and a system unit, and starts nothing:
+
+```sh
+sudo pacman -U teskatl-relay_<version>_linux_amd64.pkg.tar.zst     # Arch
+sudo apt install ./teskatl-relay_<version>_linux_amd64.deb         # Debian, Ubuntu
+sudo systemctl enable --now teskatl-relay
+```
+
+An upgrade does not restart the relay, because a restart cuts the connections it carries. Run `sudo systemctl restart teskatl-relay` when it suits you. Removing the package stops the service and keeps `/var/lib/private/teskatl-relay`, where `identity.key` is.
+
+If you used `make install-relay` before, run `sudo systemctl disable teskatl-relay` and `sudo make uninstall-relay`, then `sudo systemctl daemon-reload`, `enable` and `restart`. Until then the unit in `/etc/systemd/system` wins over the package's. The identity stays the same. If you replaced `ExecStart` with `systemctl edit`, change its path to `/usr/bin/teskatl-relay` too.
+
+### From source
+
 ```sh
 sudo make install-relay            # /usr/local/bin/teskatl-relay and /etc/systemd/system/teskatl-relay.service
 sudo systemctl daemon-reload
@@ -167,7 +183,7 @@ sudo systemctl enable --now teskatl-relay
 journalctl -u teskatl-relay        # the relay's addresses
 ```
 
-`RELAY_BINDIR` changes the binary location and the unit's `ExecStart` follows. `make uninstall-relay` removes both files. The unit runs the relay as a dynamic user with its identity in `/var/lib/teskatl-relay`, and most of the filesystem read-only. To add an option such as `--announce`, run `sudo systemctl edit teskatl-relay` and replace the command:
+`RELAY_BINDIR` changes the binary location and the unit's `ExecStart` follows. `make uninstall-relay` removes both files. The unit runs the relay as a dynamic user with its identity in `/var/lib/teskatl-relay`, and most of the filesystem read-only. To add an option such as `--announce`, run `sudo systemctl edit teskatl-relay` and replace the command, with `/usr/bin/teskatl-relay` if you installed a package:
 
 ```ini
 [Service]
