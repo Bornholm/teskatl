@@ -290,7 +290,7 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 	cfg, err := loadConfig(configPath, false)
 	switch {
 	case err != nil:
-		c.fail("corriger le fichier, ou le réécrire avec teskatl init", "configuration illisible : %v", err)
+		c.fail("corriger le fichier, ou le supprimer puis lancer teskatl init", "configuration illisible : %v", err)
 	case fileExists(configPath):
 		c.ok("configuration : %s", configPath)
 	default:
@@ -358,12 +358,12 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 		return
 	}
 	if r.Error != "" {
-		c.fail("voir le journal du démon ; vérifier les adresses d'écoute (teskatl init --listen)", "accès distant indisponible : %s", r.Error)
+		c.fail("voir le journal du démon ; vérifier les adresses d'écoute (teskatl init --listen <multiaddr>)", "accès distant indisponible : %s", r.Error)
 		return
 	}
 	c.ok("machine %q, identité %s", r.Name, r.PeerID)
 	if len(r.Listen) == 0 {
-		c.fail("vérifier les adresses d'écoute (teskatl init --listen)", "aucune adresse d'écoute")
+		c.fail("vérifier les adresses d'écoute (teskatl init --listen <multiaddr>)", "aucune adresse d'écoute")
 	} else {
 		c.ok("écoute : %s", strings.Join(r.Listen, ", "))
 	}
@@ -403,7 +403,7 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 		}
 	}
 	if len(r.Rendezvous) == 0 && len(r.Relays) > 0 {
-		c.warn("ajouter un rendez-vous (teskatl relay add --rendezvous-only), sinon un téléphone hors du réseau local ne retrouve pas une machine qui change d'adresse", "aucun rendez-vous")
+		c.warn("ajouter un rendez-vous (teskatl relay add --rendezvous-only <multiaddr>), sinon un téléphone hors du réseau local ne retrouve pas une machine qui change d'adresse", "aucun rendez-vous")
 	}
 	for _, rs := range r.RendezvousStatus {
 		switch {
