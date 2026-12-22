@@ -44,7 +44,15 @@ type Devices struct {
 	mu    sync.Mutex
 	store DeviceStore
 	byID  map[string]Device
+	// saved garde la dernière connexion enregistrée de chaque appareil.
+	saved map[string]time.Time
 }
+
+// seenPersistEvery espace les enregistrements de la dernière connexion :
+// Seen est appelé à chaque ouverture et fermeture de flux, la valeur en
+// mémoire suit chaque appel, le disque au plus une fois par intervalle.
+// Un arrêt brutal perd au plus cet intervalle de précision.
+const seenPersistEvery = time.Minute
 
 // NewDevices charge la liste.
 func NewDevices(store DeviceStore) (*Devices, error) {
@@ -247,8 +255,15 @@ func (d *Devices) Seen(id string, at time.Time) {
 	}
 	at = at.UTC()
 	dev.LastSeen = &at
+	d.byID[id] = dev
+	if prev, ok := d.saved[id]; ok && at.Sub(prev) < seenPersistEvery && at.Sub(prev) >= 0 {
+		return
+	}
 	if d.store.SaveDevice(dev) == nil {
-		d.byID[id] = dev
+		if d.saved == nil {
+			d.saved = map[string]time.Time{}
+		}
+		d.saved[id] = at
 	}
 }
 
