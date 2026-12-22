@@ -54,6 +54,9 @@ type Server struct {
 	conns  map[net.Conn]struct{}
 	closed bool
 	wg     sync.WaitGroup
+
+	// offers garde les offres de fichiers récentes : voir offerSlot.
+	offers offerCache
 }
 
 // Listen prend le verrou d'instance, crée le socket et son répertoire, sans

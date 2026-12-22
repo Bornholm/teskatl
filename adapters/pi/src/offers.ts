@@ -18,6 +18,8 @@ export interface OfferOptions {
 interface Waiting {
 	resolve: (r: FileOfferResult) => void;
 	timer: ReturnType<typeof setTimeout>;
+	/** Offre envoyée, renvoyée telle quelle après une reconnexion. */
+	msg?: FileOffer;
 }
 
 /** Résultat d'une offre acceptée. */
@@ -63,7 +65,7 @@ export class OfferManager {
 			this.waiting.set(offerId, { resolve, timer });
 			signal?.addEventListener("abort", () => this.settle({ type: "file_offer_result", offer_id: offerId, status: "rejected", code: "cancelled", message: "appel interrompu" }), { once: true });
 		});
-		const sent = this.opts.send({
+		const msg: FileOffer = {
 			type: "file_offer",
 			offer_id: offerId,
 			path: checked.path,
@@ -71,7 +73,10 @@ export class OfferManager {
 			caption: caption?.trim() || undefined,
 			size: checked.size,
 			sha256: checked.sha256,
-		});
+		};
+		const w = this.waiting.get(offerId);
+		if (w) w.msg = msg;
+		const sent = this.opts.send(msg);
 		if (!sent) this.settle({ type: "file_offer_result", offer_id: offerId, status: "rejected", code: "daemon_unavailable", message: "démon Teskatl injoignable : fichier non envoyé" });
 		const res = await result;
 		if (res.status !== "accepted" || !res.file) throw new FileError(res.code ?? "rejected", res.message ?? "offre refusée");
@@ -91,7 +96,17 @@ export class OfferManager {
 		w.resolve(r);
 	}
 
-	/** Toutes les offres en attente échouent (connexion perdue, fermeture). */
+	/**
+	 * Après une reconnexion au démon : renvoie les offres sans résultat sous
+	 * leur identifiant. Le démon rejoue le résultat d'une offre déjà
+	 * traitée (fichier livré pendant la coupure) au lieu de la recopier ;
+	 * l'agent n'apprend pas l'échec d'un fichier livré.
+	 */
+	resend(): void {
+		for (const w of this.waiting.values()) if (w.msg) this.opts.send(w.msg);
+	}
+
+	/** Toutes les offres en attente échouent (fermeture définitive). */
 	failAll(message: string): void {
 		for (const id of [...this.waiting.keys()]) this.settle({ type: "file_offer_result", offer_id: id, status: "rejected", code: "daemon_unavailable", message });
 	}

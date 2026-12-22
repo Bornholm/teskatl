@@ -159,7 +159,12 @@ class Runtime {
 			onCancel: (c) => this.cancel(c),
 			onFileOfferResult: (r) => this.offers.onResult(r),
 			onStatus: (s, detail) => {
-				if (s === "disconnected" || s === "closed") this.offers?.failAll("connexion au démon Teskatl perdue");
+				// Une coupure ne fait pas échouer les offres en attente : le
+				// démon a pu les traiter. Elles sont renvoyées à la
+				// reconnexion, et le démon en rejoue le résultat ; leur
+				// délai de réponse borne l'attente.
+				if (s === "closed") this.offers?.failAll("connexion au démon Teskatl fermée");
+				if (s === "connected") this.offers?.resend();
 				this.showStatus(s, detail);
 			},
 			log,

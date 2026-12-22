@@ -127,6 +127,24 @@ describe("OfferManager", () => {
 		assert.equal((await p).file.id, "f-1");
 	});
 
+	it("renvoie après reconnexion une offre restée sans résultat", async () => {
+		const cwd = tmp("tk-cwd-");
+		writeFileSync(join(cwd, "r.md"), "# R");
+		const sent: FileOffer[] = [];
+		const m = new OfferManager({ send: (o) => (sent.push(o), true), connected: () => true, newId: () => "o9" });
+		const p = m.offer(cwd, "r.md");
+		await new Promise((r) => setTimeout(r, 20));
+		// Coupure : le résultat est perdu ; reconnexion : l'offre repart
+		// sous le même identifiant, et le résultat rejoué la termine.
+		m.resend();
+		assert.equal(sent.length, 2);
+		assert.deepEqual(sent[1], sent[0]);
+		m.onResult({ type: "file_offer_result", offer_id: "o9", status: "accepted", file: { id: "f-9", name: "r.md", size: 3 } });
+		assert.equal((await p).file.id, "f-9");
+		m.resend();
+		assert.equal(sent.length, 2);
+	});
+
 	it("n'envoie pas une offre interrompue pendant le contrôle du fichier", async () => {
 		const cwd = tmp("tk-cwd-");
 		writeFileSync(join(cwd, "gros.bin"), Buffer.alloc(32 << 20));
