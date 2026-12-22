@@ -47,4 +47,22 @@ class NotificationsTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(17))
         assertEquals(0, nm.activeNotifications.size)
     }
+
+    // Processus arrêté avant le retrait différé : le résumé resté vide part à
+    // l'émission suivante.
+    @Test
+    fun emptySummaryGoesOnTheNextPost() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val sink = AndroidNotifications(context)
+        val n = Posted("turn_ended:m1:s1", NotificationContent(NotificationKind.TURN_ENDED, SessionRef("m1", "s1"), "Poste", "projet", null, null, true, listOf(NotificationAction.OPEN)))
+        sink.post(n)
+        // Retrait par Android (échéance), sans passer par le dépôt.
+        nm.cancel(n.key, AndroidNotifications.ID)
+        assertEquals(1, nm.activeNotifications.size)
+        sink.post(n.copy(key = "turn_ended:m1:s2", content = n.content.copy(ref = SessionRef("m1", "s2"))))
+        assertEquals(listOf("turn_ended:m1:s2"), nm.activeNotifications.filter { it.id == AndroidNotifications.ID }.map { it.tag })
+        assertEquals(1, nm.activeNotifications.count { it.id != AndroidNotifications.ID })
+    }
 }

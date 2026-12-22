@@ -101,8 +101,10 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
     // le résultat reste affiché.
     private val seen = ConcurrentHashMap.newKeySet<String>()
     private val decided = ConcurrentHashMap.newKeySet<String>()
-    // Dernier numéro vu par session : rien en dessous n'est notifié.
-    private val watermarks = ConcurrentHashMap<SessionRef, Long>()
+    // Dernier numéro vu par session : rien en dessous n'est notifié. Lu et
+    // écrit sous le verrou de [watchers] : un suivi qui s'achève et celui
+    // qui le remplace ne notifient pas deux fois le même événement.
+    private val watermarks = HashMap<SessionRef, Long>()
     private val watchers = HashMap<SessionRef, Job>()
     // Dernier message de l'agent par session, pour la fin de tour.
     private val lastText = ConcurrentHashMap<SessionRef, Pair<String, String>>()
@@ -157,8 +159,10 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
     }
 
     private fun onEvent(ref: SessionRef, e: SessionEvent) {
-        if (e.seq <= (watermarks[ref] ?: 0)) return
-        watermarks[ref] = e.seq
+        val fresh = synchronized(watchers) {
+            (e.seq > (watermarks[ref] ?: 0)).also { if (it) watermarks[ref] = e.seq }
+        }
+        if (!fresh) return
         when (e) {
             is SessionEvent.MessageStarted -> if (e.role == MessageRole.AGENT) lastText[ref] = e.messageId to e.text
             is SessionEvent.MessageDelta -> lastText.computeIfPresent(ref) { _, (id, t) -> if (id == e.messageId) id to (t + e.text).take(DETAIL_MAX * 4) else id to t }

@@ -78,14 +78,14 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
 
     override fun post(n: Posted) {
         if (!allowed()) return
+        dropEmptySummaries()
         nm.notify(n.key, ID, build(n, n.content.actions, kindText(n.content), timeout = null, silent = n.quiet))
         summary(n.content.ref, Channels.of(n.content.kind))
     }
 
     override fun cancel(key: String) {
-        val ref = active().firstOrNull { it.tag == key }?.notification?.group
         nm.cancel(key, ID)
-        if (ref != null) dropEmptySummary(ref)
+        dropEmptySummaries()
     }
 
     override fun decided(n: Posted, decision: ApprovalDecision, result: ApprovalReplyResult) {
@@ -206,6 +206,14 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
 
     private fun dropEmptySummary(g: String) {
         if (active().none { it.id == ID && it.notification.group == g }) nm.cancel(g, SUMMARY_ID)
+    }
+
+    // Tous les résumés restés seuls : un retrait différé peut avoir été
+    // perdu avec le processus.
+    private fun dropEmptySummaries() {
+        val all = active()
+        val live = all.filter { it.id == ID }.mapNotNull { it.notification.group }.toSet()
+        all.filter { it.id == SUMMARY_ID && it.tag !in live }.forEach { nm.cancel(it.tag, SUMMARY_ID) }
     }
 
     private fun active() = runCatching { nm.activeNotifications.toList() }.getOrDefault(emptyList())
