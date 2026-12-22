@@ -39,6 +39,8 @@ Constantes de `Mobile` nouvelles : `TransferOffered`, `TransferQueued`, `Transfe
 
 Révocation demandée par le téléphone : `RequestRevocation(machineID string) error` fonctionne (même signature). La machine révoque ce téléphone seulement, confirme, coupe ses flux ; le téléphone oublie alors la machine comme `forgetMachine` et émet `onMachines`. Erreurs : `unknown_machine`, `machine_unreachable` (hors ligne, rien ne change), `result_unknown` (réponse perdue : rappeler à la reconnexion). Les autres requêtes d'administration restent refusées aux appareils (`bad_request`).
 
+Moyens de joindre une machine : à chaque connexion, la machine donne ses adresses, relais et rendez-vous actuels (`status.reach` du contrat). Le téléphone remplace ses relais et rendez-vous connus par ceux-ci et ajoute les adresses aux siennes : `machine.addrs`, `machine.relays` et `machine.rendezvous` changent donc après un relais ou un rendez-vous ajouté sur la machine, sans nouvel appairage. Pas de champ ni de méthode nouvelle.
+
 Espace occupé : pas de rappel ajouté, `storageUsage()` reste à interroger ; voir la section `storage`.
 
 Autres comportements : `cancelPairing` fait rendre la main à `pair` aussitôt (issue `cancelled`), même pendant l'échange chiffré avec la machine (auparavant jusqu'à 20 s) ; les étapes (`onPairingStep`) d'un appairage annulé encore en attente de livraison sont abandonnées, et celles d'un appairage précédent ne sont plus livrées une fois le suivant ouvert ; `unfollow` désabonne vraiment la session sur la machine ; une interruption en attente est close (`onInterrupting(m, s, "")`) quand sa session quitte la liste ; un marqueur de trou (`history_gap`) n'est plus perdu si le suivi s'arrête juste après.
