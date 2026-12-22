@@ -412,8 +412,14 @@ class ConversationViewModel(
 
 // Détail d'un appel d'outil et détail d'une approbation : même source. Le
 // fil est remonté jusqu'à ce que [found] y trouve l'élément cherché.
-class TimelineViewModel(repo: TeskatlRepository, ref: SessionRef, found: (Timeline) -> Boolean) : ViewModel() {
+class TimelineViewModel(private val repo: TeskatlRepository, ref: SessionRef, found: (Timeline) -> Boolean) : ViewModel() {
     private val source = TimelineSource(repo, ref, viewModelScope, found)
+    val wrapLines = repo.settings.map { it.wrapLines }.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun wrapLines(on: Boolean) {
+        viewModelScope.launch { repo.updateSettings { it.copy(wrapLines = on) } }
+    }
+
     val timeline: StateFlow<Timeline> = source.view.map { it.timeline }.stateIn(viewModelScope, SharingStarted.Eagerly, EMPTY_TIMELINE)
     val session = repo.session(ref).stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val machine = repo.machine(ref.machineId).stateIn(viewModelScope, SharingStarted.Eagerly, null)

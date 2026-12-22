@@ -58,6 +58,7 @@ data class StoredSettings(
     @SerialName("relays") val relays: List<String> = emptyList(),
     @SerialName("keep_in_background") val keepInBackground: Boolean = true,
     @SerialName("start_at_boot") val startAtBoot: Boolean = true,
+    @SerialName("wrap_lines") val wrapLines: Boolean = true,
 ) {
     fun toSettings() = Settings(
         theme = ThemeChoice.entries.firstOrNull { it.name == theme } ?: ThemeChoice.DARK,
@@ -70,6 +71,7 @@ data class StoredSettings(
         relays = relays,
         keepInBackground = keepInBackground,
         startAtBoot = startAtBoot,
+        wrapLines = wrapLines,
     )
 
     companion object {
@@ -87,6 +89,7 @@ data class StoredSettings(
             relays = s.relays.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
             keepInBackground = s.keepInBackground,
             startAtBoot = s.startAtBoot,
+            wrapLines = s.wrapLines,
         )
     }
 }

@@ -1,6 +1,8 @@
 package org.teskatl.app.screenshots
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -8,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.Duration
 import org.junit.Assert.assertEquals
+import kotlinx.coroutines.flow.first
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -240,6 +243,52 @@ class ScreenshotTest {
 
     @Test
     fun toolDetail() = app(rule, "tool_detail", Screen.Machines, Screen.Conversation(ATLAS), Screen.ToolDetail(ATLAS, "call_7Qm2"))
+
+    // Appel en échec, comme sur un vrai téléphone : la raison d'abord, en
+    // entier.
+    private val refusedPath = org.teskatl.app.model.ToolCall(
+        "call_00_y0mwjzvxbwlj9uyn9dakxlxm", "t", "send_to_phone",
+        arguments = listOf("path" to "/tmp/conclave-review-r367-r2/responses/findings-responses.txt", "note" to "Réponses aux findings"),
+        status = org.teskatl.app.model.ToolStatus.FAILED,
+        output = "/tmp/conclave-review-r367-r2/responses/findings-responses.txt est hors du répertoire de travail (path_refused) : copiez-le dans la session, ou demandez l'accord de l'utilisateur.",
+        startedAt = now, endedAt = now,
+    )
+
+    private fun detail(name: String, call: org.teskatl.app.model.ToolCall, wrap: Boolean = true) = capture(rule, name) {
+        org.teskatl.app.ui.conversation.ToolDetailScreen(call, null, "Station de travail", "xolo", org.teskatl.app.ui.LineWrap(wrap)) {}
+    }
+
+    @Test
+    fun toolDetailFailed() {
+        detail("tool_detail_failed", refusedPath)
+        rule.onNodeWithText("Sortie").assertDoesNotExist()
+        rule.onNodeWithText("Lignes 1", substring = true).assertDoesNotExist()
+    }
+
+    private val longOutput = refusedPath.copy(
+        name = "bash", arguments = listOf("command" to "cd /home/dev/workspace/xolo && go test -race ./internal/catalog/... ./internal/http/...", "timeout" to "120"),
+        output = (1..60).joinToString("\n") { "ok   github.com/exemple/xolo/internal/paquet$it   0.0${it}s   coverage: 8$it.0% of statements" } + "\nexit status 1",
+    )
+
+    @Test
+    fun toolDetailWrapped() = detail("tool_detail_wrapped", longOutput)
+
+    @Test
+    fun toolDetailWholeLines() = detail("tool_detail_whole_lines", longOutput, wrap = false)
+
+    // Le bouton change le réglage, retrouvé par l'écran suivant.
+    @Test
+    fun wrapChoiceIsKeptFromOneScreenToTheNext() {
+        val r = Shots.repo()
+        val nav = org.teskatl.app.ui.Navigator(Screen.ToolDetail(ATLAS, "call_7Qm2"))
+        capture(rule, "tool_detail") { org.teskatl.app.ui.TeskatlApp(r, nav, fixedNow = now) }
+        val wrap = { kotlinx.coroutines.runBlocking { r.settings.first().wrapLines } }
+        assertEquals(true, wrap())
+        rule.onAllNodesWithContentDescription("Faire défiler les lignes longues").onFirst().performClick()
+        rule.waitUntil(5_000) { !wrap() }
+        rule.runOnIdle { nav.push(Screen.ToolDetail(ATLAS, "call_7Qm2")) }
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Couper les lignes longues").fetchSemanticsNodes().isNotEmpty() }
+    }
 
     @Test
     fun approvalDetail() = app(rule, "approval_detail", Screen.Machines, Screen.Conversation(ATLAS), Screen.Approval(ATLAS, "a-release"))

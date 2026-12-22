@@ -93,9 +93,12 @@ private const val REASON_MAX = 240
 fun failureReason(call: ToolCall): String? {
     if (call.status != ToolStatus.FAILED && call.status != ToolStatus.REFUSED) return null
     val output = call.output?.trim().orEmpty()
-    val reason = if (output.length <= REASON_MAX) output else output.lineSequence().last { it.isNotBlank() }
+    val reason = if (isWholeReason(output)) output else output.lineSequence().last { it.isNotBlank() }
     return BLANKS.replace(reason, " ").trim().take(REASON_MAX).ifEmpty { null }
 }
+
+// La sortie d'un appel en échec tient-elle lieu de raison, en entier ?
+fun isWholeReason(output: String) = output.trim().length <= REASON_MAX
 
 // Changement de répertoire en tête d'une commande : « cd <répertoire> && ».
 private val LEADING_CD = Regex("""^\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*(&&|;|\n)\s*""")

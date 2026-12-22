@@ -194,7 +194,6 @@
     <string name="cmd_follow_up_note">Sera traitée après le tour en cours.</string>
     <string name="cmd_steer_note">Remise à l\'agent pendant le tour en cours.</string>
     <string name="cmd_undeliverable">Non distribuable : session terminée</string>
-    <string name="code_text">Texte</string>
     <string name="conv_offline">Hors ligne.</string>
     <string name="conv_offline_synced">Hors ligne. Historique synchronisé %1$s.</string>
     <string name="copy_identity">Copier l\'identité</string>
@@ -251,7 +250,6 @@
     <string name="kv_connection">Connexion</string>
     <string name="kv_decision">Décision</string>
     <string name="kv_expires">Expire</string>
-    <string name="kv_id">Identifiant</string>
     <string name="kv_identity">Identité</string>
     <string name="kv_machine">Machine</string>
     <string name="kv_paired_on">Appairée le</string>
@@ -520,4 +518,7 @@
         <item quantity="many">%1$d appels d\'outils</item>
         <item quantity="other">%1$d appels d\'outils</item>
     </plurals>
+    <string name="lines_wrap">Couper les lignes longues</string>
+    <string name="lines_whole">Faire défiler les lignes longues</string>
+    <string name="tool_call_id">Identifiant de l\'appel : %1$s</string>
 </resources>

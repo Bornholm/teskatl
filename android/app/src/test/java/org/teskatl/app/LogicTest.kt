@@ -336,6 +336,13 @@ class LogicTest {
     @Test
     fun argumentsAligned() {
         assertEquals("command  ls\ncwd      ~", formatArguments(listOf("command" to "ls", "cwd" to "~")))
+        // Une valeur longue, ou sur plusieurs lignes, passe sous son nom.
+        assertTrue(org.teskatl.app.ui.fitsBeside("cwd", "~/src"))
+        assertFalse(org.teskatl.app.ui.fitsBeside("path", "/tmp/conclave-review/responses.txt"))
+        assertFalse(org.teskatl.app.ui.fitsBeside("text", "a\nb"))
+        // Le choix du retour à la ligne est gardé avec les réglages.
+        val s = org.teskatl.app.model.Settings(wrapLines = false)
+        assertEquals(s, org.teskatl.app.data.StoredSettings.of(s).toSettings())
     }
 
     // --- Notifications ------------------------------------------------------

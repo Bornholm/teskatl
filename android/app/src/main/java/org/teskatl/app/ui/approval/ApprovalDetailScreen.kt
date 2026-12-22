@@ -37,14 +37,15 @@ import org.teskatl.app.model.Capability
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.ui.BtnKind
-import org.teskatl.app.ui.CodeCard
+import org.teskatl.app.ui.ArgumentsCard
 import org.teskatl.app.ui.Destination
+import org.teskatl.app.ui.DetailSection
 import org.teskatl.app.ui.KeyValue
 import org.teskatl.app.ui.KeyValueText
+import org.teskatl.app.ui.LineWrap
 import org.teskatl.app.ui.LocalNow
 import org.teskatl.app.ui.Navigator
 import org.teskatl.app.ui.PillButton
-import org.teskatl.app.ui.SectionHeader
 import org.teskatl.app.ui.TkIcons
 import org.teskatl.app.ui.TopBar
 import org.teskatl.app.ui.agentDisplay
@@ -72,6 +73,7 @@ fun ApprovalDetailRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef
     val timeline by vm.timeline.collectAsStateWithLifecycle()
     val session by vm.session.collectAsStateWithLifecycle()
     val machine by vm.machine.collectAsStateWithLifecycle()
+    val wrap by vm.wrapLines.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var late by remember { mutableStateOf<ApprovalReplyResult?>(null) }
@@ -80,6 +82,7 @@ fun ApprovalDetailRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef
     ApprovalDetailScreen(
         request, s, machine?.localName ?: "", busy, late,
         onBack = { nav.pop() },
+        wrap = LineWrap(wrap, vm::wrapLines),
         onDecide = { d ->
             busy = true
             scope.launch {
@@ -102,6 +105,7 @@ fun ApprovalDetailScreen(
     error: ApprovalReplyResult?,
     onBack: () -> Unit,
     onDecide: (ApprovalDecision) -> Unit,
+    wrap: LineWrap = LineWrap(),
 ) {
     val c = Teskatl.colors
     Column(Modifier.fillMaxSize()) {
@@ -136,9 +140,11 @@ fun ApprovalDetailScreen(
                     }
                 }
             }
-            SectionHeader(stringResource(R.string.section_arguments))
             val args = r.arguments.ifEmpty { listOf("command" to r.summary) }
-            CodeCard(stringResource(R.string.code_text), formatArguments(args))
+            Column {
+                DetailSection(stringResource(R.string.section_arguments), formatArguments(args), wrap, args.map { it.second })
+                ArgumentsCard(args, wrap.on)
+            }
             if (r.state == ApprovalState.PENDING) {
                 Text(
                     stringResource(if (session.can(Capability.LOCAL_UI)) R.string.approval_note_local else R.string.approval_note),

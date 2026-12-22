@@ -549,6 +549,8 @@ data class Settings(
     // (F16-12), et son démarrage avec le téléphone.
     val keepInBackground: Boolean = true,
     val startAtBoot: Boolean = true,
+    // Lignes longues coupées à la largeur de l'écran dans les détails.
+    val wrapLines: Boolean = true,
 )
 
 // État du suivi en direct d'une session ouverte à l'écran.

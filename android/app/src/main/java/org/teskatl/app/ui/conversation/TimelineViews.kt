@@ -455,7 +455,7 @@ fun FileEntry(
                 contentAlignment = Alignment.Center,
             ) { Icon(transferIcon(t), null, Modifier.size(22.dp), tint = c.onSurfaceVariant) }
             Column(Modifier.weight(1f)) {
-                Text(t.name, style = Teskatl.type.code, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t.name, style = Teskatl.type.code, color = c.onSurface, maxLines = if (inCard) 1 else 3, overflow = TextOverflow.Ellipsis)
                 val meta = listOfNotNull(fileSize(t.size), typeLabel(t), timeLabel).joinToString(" · ")
                 if (inCard && t.state == TransferState.VERIFIED) {
                     FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

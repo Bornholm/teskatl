@@ -177,7 +177,6 @@
     <string name="cmd_follow_up_note">Will be handled after the current turn.</string>
     <string name="cmd_steer_note">Delivered to the agent during the current turn.</string>
     <string name="cmd_undeliverable">Undeliverable: session ended</string>
-    <string name="code_text">Text</string>
     <string name="conv_offline">Offline.</string>
     <string name="conv_offline_synced">Offline. History synced %1$s.</string>
     <string name="copy_identity">Copy identity</string>
@@ -234,7 +233,6 @@
     <string name="kv_connection">Connection</string>
     <string name="kv_decision">Decision</string>
     <string name="kv_expires">Expires</string>
-    <string name="kv_id">Identifier</string>
     <string name="kv_identity">Identity</string>
     <string name="kv_machine">Machine</string>
     <string name="kv_paired_on">Paired on</string>
@@ -514,4 +512,7 @@
         <item quantity="one">%1$d tool call</item>
         <item quantity="other">%1$d tool calls</item>
     </plurals>
+    <string name="lines_wrap">Wrap long lines</string>
+    <string name="lines_whole">Scroll long lines</string>
+    <string name="tool_call_id">Call ID: %1$s</string>
 </resources>
