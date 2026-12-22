@@ -627,6 +627,9 @@ const (
 	// CodeQuestionClosed : le questionnaire est déjà clos ; la réponse n'a
 	// pas été appliquée.
 	CodeQuestionClosed = "question_closed"
+	// CodeBusy : trop de demandes en cours sur cette connexion ; réessayer
+	// quand l'une d'elles a sa réponse.
+	CodeBusy = "busy"
 	// CodeUnknownModel : l'agent n'a aucun modèle de ce nom.
 	CodeUnknownModel = "unknown_model"
 	// CodeModelUnavailable : l'agent connaît le modèle mais ne peut pas s'en

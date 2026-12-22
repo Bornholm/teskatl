@@ -71,6 +71,10 @@ func CodeOf(err error) string {
 	return proto.CodeInternal
 }
 
+// maxModelRequests borne les listes de modèles qu'une connexion attend en même
+// temps.
+const maxModelRequests = 4
+
 // Serve négocie la version avec un client qui s'est présenté par h, puis le
 // sert jusqu'à la fin de sa connexion.
 func Serve(c Conn, h *proto.ClientHello, opts Options) {
@@ -97,6 +101,8 @@ func Serve(c Conn, h *proto.ClientHello, opts Options) {
 		mu   sync.Mutex
 		subs = map[string]*session.Subscription{}
 		wg   sync.WaitGroup
+		// models compte les listes de modèles en attente.
+		models = make(chan struct{}, maxModelRequests)
 	)
 	defer func() {
 		mu.Lock()
@@ -234,9 +240,16 @@ func Serve(c Conn, h *proto.ClientHello, opts Options) {
 			}
 			q := *m
 			q.SessionID = id
+			select {
+			case models <- struct{}{}:
+			default:
+				_ = c.Send(&proto.Error{ID: m.ID, Code: proto.CodeBusy, Message: "trop de listes de modèles demandées à la fois"})
+				continue
+			}
 			// L'agent peut tarder : la lecture continue. Le registre borne
 			// l'attente, et une réponse après la coupure se perd.
 			go func() {
+				defer func() { <-models }()
 				res, err := reg.ListModels(q)
 				if err != nil {
 					fail(q.ID, err)

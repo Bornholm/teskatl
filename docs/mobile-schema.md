@@ -371,7 +371,7 @@ Examples: `mobile/testdata/pair_*.json`.
 | `current` | The session uses it. |
 | `favorite` | The user picked it in the agent's own settings. |
 
-`query` keeps the models whose ID, name or provider contains every word of it, ignoring case. The search runs on the machine. `limit` is 100 when zero, 500 at most. Only models the agent can use now are listed. The core asks the agent on every call and keeps nothing offline. `models()` throws on failure: `machine_unreachable`, `capability_missing`, `session_unavailable`, `session_ended`, `command_timeout`, `result_unknown`. Example: [`models_page.json`](../mobile/testdata/models_page.json).
+`query` keeps the models whose ID, name or provider contains every word of it, ignoring case. The search runs on the machine. `limit` is 100 when zero, 500 at most. Only models the agent can use now are listed. The core asks the agent on every call and keeps nothing offline. `models()` throws on failure: `machine_unreachable`, `capability_missing`, `session_unavailable`, `session_ended`, `command_timeout`, `result_unknown`, `busy` (more than 4 lists requested at once). Example: [`models_page.json`](../mobile/testdata/models_page.json).
 
 ### `change_result`
 
