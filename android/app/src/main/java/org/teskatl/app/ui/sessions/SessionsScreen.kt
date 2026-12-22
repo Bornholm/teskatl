@@ -63,7 +63,8 @@ import org.teskatl.app.ui.relativeTime
 import org.teskatl.app.ui.sessionStateChip
 import org.teskatl.app.ui.theme.Teskatl
 
-// Ordre d'affichage de F-06 : approbation, en cours, en attente,
+// Ordre d'affichage de F-06 : quelqu'un est attendu (approbation, question,
+// dialogue du terminal), en cours, en attente,
 // indisponible ; à égalité, la plus récente d'abord. Les terminées à part.
 fun sortSessions(sessions: List<Session>): Pair<List<Session>, List<Session>> {
     val rank = mapOf(
@@ -71,7 +72,7 @@ fun sortSessions(sessions: List<Session>): Pair<List<Session>, List<Session>> {
         SessionState.UNAVAILABLE to 3, SessionState.ENDED to 4,
     )
     val (ended, active) = sessions.partition { it.state == SessionState.ENDED }
-    return active.sortedWith(compareBy<Session> { rank.getValue(it.state) }.thenByDescending { it.lastActivity }) to
+    return active.sortedWith(compareBy<Session> { if (it.awaitsAnswer || it.awaitsTerminal) 0 else rank.getValue(it.state) }.thenByDescending { it.lastActivity }) to
         ended.sortedByDescending { it.endedAt ?: it.lastActivity }
 }
 
@@ -193,7 +194,7 @@ private fun CacheBanner(m: Machine, network: NetworkState, onReconnect: () -> Un
 fun SessionCard(s: Session, onClick: () -> Unit) {
     val c = Teskatl.colors
     val shape = RoundedCornerShape(16.dp)
-    val attention = s.state == SessionState.AWAITING_APPROVAL
+    val attention = s.state == SessionState.AWAITING_APPROVAL || s.awaitsAnswer || s.awaitsTerminal
     Column(
         Modifier
             .fillMaxWidth()
@@ -215,7 +216,14 @@ fun SessionCard(s: Session, onClick: () -> Unit) {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AgentChip(s.agent.name)
-            sessionStateChip(s.state)
+            sessionStateChip(s)
         }
+        // Ce que l'agent demande, sans ouvrir la conversation.
+        val asks = when {
+            s.awaitsAnswer -> s.questions.first().questions.first().text
+            s.awaitsTerminal -> s.localPrompt?.title
+            else -> null
+        }
+        if (asks != null) Text(asks, style = Teskatl.type.body, color = c.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

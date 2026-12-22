@@ -162,6 +162,12 @@ class FakeCore : CoreApi {
         lastReplyId = commandId
         return replyJson
     }
+    var answer: () -> String = { """{"outcome":"applied"}""" }
+    override fun answerQuestions(machineId: String, sessionId: String, questionnaireId: String, answerJson: String, commandId: String): String {
+        calls += "answer:$sessionId:$questionnaireId:$answerJson"
+        lastReplyId = commandId
+        return answer()
+    }
     override fun interrupt(machineId: String, sessionId: String, turnId: String, commandId: String): String {
         calls += "interrupt:$turnId"
         return """{"outcome":"refused","failure":{"code":"turn_ended"}}"""
@@ -349,6 +355,44 @@ class GoRepositoryTest {
         assertEquals(listOf(6L, 7L), s.repo.eventsBefore(ref, 8, 2)!!.events.map { it.seq })
         assertEquals(emptyList<SessionEvent>(), s.repo.openBefore(ref, 8))
         job.cancel()
+    }
+
+    // Une réponse part une fois ; ni une coupure ni un refus ne la renvoient.
+    @Test
+    fun questionAnswersAreSentOnceAndTheirOutcomeIsTyped() = runTest(dispatcher) {
+        val s = setup()
+        val answers = listOf(
+            org.teskatl.app.model.QuestionAnswer(0, listOf(1)),
+            org.teskatl.app.model.QuestionAnswer(1, listOf(0, 2), "et la CI", "sans urgence"),
+        )
+        val applied = org.teskatl.app.model.QuestionReplyResult.Applied
+        assertEquals(applied, s.repo.answerQuestions(ref, "q-1", answers, "merci"))
+        val sent = s.core.calls.single { it.startsWith("answer:") }
+        // Même objet que l'exemple du schéma.
+        val golden = javaClass.classLoader!!.getResource("facade/question_answer.json")!!.readText()
+        val body = org.teskatl.app.data.core.WireQuestionAnswer.serializer()
+        val json = org.teskatl.app.data.core.WireJson
+        assertEquals(json.decodeFromString(body, golden), json.decodeFromString(body, sent.removePrefix("answer:s1:q-1:")))
+        s.repo.answerQuestions(ref, "q-1", null, null)
+        assertTrue(s.core.calls.last { it.startsWith("answer:") }.contains("\"decline\":true"))
+        s.core.answer = { """{"outcome":"rejected","failure":{"code":"question_closed"}}""" }
+        assertEquals(org.teskatl.app.model.QuestionReplyResult.Rejected, s.repo.answerQuestions(ref, "q-1", answers, null))
+        s.core.answer = { """{"outcome":"failed","failure":{"code":"result_unknown"}}""" }
+        assertTrue((s.repo.answerQuestions(ref, "q-1", answers, null) as org.teskatl.app.model.QuestionReplyResult.Failed).unknown)
+        s.core.answer = { throw CoreException("machine_unreachable", null) }
+        assertFalse((s.repo.answerQuestions(ref, "q-1", answers, null) as org.teskatl.app.model.QuestionReplyResult.Failed).unknown)
+        assertEquals(5, s.core.calls.count { it.startsWith("answer:") })
+    }
+
+    @Test
+    fun questionDraftIsKeptThenForgottenWithItsMachine() = runTest(dispatcher) {
+        val s = setup()
+        val draft = QuestionDraft(mapOf(0 to AnswerDraft(setOf(1), note = "n")), "ensemble")
+        s.repo.saveQuestionDraft(ref, "q-1", draft)
+        assertEquals(draft, s.repo.questionDraft(ref, "q-1").first())
+        assertTrue(s.repo.questionDraft(ref, "q-2").first().isEmpty)
+        s.repo.forgetMachine(M, requestRevocation = false)
+        assertTrue(s.repo.questionDraft(ref, "q-1").first().isEmpty)
     }
 
     @Test

@@ -94,6 +94,7 @@ class MainActivity : ComponentActivity() {
             val ref = SessionRef(machine, session)
             nav.openConversation(ref)
             intent.getStringExtra(AndroidNotifications.EXTRA_APPROVAL)?.let { nav.push(Screen.Approval(ref, it)) }
+            intent.getStringExtra(AndroidNotifications.EXTRA_QUESTION)?.let { nav.push(Screen.Questions(ref, it)) }
             return
         }
         val uris = when (intent?.action) {

@@ -39,6 +39,7 @@ interface CoreApi {
     fun deleteCommand(commandId: String)
     fun retryCommand(commandId: String, newCommandId: String): String
     fun replyApproval(machineId: String, sessionId: String, approvalId: String, decision: String, commandId: String): String
+    fun answerQuestions(machineId: String, sessionId: String, questionnaireId: String, answerJson: String, commandId: String): String
     fun interrupt(machineId: String, sessionId: String, turnId: String, commandId: String): String
     fun interrupting(machineId: String, sessionId: String): String
     fun storageUsage(): String
@@ -147,6 +148,8 @@ private class AarCore(private val c: Core) : CoreApi {
     override fun retryCommand(commandId: String, newCommandId: String): String = call { c.retryCommand(commandId, newCommandId) }
     override fun replyApproval(machineId: String, sessionId: String, approvalId: String, decision: String, commandId: String): String =
         call { c.replyApproval(machineId, sessionId, approvalId, decision, commandId) }
+    override fun answerQuestions(machineId: String, sessionId: String, questionnaireId: String, answerJson: String, commandId: String): String =
+        call { c.answerQuestions(machineId, sessionId, questionnaireId, answerJson, commandId) }
     override fun interrupt(machineId: String, sessionId: String, turnId: String, commandId: String): String =
         call { c.interrupt(machineId, sessionId, turnId, commandId) }
     override fun interrupting(machineId: String, sessionId: String): String = call { c.interrupting(machineId, sessionId) }

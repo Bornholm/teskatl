@@ -8,6 +8,7 @@ import org.teskatl.app.model.Decider
 import org.teskatl.app.model.MessageRole
 import org.teskatl.app.model.MessageStatus
 import org.teskatl.app.model.Origin
+import org.teskatl.app.model.Questionnaire
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionState
 import org.teskatl.app.model.ToolCall
@@ -98,6 +99,10 @@ class JournalWriter(
 
     fun resolve(at: Instant, approvalId: String, state: ApprovalState, decider: Decider) =
         add(SessionEvent.ApprovalResolved(next(), at, approvalId, state, decider))
+
+    fun asked(at: Instant, q: Questionnaire) = add(SessionEvent.QuestionAsked(next(), at, q))
+
+    fun questionClosed(at: Instant, q: Questionnaire) = add(SessionEvent.QuestionClosed(next(), at, q))
 
     fun file(at: Instant, transfer: Transfer) = add(SessionEvent.FileOffered(next(), at, transfer))
 

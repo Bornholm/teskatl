@@ -95,6 +95,7 @@ fun originLabel(origin: Origin): String = when (origin) {
     is Origin.Device -> if (origin.thisDevice) stringResource(R.string.origin_this_phone) else stringResource(R.string.origin_device, origin.name)
     Origin.LocalUi -> stringResource(R.string.origin_local_ui)
     Origin.Agent, Origin.Daemon -> stringResource(R.string.origin_machine)
+    is Origin.Extension -> stringResource(R.string.origin_extension, origin.name)
 }
 
 data class Look(val label: String, val icon: ImageVector, val color: Color)
@@ -186,6 +187,18 @@ fun UserMessageView(
 @Composable
 fun AgentMessageView(item: TimelineItem.AgentMessage, onCopied: () -> Unit) {
     val c = Teskatl.colors
+    // Message d'une extension : le modèle ne l'a pas écrit, il est encadré
+    // et nommé.
+    if (item.extension != null) {
+        CardBox(Modifier.fillMaxWidth(), border = c.outlineVariant, radius = 12.dp, padding = PaddingValues(12.dp)) {
+            Text(
+                if (item.extension.isBlank()) stringResource(R.string.origin_extension_unnamed) else stringResource(R.string.origin_extension, item.extension),
+                style = Teskatl.type.labelStrong, color = c.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp),
+            )
+            AgentMessageView(item.copy(extension = null), onCopied)
+        }
+        return
+    }
     val clipboard = LocalClipboardManager.current
     val copyLabel = stringResource(R.string.action_copy_message)
     Column(

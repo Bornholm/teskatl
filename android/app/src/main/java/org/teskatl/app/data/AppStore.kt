@@ -41,6 +41,8 @@ data class AppData(
     // (approbations, interruptions) : une décision relue dans l'historique
     // après un redémarrage reste « de ce téléphone ».
     @SerialName("own_decisions") val ownDecisions: List<String> = emptyList(),
+    // Réponses en cours de saisie, par session et questionnaire.
+    @SerialName("question_drafts") val questionDrafts: Map<String, QuestionDraft> = emptyMap(),
 )
 
 @Serializable
@@ -50,6 +52,7 @@ data class StoredSettings(
     @SerialName("notify_turn_ended") val notifyTurnEnded: Boolean = true,
     @SerialName("notify_file_received") val notifyFileReceived: Boolean = false,
     @SerialName("notify_turn_failed") val notifyTurnFailed: Boolean = true,
+    @SerialName("notify_questions") val notifyQuestions: Boolean = true,
     @SerialName("lock_screen") val lockScreen: String = LockScreenContent.REDUCED.name,
     @SerialName("auto_download_limit") val autoDownloadLimit: Long = 10_000_000L,
     @SerialName("muted_sessions") val mutedSessions: Set<String> = emptySet(),
@@ -62,7 +65,7 @@ data class StoredSettings(
 ) {
     fun toSettings() = Settings(
         theme = ThemeChoice.entries.firstOrNull { it.name == theme } ?: ThemeChoice.DARK,
-        notifications = NotificationSettings(notifyApprovals, notifyTurnEnded, notifyFileReceived, notifyTurnFailed),
+        notifications = NotificationSettings(notifyApprovals, notifyTurnEnded, notifyFileReceived, notifyTurnFailed, notifyQuestions),
         lockScreen = LockScreenContent.entries.firstOrNull { it.name == lockScreen } ?: LockScreenContent.REDUCED,
         autoDownloadLimit = autoDownloadLimit,
         mutedSessions = mutedSessions.mapNotNull(::refOf).toSet(),
@@ -81,6 +84,7 @@ data class StoredSettings(
             notifyTurnEnded = s.notifications.turnEnded,
             notifyFileReceived = s.notifications.fileReceived,
             notifyTurnFailed = s.notifications.turnFailed,
+            notifyQuestions = s.notifications.questions,
             lockScreen = s.lockScreen.name,
             autoDownloadLimit = s.autoDownloadLimit,
             mutedSessions = s.mutedSessions.map(::key).toSet(),
@@ -97,6 +101,8 @@ data class StoredSettings(
 // Clé d'une session : identifiants de la machine et de la session, séparés
 // par un caractère qu'aucun des deux ne contient.
 private const val SEP = '\n'
+
+private const val MAX_QUESTION_DRAFTS = 20
 
 fun key(ref: SessionRef) = ref.machineId + SEP + ref.sessionId
 
@@ -134,6 +140,19 @@ class AppStore(private val store: DataStore<AppData>) {
         store.updateData { d -> d.copy(drafts = if (text.isEmpty()) d.drafts - key(ref) else d.drafts + (key(ref) to text)) }
     }
 
+    fun questionDraft(ref: SessionRef, id: String): Flow<QuestionDraft> =
+        store.data.map { it.questionDrafts[key(ref) + SEP + id] ?: QuestionDraft() }.distinctUntilChanged()
+
+    // Un brouillon vide est retiré ; seuls les derniers sont gardés, un
+    // questionnaire clos sans être rouvert laisse le sien.
+    suspend fun saveQuestionDraft(ref: SessionRef, id: String, draft: QuestionDraft?) {
+        val k = key(ref) + SEP + id
+        store.updateData { d ->
+            val rest = d.questionDrafts - k
+            d.copy(questionDrafts = if (draft == null || draft.isEmpty) rest else (rest + (k to draft)).entries.toList().takeLast(MAX_QUESTION_DRAFTS).associate { it.toPair() })
+        }
+    }
+
     suspend fun update(transform: (AppData) -> AppData) {
         store.updateData(transform)
     }
@@ -151,6 +170,7 @@ class AppStore(private val store: DataStore<AppData>) {
         store.updateData { d ->
             d.copy(
                 drafts = d.drafts.filterKeys { refOf(it)?.machineId != machineId },
+                questionDrafts = d.questionDrafts.filterKeys { refOf(it)?.machineId != machineId },
                 mutedMachines = d.mutedMachines - machineId,
                 settings = d.settings.copy(mutedSessions = d.settings.mutedSessions.filterTo(HashSet()) { refOf(it)?.machineId != machineId }),
             )
@@ -158,7 +178,7 @@ class AppStore(private val store: DataStore<AppData>) {
     }
 
     suspend fun clearDrafts() {
-        store.updateData { it.copy(drafts = emptyMap()) }
+        store.updateData { it.copy(drafts = emptyMap(), questionDrafts = emptyMap()) }
     }
 
     companion object {

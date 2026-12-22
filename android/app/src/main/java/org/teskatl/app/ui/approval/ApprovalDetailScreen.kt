@@ -70,6 +70,7 @@ private fun Timeline.approval(id: String): ApprovalRequest? = pendingApproval?.t
 @Composable
 fun ApprovalDetailRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, approvalId: String) {
     val vm = viewModel(key = "approval/$approvalId") { TimelineViewModel(repo, ref) { it.approval(approvalId) != null } }
+    org.teskatl.app.ui.conversation.VisibleSession(repo, ref)
     val timeline by vm.timeline.collectAsStateWithLifecycle()
     val session by vm.session.collectAsStateWithLifecycle()
     val machine by vm.machine.collectAsStateWithLifecycle()

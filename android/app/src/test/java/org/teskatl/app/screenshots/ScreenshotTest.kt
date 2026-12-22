@@ -1,34 +1,56 @@
 package org.teskatl.app.screenshots
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.Duration
-import org.junit.Assert.assertEquals
 import kotlinx.coroutines.flow.first
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.teskatl.app.data.AnswerDraft
 import org.teskatl.app.data.Demo
+import org.teskatl.app.data.QuestionDraft
 import org.teskatl.app.model.ApprovalReplyResult
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
-import org.teskatl.app.model.Decider
-import org.teskatl.app.model.Failure
-import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.Capability
 import org.teskatl.app.model.ConnectionState
+import org.teskatl.app.model.Decider
+import org.teskatl.app.model.DeviceIdentity
+import org.teskatl.app.model.Failure
+import org.teskatl.app.model.FailureCode
+import org.teskatl.app.model.LocalPrompt
+import org.teskatl.app.model.MessageRole
+import org.teskatl.app.model.MessageStatus
 import org.teskatl.app.model.NetworkState
+import org.teskatl.app.model.Origin
 import org.teskatl.app.model.PairingStep
+import org.teskatl.app.model.PromptKind
+import org.teskatl.app.model.Question
+import org.teskatl.app.model.QuestionAnswer
+import org.teskatl.app.model.QuestionOption
+import org.teskatl.app.model.QuestionOutcome
+import org.teskatl.app.model.QuestionResolution
+import org.teskatl.app.model.Questionnaire
+import org.teskatl.app.model.Session
+import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionState
+import org.teskatl.app.model.Settings
+import org.teskatl.app.model.StorageUsage
+import org.teskatl.app.model.Task
+import org.teskatl.app.model.TaskStatus
 import org.teskatl.app.model.ThemeChoice
 import org.teskatl.app.model.Transfer
 import org.teskatl.app.model.TransferDirection
@@ -44,21 +66,23 @@ import org.teskatl.app.screenshots.Shots.capture
 import org.teskatl.app.screenshots.Shots.conversation
 import org.teskatl.app.screenshots.Shots.now
 import org.teskatl.app.ui.Screen
+import org.teskatl.app.ui.approval.ApprovalDetailScreen
 import org.teskatl.app.ui.conversation.ConversationActions
 import org.teskatl.app.ui.conversation.ConversationScreen
+import org.teskatl.app.ui.conversation.Link
 import org.teskatl.app.ui.conversation.UiMessage
-import org.teskatl.app.ui.approval.ApprovalDetailScreen
 import org.teskatl.app.ui.machines.NoMachineScreen
 import org.teskatl.app.ui.pairing.CameraPlaceholder
 import org.teskatl.app.ui.pairing.PairingScreen
 import org.teskatl.app.ui.pairing.PairingStage
+import org.teskatl.app.ui.questions.QuestionsActions
+import org.teskatl.app.ui.questions.QuestionsScreen
+import org.teskatl.app.ui.questions.QuestionsUiState
+import org.teskatl.app.ui.questions.Sending
 import org.teskatl.app.ui.settings.MachineSettingsScreen
 import org.teskatl.app.ui.settings.MachineSettingsUiState
 import org.teskatl.app.ui.settings.SettingsScreen
 import org.teskatl.app.ui.settings.SettingsUiState
-import org.teskatl.app.model.DeviceIdentity
-import org.teskatl.app.model.Settings
-import org.teskatl.app.model.StorageUsage
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -288,6 +312,137 @@ class ScreenshotTest {
         rule.waitUntil(5_000) { !wrap() }
         rule.runOnIdle { nav.push(Screen.ToolDetail(ATLAS, "call_7Qm2")) }
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Couper les lignes longues").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    // --- Questions, tâches, dialogue du terminal ------------------------------
+
+    private val asked = Questionnaire(
+        "q1",
+        listOf(
+            Question(
+                "Quelle base de données faut-il retenir pour l'historique local ? Le choix engage le format des sauvegardes.", "Base",
+                options = listOf(
+                    QuestionOption("SQLite", "Un seul fichier, des requêtes SQL, une dépendance native à compiler pour chaque plateforme.", preview = true),
+                    QuestionOption("bbolt", "Un seul fichier, clé et valeur, écrit en Go sans dépendance native."),
+                ),
+                freeText = true,
+            ),
+            Question(
+                "Que faut-il livrer avec cette version ?", "Livraison", multiple = true,
+                options = listOf(QuestionOption("Tests"), QuestionOption("Documentation", "Guide et schéma."), QuestionOption("Outil de migration des anciens journaux")),
+                freeText = true,
+            ),
+        ),
+    )
+    private val tasks = listOf(
+        Task("1", "Lire le code du stockage", TaskStatus.COMPLETED), Task("2", "Choisir la base", TaskStatus.IN_PROGRESS, "compare SQLite et bbolt"),
+        Task("3", "Écrire la migration", TaskStatus.PENDING, dependsOn = listOf("2")), Task("4", "Mettre à jour la documentation", TaskStatus.PENDING),
+    )
+    private fun asking(change: (Session) -> Session = { it }) = toolsThenAnswer(LongTools.BEFORE_ANSWER).let { s ->
+        s.copy(session = change(s.session!!.copy(state = SessionState.RUNNING, capabilities = s.session!!.capabilities + Capability.QUESTIONS)))
+    }
+
+    private fun answering(
+        draft: QuestionDraft = QuestionDraft(), sending: Sending = Sending.Idle, link: Link = Link.OK, closed: Boolean = false, q: Questionnaire = asked,
+    ) = QuestionsUiState(true, q, asking().session, asking().machine, link, closed, draft, sending)
+
+    private val partial = QuestionDraft(mapOf(0 to AnswerDraft(setOf(1), note = "Vu avec l'équipe.")))
+    private val full = partial.with(1) { AnswerDraft(setOf(0, 2), true, "Un guide de reprise") }
+
+    private fun questions(name: String, state: QuestionsUiState) = capture(rule, name) { QuestionsScreen(state, QuestionsActions()) }
+
+    @Test
+    fun conversationQuestion() = conv("conversation_question", asking { it.copy(questions = listOf(asked), tasks = tasks) })
+
+    @Test
+    fun conversationTasks() {
+        conv("conversation_tasks", asking { it.copy(tasks = tasks) })
+        rule.onNodeWithText("Tâches 1/4", substring = true).performClick()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("src/test/screenshots/conversation_tasks.png")
+    }
+
+    @Test
+    fun conversationLocalPrompt() =
+        conv("conversation_local_prompt", asking { it.copy(localPrompt = LocalPrompt(PromptKind.CONFIRM, "Écraser le fichier de configuration ?")) })
+
+    // Question répondue et message d'extension dans le fil.
+    @Test
+    fun conversationAnswered() {
+        val b = org.teskatl.app.conversation.TimelineBuilder()
+        LongTools.events(now.minusSeconds(3600)).take(LongTools.BEFORE_ANSWER).forEach(b::apply)
+        var n = LongTools.BEFORE_ANSWER.toLong()
+        val done = QuestionResolution(
+            QuestionOutcome.ANSWERED, listOf(QuestionAnswer(0, listOf(1), note = "Vu avec l'équipe."), QuestionAnswer(1, listOf(0, 2), "Un guide de reprise")),
+            decider = Decider.Device("Pixel", thisDevice = true),
+        )
+        b.apply(SessionEvent.QuestionClosed(++n, now, asked.copy(resolution = done)))
+        b.apply(SessionEvent.MessageStarted(++n, now, "x", "t", MessageRole.AGENT, Origin.Extension("revue-auto")))
+        b.apply(SessionEvent.MessageEnded(++n, now, "x", MessageStatus.COMPLETE, "Revue lancée sur **3 fichiers**, résultat dans quelques minutes."))
+        b.apply(SessionEvent.MessageStarted(++n, now, "y", "t", MessageRole.AGENT, Origin.Agent))
+        b.apply(SessionEvent.MessageEnded(++n, now, "y", MessageStatus.COMPLETE, "Je pars sur bbolt."))
+        conv("conversation_answered", asking().copy(timeline = b.build(emptyList(), emptyList())))
+        rule.onNodeWithText("Répondu depuis ce téléphone", substring = true).assertExists()
+    }
+
+    @Test
+    fun questionsEmpty() {
+        questions("questions_empty", answering())
+        rule.onNodeWithText("Il manque 2 réponses : Base, Livraison").assertExists()
+    }
+
+    @Test
+    fun questionsPartial() = questions("questions_partial", answering(partial))
+
+    @Test
+    fun questionsReady() = questions("questions_ready", answering(full))
+
+    @Test
+    fun questionsOffline() = questions("questions_offline", answering(partial, link = Link.OFFLINE))
+
+    @Test
+    fun questionsClosed() = questions(
+        "questions_closed",
+        answering(
+            partial, closed = true,
+            q = asked.copy(resolution = QuestionResolution(QuestionOutcome.ANSWERED, listOf(QuestionAnswer(0, listOf(0)), QuestionAnswer(1, listOf(1))), decider = Decider.LocalUi)),
+        ),
+    )
+
+    @Test
+    fun questionsUnsure() = questions("questions_unsure", answering(full, Sending.Unsure(asking = false)))
+
+    // Longue question à choix multiple, petit écran, grande police.
+    @Test
+    @Config(qualifiers = "fr-w320dp-h568dp-xhdpi", fontScale = 1.6f)
+    fun questionsSmallLargeFont() {
+        questions("questions_small_large_font", answering(QuestionDraft(mapOf(0 to AnswerDraft(setOf(1)))), q = asked.copy(questions = asked.questions.reversed())))
+        rule.onNodeWithText("Envoyer la réponse").assertIsDisplayed()
+        rule.onNodeWithText("Ne pas répondre").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun sessionsWaiting() = capture(rule, "sessions_waiting") {
+        val list = Shots.world.sessions.filter { it.machineId == Demo.STATION }.mapIndexed { i, s ->
+            when (i) {
+                1 -> s.copy(state = SessionState.RUNNING, questions = listOf(asked))
+                2 -> s.copy(state = SessionState.RUNNING, localPrompt = LocalPrompt(PromptKind.CONFIRM, "Écraser le fichier de configuration ?"))
+                else -> s
+            }
+        }
+        val (active, ended) = org.teskatl.app.ui.sessions.sortSessions(list)
+        org.teskatl.app.ui.sessions.SessionsScreen(
+            org.teskatl.app.ui.sessions.SessionsUiState(asking().machine, active, ended, loaded = true), {}, {}, {}, {},
+        )
+    }
+
+    @Test
+    fun settingsAbout() {
+        app(rule, "settings_about", Screen.Machines, Screen.Settings)
+        rule.onNodeWithText("https://github.com/Bornholm/teskatl").performScrollTo()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("src/test/screenshots/settings_about.png")
+        rule.onNodeWithText("AGPL-3.0-or-later").assertExists()
     }
 
     @Test

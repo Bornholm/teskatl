@@ -9,9 +9,11 @@ import org.teskatl.app.model.MessageRole
 import org.teskatl.app.model.MessageStatus
 import org.teskatl.app.model.Origin
 import org.teskatl.app.model.OutgoingCommand
+import org.teskatl.app.model.Questionnaire
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionLink
 import org.teskatl.app.model.SessionState
+import org.teskatl.app.model.Task
 import org.teskatl.app.model.ToolCall
 import org.teskatl.app.model.ToolStatus
 import org.teskatl.app.model.Transfer
@@ -37,6 +39,9 @@ sealed interface TimelineItem {
         val text: String,
         val status: MessageStatus,
         val at: Instant,
+        // Extension qui a mis le message dans la conversation ; null pour
+        // une réponse du modèle.
+        val extension: String? = null,
     ) : TimelineItem
 
     data class Tool(override val key: String, val call: ToolCall, val approval: ApprovalRequest?) : TimelineItem
@@ -44,6 +49,10 @@ sealed interface TimelineItem {
     // Demande d'approbation résolue dont l'appel est inconnu, avec sa
     // décision et son origine ; sinon la décision est sur l'appel.
     data class ApprovalDecided(override val key: String, val request: ApprovalRequest) : TimelineItem
+
+    // Questions de l'agent ; ouvertes tant que [questionnaire] n'a pas de
+    // résolution. [at] : date de la réponse, sinon de la demande.
+    data class Asked(override val key: String, val questionnaire: Questionnaire, val at: Instant) : TimelineItem
 
     data class File(override val key: String, val transfer: Transfer) : TimelineItem
 
@@ -82,6 +91,8 @@ data class Timeline(
     val currentTurn: String?,
     val pendingApproval: ApprovalRequest?,
     val lastEventAt: Instant?,
+    // Dernière liste de tâches du journal chargé ; null s'il n'en a pas.
+    val tasks: List<Task>? = null,
 )
 
 // TimelineBuilder intègre les événements d'une session, dans l'ordre des
@@ -121,6 +132,7 @@ class TimelineBuilder {
 
         data class ToolRef(val id: String) : Entry
         data class Approval(val id: String) : Entry
+        data class QuestionRef(val id: String) : Entry
         data class FileRef(val id: String) : Entry
         data class Plain(val item: TimelineItem) : Entry
     }
@@ -131,6 +143,8 @@ class TimelineBuilder {
     private val approvals = mutableMapOf<String, ApprovalRequest>()
     private val approvalByTool = mutableMapOf<String, String>()
     private val files = mutableMapOf<String, Transfer>()
+    private val questions = mutableMapOf<String, TimelineItem.Asked>()
+    private var tasks: List<Task>? = null
     private val turnStarts = mutableMapOf<String, Instant>()
 
     var lastSeq = 0L
@@ -215,6 +229,9 @@ class TimelineBuilder {
                     }
                 }
             }
+            is SessionEvent.QuestionAsked -> ask(e.questionnaire, e.at)
+            is SessionEvent.QuestionClosed -> ask(e.questionnaire, e.at)
+            is SessionEvent.TasksUpdated -> tasks = e.tasks
             is SessionEvent.FileOffered -> {
                 if (!files.containsKey(e.transfer.id)) entries += Entry.FileRef(e.transfer.id)
                 files[e.transfer.id] = e.transfer
@@ -238,6 +255,15 @@ class TimelineBuilder {
         }
     }
 
+    // L'événement de clôture porte le questionnaire entier : il suffit, même
+    // si la demande est plus ancienne que la page.
+    private fun ask(q: Questionnaire, at: Instant) {
+        val known = questions[q.id]
+        if (known?.questionnaire?.resolution != null) return
+        if (known == null) entries += Entry.QuestionRef(q.id)
+        questions[q.id] = TimelineItem.Asked("question-${q.id}", q, at)
+    }
+
     private fun closeGap(at: Instant) {
         val i = openGap ?: return
         openGap = null
@@ -256,24 +282,28 @@ class TimelineBuilder {
         val transferById = transfers.associateBy { it.id }
         val transferByFile = transfers.filter { it.fileId != null }.associateBy { it.fileId }
         val seenCommands = mutableSetOf<String>()
+        // Appels montrés par leurs questions. Un échec garde sa ligne.
+        val asking = questions.values.mapNotNull { it.questionnaire.toolCallId }.toSet()
         val items = ArrayList<TimelineItem>(entries.size + commands.size)
         for (e in entries) {
             // Un message d'agent fini sans texte (il n'a fait qu'appeler un
             // outil) n'a rien à montrer.
             if (e is Entry.Msg && e.role != MessageRole.USER && e.status == MessageStatus.COMPLETE && e.full().isBlank()) continue
+            if (e is Entry.ToolRef && e.id in asking && tools.getValue(e.id).status.let { it != ToolStatus.FAILED && it != ToolStatus.REFUSED }) continue
             items += when (e) {
                 is Entry.Msg -> if (e.role == MessageRole.USER) {
                     val cmd = e.commandId?.let { byCommand[it] }
                     if (cmd != null) seenCommands += cmd.id
                     TimelineItem.UserMessage("msg-${e.id}", e.full(), e.attachments, e.origin, e.at.takeIf { _ -> e.dated }, cmd)
                 } else {
-                    TimelineItem.AgentMessage("msg-${e.id}", e.full(), e.status, e.at)
+                    TimelineItem.AgentMessage("msg-${e.id}", e.full(), e.status, e.at, (e.origin as? Origin.Extension)?.name)
                 }
                 is Entry.ToolRef -> {
                     val call = tools.getValue(e.id)
                     TimelineItem.Tool("tool-${e.id}", call, approvalByTool[e.id]?.let { approvals[it] })
                 }
                 is Entry.Approval -> TimelineItem.ApprovalDecided("approval-${e.id}", approvals.getValue(e.id))
+                is Entry.QuestionRef -> questions.getValue(e.id)
                 is Entry.FileRef -> {
                     val offered = files.getValue(e.id)
                     val current = transferById[e.id] ?: offered.fileId?.let { transferByFile[it] }
@@ -291,6 +321,6 @@ class TimelineBuilder {
                 )
             }
         val pending = approvals.values.filter { it.state == ApprovalState.PENDING }.maxByOrNull { it.requestedAt }
-        return Timeline(items, lastSeq, currentTurn, pending, lastEventAt)
+        return Timeline(items, lastSeq, currentTurn, pending, lastEventAt, tasks)
     }
 }

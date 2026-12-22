@@ -20,8 +20,10 @@ import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.ApprovalDecision
 import org.teskatl.app.model.ApprovalReplyResult
 import org.teskatl.app.model.ApprovalRequest
+import org.teskatl.app.model.LocalPrompt
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.MessageRole
+import org.teskatl.app.model.Origin
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
@@ -33,7 +35,7 @@ import org.teskatl.app.model.TurnEndReason
 // type et par session pour les autres), son contenu, et la demande qu'elle
 // porte pour une approbation.
 // [quiet] : déjà vue par l'utilisateur, la notification n'alerte pas.
-data class Posted(val key: String, val content: NotificationContent, val approval: ApprovalRequest? = null, val quiet: Boolean = false)
+data class Posted(val key: String, val content: NotificationContent, val approval: ApprovalRequest? = null, val quiet: Boolean = false, val questionId: String? = null)
 
 // Ce que le système affiche. AndroidNotifications l'implémente ; les tests
 // le simulent.
@@ -47,6 +49,15 @@ interface NotificationSink {
 }
 
 private const val APPROVAL_PREFIX = "approval:"
+
+// Attentes d'une session, hors demandes d'approbation.
+private const val WAIT_PREFIX = "wait:"
+
+fun questionKey(ref: SessionRef, id: String) = "${WAIT_PREFIX}question:${ref.machineId}:${ref.sessionId}:$id"
+
+// Un dialogue n'a pas d'identifiant : sa date d'ouverture distingue le
+// suivant.
+fun promptKey(ref: SessionRef, p: LocalPrompt) = "${WAIT_PREFIX}prompt:${ref.machineId}:${ref.sessionId}:${p.openedAt?.toEpochMilli() ?: 0}"
 
 fun approvalKey(machineId: String, approvalId: String) = "$APPROVAL_PREFIX$machineId:$approvalId"
 
@@ -111,6 +122,7 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
 
     fun start(): Job = scope.launch {
         launch { approvals() }
+        launch { waits() }
         launch { events() }
         launch { repo.visibleSession.filterNotNull().collect(::cancelSession) }
     }
@@ -135,7 +147,7 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
                         ref == visible -> seen += key
                     }
                 }
-                for (key in (shown.keys.filter { it.startsWith(APPROVAL_PREFIX) } + seen + decided).toSet() - keys) {
+                for (key in (shown.keys + seen + decided).filter { it.startsWith(APPROVAL_PREFIX) }.toSet() - keys) {
                     seen -= key
                     // Tranchée depuis la notification : le résultat reste,
                     // Android l'efface à son échéance, et la clé n'est plus
@@ -143,6 +155,37 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
                     if (decided.remove(key)) shown.remove(key) else cancel(key)
                 }
             }
+    }
+
+    // Questions et dialogues en attente, d'après la liste des sessions : même
+    // règle que les demandes d'approbation. Retirés quand quelqu'un a répondu.
+    private suspend fun waits() {
+        combine(context.filterNotNull(), repo.visibleSession) { c, v -> c to v }.collect { (ctx, visible) ->
+            val current = mutableSetOf<String>()
+            for (session in ctx.sessions.values) {
+                val machine = ctx.machines.firstOrNull { it.id == session.machineId } ?: continue
+                fun wait(key: String, kind: NotificationKind, detail: String?, questionId: String?) {
+                    current += key
+                    if (shown.containsKey(key)) return
+                    val s = ctx.settings
+                    val n = eventNotification(kind, machine, session, detail?.let(::short), s.notifications, s.lockScreen, session.ref in s.mutedSessions, visible)
+                    when {
+                        n != null -> post(Posted(key, n, quiet = key in seen, questionId = questionId))
+                        session.ref == visible -> seen += key
+                    }
+                }
+                if (session.awaitsAnswer) for (q in session.questions) {
+                    wait(questionKey(session.ref, q.id), NotificationKind.QUESTION, q.questions.joinToString("\n") { it.text }, q.id)
+                }
+                session.localPrompt?.takeIf { session.awaitsTerminal }?.let { p ->
+                    wait(promptKey(session.ref, p), NotificationKind.LOCAL_PROMPT, p.title, null)
+                }
+            }
+            for (key in (shown.keys + seen).filter { it.startsWith(WAIT_PREFIX) }.toSet() - current) {
+                seen -= key
+                if (shown.containsKey(key)) cancel(key)
+            }
+        }
     }
 
     private suspend fun events() {
@@ -165,7 +208,7 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
         }
         if (!fresh) return
         when (e) {
-            is SessionEvent.MessageStarted -> if (e.role == MessageRole.AGENT) lastText[ref] = e.messageId to e.text
+            is SessionEvent.MessageStarted -> if (e.role == MessageRole.AGENT && e.origin !is Origin.Extension) lastText[ref] = e.messageId to e.text
             is SessionEvent.MessageDelta -> lastText.computeIfPresent(ref) { _, (id, t) -> if (id == e.messageId) id to (t + e.text).take(DETAIL_MAX * 4) else id to t }
             is SessionEvent.MessageEnded -> if (e.text != null) lastText.computeIfPresent(ref) { _, (id, t) -> if (id == e.messageId) id to e.text else id to t }
             is SessionEvent.TurnEnded -> when (e.reason) {
@@ -179,12 +222,14 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
         }
     }
 
+    private fun short(s: String): String? = s.trim().ifEmpty { null }?.let { if (it.length > DETAIL_MAX) it.take(DETAIL_MAX - 1) + "…" else it }
+
     private fun notify(kind: NotificationKind, ref: SessionRef, detail: String?) {
         val ctx = context.value ?: return
         val machine = ctx.machines.firstOrNull { it.id == ref.machineId } ?: return
         val session = ctx.sessions[ref] ?: return
         val s = ctx.settings
-        val text = detail?.trim()?.takeIf { it.isNotEmpty() }?.let { if (it.length > DETAIL_MAX) it.take(DETAIL_MAX - 1) + "…" else it }
+        val text = detail?.let(::short)
         eventNotification(kind, machine, session, text, s.notifications, s.lockScreen, ref in s.mutedSessions, repo.visibleSession.value)
             ?.let { post(Posted(eventKey(kind, ref), it)) }
     }
@@ -217,7 +262,7 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
     // quand il la quitte.
     private fun cancelSession(ref: SessionRef) {
         shown.values.filter { it.content.ref == ref }.forEach {
-            if (it.approval != null) seen += it.key
+            if (it.approval != null || it.key.startsWith(WAIT_PREFIX)) seen += it.key
             cancel(it.key)
         }
     }

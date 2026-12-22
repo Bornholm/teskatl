@@ -62,7 +62,8 @@ enum class Capability(val wire: String) {
     HISTORY("history"),
     TOOL_DETAILS("tool_details"),
     LOCAL_UI("local_ui"),
-    SESSION_LINKS("session_links");
+    SESSION_LINKS("session_links"),
+    QUESTIONS("questions");
 
     companion object {
         // Lit une liste de capacités du contrat, en ignorant les inconnues.
@@ -100,7 +101,17 @@ data class Session(
     val lastSeq: Long = 0,
     // Données propres à l'agent, ignorables (F20-10).
     val extra: Map<String, String> = emptyMap(),
+    // Questions de l'agent sans réponse, des plus anciennes aux plus récentes.
+    val questions: List<Questionnaire> = emptyList(),
+    // Liste de tâches de l'agent ; null s'il n'en tient pas.
+    val tasks: List<Task>? = null,
+    // Dialogue ouvert dans le terminal, auquel ce téléphone ne peut répondre.
+    val localPrompt: LocalPrompt? = null,
 ) {
+    // L'agent attend quelqu'un : une question, ou un dialogue du terminal.
+    val awaitsAnswer get() = isActive && questions.isNotEmpty()
+    val awaitsTerminal get() = isActive && localPrompt != null && localPrompt.kind != PromptKind.OTHER
+
     val ref get() = SessionRef(machineId, id)
 
     // Nom court affiché : dernier élément du répertoire de travail.
@@ -114,6 +125,64 @@ data class Session(
     val isActive get() = state != SessionState.ENDED
 }
 
+// --- Questions, tâches, dialogue du terminal ---------------------------------
+
+// Questions posées ensemble par l'agent : une réponse complète, et une
+// seule, les clôt.
+data class Questionnaire(
+    val id: String,
+    val questions: List<Question>,
+    val turnId: String? = null,
+    // Appel d'outil qui pose les questions.
+    val toolCallId: String? = null,
+    val askedAt: Instant? = null,
+    val resolution: QuestionResolution? = null,
+)
+
+data class Question(
+    val text: String,
+    // Étiquette courte.
+    val header: String? = null,
+    val multiple: Boolean = false,
+    val options: List<QuestionOption> = emptyList(),
+    val freeText: Boolean = false,
+)
+
+// [preview] : le terminal montre un aperçu que le téléphone ne reçoit pas.
+data class QuestionOption(val label: String, val description: String? = null, val preview: Boolean = false)
+
+// Réponse à la question de rang [question] ; [options] sont des rangs.
+data class QuestionAnswer(val question: Int, val options: List<Int> = emptyList(), val text: String? = null, val note: String? = null)
+
+enum class QuestionOutcome { ANSWERED, DECLINED, CLOSED }
+
+data class QuestionResolution(
+    val outcome: QuestionOutcome,
+    val answers: List<QuestionAnswer> = emptyList(),
+    val note: String? = null,
+    val decider: Decider? = null,
+)
+
+// Issue d'une réponse envoyée par ce téléphone.
+sealed interface QuestionReplyResult {
+    data object Applied : QuestionReplyResult
+    // Une autre réponse l'a précédée.
+    data object Rejected : QuestionReplyResult
+    data class Failed(val reason: Failure) : QuestionReplyResult {
+        // La réponse est partie, et rien ne dit si l'agent l'a prise.
+        val unknown get() = (reason as? Failure.Known)?.kind.let { it == FailureCode.RESULT_UNKNOWN || it == FailureCode.NOT_CONFIRMED || it == FailureCode.COMMAND_TIMEOUT }
+    }
+}
+
+enum class TaskStatus { PENDING, IN_PROGRESS, COMPLETED }
+
+data class Task(val id: String, val title: String, val status: TaskStatus, val activity: String? = null, val dependsOn: List<String> = emptyList())
+
+enum class PromptKind { CONFIRM, SELECT, INPUT, OTHER }
+
+// [PromptKind.OTHER] : un écran dont on ne sait pas s'il attend une réponse.
+data class LocalPrompt(val kind: PromptKind, val title: String? = null, val openedAt: Instant? = null)
+
 // --- Événements (13.4, 14.4) ----------------------------------------------
 
 // Origine d'un événement ou d'un message utilisateur.
@@ -121,6 +190,8 @@ sealed interface Origin {
     data object Agent : Origin
     data object LocalUi : Origin
     data object Daemon : Origin
+    // Une extension de l'agent : le modèle n'a pas écrit le message.
+    data class Extension(val name: String) : Origin
     // Un client Teskatl ; thisDevice vaut vrai pour ce téléphone.
     data class Device(val name: String, val thisDevice: Boolean) : Origin
 }
@@ -216,6 +287,14 @@ sealed interface SessionEvent {
         val exitCode: Int? = null,
         override val dated: Boolean = true,
     ) : SessionEvent
+
+    data class QuestionAsked(override val seq: Long, override val at: Instant, val questionnaire: Questionnaire) : SessionEvent
+
+    // [questionnaire] porte sa résolution.
+    data class QuestionClosed(override val seq: Long, override val at: Instant, val questionnaire: Questionnaire) : SessionEvent
+
+    // Liste entière ; vide, elle est effacée.
+    data class TasksUpdated(override val seq: Long, override val at: Instant, val tasks: List<Task>) : SessionEvent
 
     data class ApprovalRequested(override val seq: Long, override val at: Instant, val request: ApprovalRequest) : SessionEvent
 
@@ -348,6 +427,8 @@ enum class FailureCode(val wire: String) {
     UNAUTHORIZED("unauthorized"),
     // La demande d'approbation est déjà tranchée.
     APPROVAL_RESOLVED("approval_resolved"),
+    UNKNOWN_QUESTION("unknown_question"),
+    QUESTION_CLOSED("question_closed"),
     // La purge du journal de la machine a rattrapé une relecture.
     CURSOR_EXPIRED("cursor_expired"),
     // La machine a déjà un appairage en cours avec un autre appareil.
@@ -525,6 +606,8 @@ data class NotificationSettings(
     val turnEnded: Boolean = true,
     val fileReceived: Boolean = false,
     val turnFailed: Boolean = true,
+    // Questions de l'agent et dialogues du terminal.
+    val questions: Boolean = true,
 )
 
 data class Settings(

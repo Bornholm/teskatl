@@ -19,18 +19,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import java.io.File
-import java.util.UUID
 import java.time.Instant
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.data.deleteCopy
 import org.teskatl.app.data.outgoingDir
@@ -43,6 +43,7 @@ import org.teskatl.app.ui.files.FilesRoute
 import org.teskatl.app.ui.machines.AccessDeniedRoute
 import org.teskatl.app.ui.machines.MachinesRoute
 import org.teskatl.app.ui.pairing.PairingRoute
+import org.teskatl.app.ui.questions.QuestionsRoute
 import org.teskatl.app.ui.queue.QueueRoute
 import org.teskatl.app.ui.sessions.SessionsRoute
 import org.teskatl.app.ui.settings.MachineSettingsRoute
@@ -54,6 +55,7 @@ import org.teskatl.app.ui.theme.Teskatl
 //
 //   Machines ──► Sessions ──► Conversation ──► Détail d'un appel d'outil
 //      │             │              ├────────► Approbation
+//      │             │              ├────────► Questions de l'agent
 //      │             │              └────────► Fichiers de la session
 //      ├──► Appairage
 //      └──► Réglages ──► File d'envoi, Réglages d'une machine
@@ -66,6 +68,7 @@ sealed interface Screen {
     data class Conversation(val ref: SessionRef, val attachments: List<AttachmentSource> = emptyList()) : Screen
     data class ToolDetail(val ref: SessionRef, val callId: String) : Screen
     data class Approval(val ref: SessionRef, val approvalId: String) : Screen
+    data class Questions(val ref: SessionRef, val id: String) : Screen
     data class Files(val ref: SessionRef) : Screen
     data object Queue : Screen
     data object Settings : Screen
@@ -262,6 +265,7 @@ internal class ScreenCodec(private val outgoing: File? = null) {
         is Screen.Conversation -> listOf("conversation") + ref(s.ref) + sources(s.attachments)
         is Screen.ToolDetail -> listOf("tool") + ref(s.ref) + s.callId
         is Screen.Approval -> listOf("approval") + ref(s.ref) + s.approvalId
+        is Screen.Questions -> listOf("questions") + ref(s.ref) + s.id
         is Screen.Files -> listOf("files") + ref(s.ref)
         Screen.Queue -> listOf("queue")
         Screen.Settings -> listOf("settings")
@@ -279,6 +283,7 @@ internal class ScreenCodec(private val outgoing: File? = null) {
             "conversation" -> Screen.Conversation(ref(f), readSources(f.drop(2)))
             "tool" -> Screen.ToolDetail(ref(f), f[2])
             "approval" -> Screen.Approval(ref(f), f[2])
+            "questions" -> Screen.Questions(ref(f), f[2])
             "files" -> Screen.Files(ref(f))
             "queue" -> Screen.Queue
             "settings" -> Screen.Settings
@@ -345,6 +350,7 @@ private fun Route(screen: Screen, repo: TeskatlRepository, nav: Navigator) {
         is Screen.Conversation -> ConversationRoute(repo, nav, screen.ref, screen.attachments)
         is Screen.ToolDetail -> ToolDetailRoute(repo, nav, screen.ref, screen.callId)
         is Screen.Approval -> ApprovalDetailRoute(repo, nav, screen.ref, screen.approvalId)
+        is Screen.Questions -> QuestionsRoute(repo, nav, screen.ref, screen.id)
         is Screen.Files -> FilesRoute(repo, nav, screen.ref)
         Screen.Queue -> QueueRoute(repo, nav)
         Screen.Settings -> SettingsRoute(repo, nav)

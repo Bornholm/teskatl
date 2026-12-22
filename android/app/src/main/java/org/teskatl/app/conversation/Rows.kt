@@ -37,7 +37,9 @@ sealed interface TimelineRow {
 // l'intérieur d'un tour.
 enum class Space { NONE, ITEM, TURN }
 
-private fun TimelineItem.byAgent() = this is TimelineItem.AgentMessage || this is TimelineItem.Tool ||
+// Un message d'extension n'est pas de l'agent : il a son propre nom, et ce qui
+// le suit reprend celui de l'agent.
+private fun TimelineItem.byAgent() = (this is TimelineItem.AgentMessage && extension == null) || this is TimelineItem.Asked || this is TimelineItem.Tool ||
     this is TimelineItem.ApprovalDecided || this is TimelineItem.File
 
 // Construit les lignes. [expanded] porte les identifiants d'appels des

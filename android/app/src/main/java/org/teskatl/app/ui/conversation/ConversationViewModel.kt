@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.teskatl.app.conversation.Timeline
+import org.teskatl.app.conversation.TimelineItem
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.ApprovalDecision
 import org.teskatl.app.model.ApprovalReplyResult
@@ -37,9 +38,11 @@ import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.NetworkState
 import org.teskatl.app.model.OutgoingCommand
+import org.teskatl.app.model.Questionnaire
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.SessionState
+import org.teskatl.app.model.Task
 import org.teskatl.app.model.Transfer
 import org.teskatl.app.model.TransferState
 import org.teskatl.app.ui.ImportOutcome
@@ -72,6 +75,17 @@ data class ComposerModel(
     val noTurnInstruction: Boolean,
 )
 
+// État du lien vers une session.
+fun sessionLink(session: Session, machine: Machine?, network: NetworkState): Link = when {
+    machine?.connection == ConnectionState.ACCESS_DENIED -> Link.DENIED
+    session.state == SessionState.ENDED -> Link.ENDED
+    network == NetworkState.OFFLINE -> Link.OFFLINE
+    machine?.connection == ConnectionState.RECONNECTING -> Link.RECONNECTING
+    machine == null || machine.connection == ConnectionState.UNREACHABLE -> Link.UNREACHABLE
+    session.state == SessionState.UNAVAILABLE -> Link.UNAVAILABLE
+    else -> Link.OK
+}
+
 fun composerModel(
     session: Session,
     machine: Machine?,
@@ -83,15 +97,7 @@ fun composerModel(
     // Le dépôt prend en charge l'envoi de fichiers.
     filesSupported: Boolean = true,
 ): ComposerModel {
-    val link = when {
-        machine?.connection == ConnectionState.ACCESS_DENIED -> Link.DENIED
-        session.state == SessionState.ENDED -> Link.ENDED
-        network == NetworkState.OFFLINE -> Link.OFFLINE
-        machine?.connection == ConnectionState.RECONNECTING -> Link.RECONNECTING
-        machine == null || machine.connection == ConnectionState.UNREACHABLE -> Link.UNREACHABLE
-        session.state == SessionState.UNAVAILABLE -> Link.UNAVAILABLE
-        else -> Link.OK
-    }
+    val link = sessionLink(session, machine, network)
     val readOnly = link == Link.ENDED || link == Link.DENIED
     val turnActive = session.state == SessionState.RUNNING || session.state == SessionState.AWAITING_APPROVAL || timeline.currentTurn != null
     val approvalPending = timeline.pendingApproval != null && session.can(Capability.APPROVALS)
@@ -170,6 +176,18 @@ data class ConversationUiState(
     // Événements plus anciens que le début du fil.
     val older: Older = Older.NONE,
 ) {
+    // Questions qui attendent, d'après la machine, moins celles que le
+    // journal, plus à jour que la liste, dit closes.
+    val waiting: List<Questionnaire>
+        get() {
+            val s = session?.takeIf { it.awaitsAnswer } ?: return emptyList()
+            val closed = timeline.items.mapNotNull { i -> (i as? TimelineItem.Asked)?.questionnaire?.takeIf { it.resolution != null }?.id }.toSet()
+            return s.questions.filterNot { it.id in closed }
+        }
+
+    // Tâches : le journal suivi en direct, sinon la liste des sessions.
+    val tasks: List<Task> get() = (timeline.tasks ?: session?.tasks).orEmpty()
+
     val composer: ComposerModel?
         get() = session?.let { composerModel(it, machine, network, timeline, text, chosenMode, attachments, filesSupported) }
 }

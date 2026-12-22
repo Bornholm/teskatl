@@ -21,6 +21,8 @@ import org.teskatl.app.model.NetworkState
 import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.PairingInput
 import org.teskatl.app.model.PairingProgress
+import org.teskatl.app.model.QuestionAnswer
+import org.teskatl.app.model.QuestionReplyResult
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
@@ -202,12 +204,27 @@ interface TeskatlRepository {
      */
     suspend fun replyApproval(machineId: String, approvalId: String, decision: ApprovalDecision): ApprovalReplyResult
 
+    /**
+     * Répond au questionnaire [id], en entier, ou refuse d'y répondre
+     * ([answers] null). Jamais mis en file ni renvoyé : après une issue
+     * inconnue, [refreshSession] dit s'il attend encore.
+     */
+    suspend fun answerQuestions(ref: SessionRef, id: String, answers: List<QuestionAnswer>?, note: String?): QuestionReplyResult
+
+    /** Relève l'état d'une session auprès de sa machine ; faux si elle ne répond pas. */
+    suspend fun refreshSession(ref: SessionRef): Boolean
+
     // --- Brouillons (F08-13) -----------------------------------------------
 
     /** Brouillon d'une session, conservé sur le téléphone. */
     fun draft(ref: SessionRef): Flow<String>
 
     suspend fun saveDraft(ref: SessionRef, text: String)
+
+    /** Réponse en cours de saisie à un questionnaire ; null l'efface. */
+    fun questionDraft(ref: SessionRef, id: String): Flow<QuestionDraft>
+
+    suspend fun saveQuestionDraft(ref: SessionRef, id: String, draft: QuestionDraft?)
 
     // --- Fichiers (F-14, F-15) ---------------------------------------------
 

@@ -42,6 +42,7 @@ import kotlinx.serialization.builtins.serializer
 import org.teskatl.app.data.core.CoreApi
 import org.teskatl.app.data.core.CoreException
 import org.teskatl.app.data.core.CoreListener
+import org.teskatl.app.data.core.WireAnswer
 import org.teskatl.app.data.core.WireApprovalResult
 import org.teskatl.app.data.core.WireCommand
 import org.teskatl.app.data.core.WireFailure
@@ -51,6 +52,8 @@ import org.teskatl.app.data.core.WireJson
 import org.teskatl.app.data.core.WireMachine
 import org.teskatl.app.data.core.WirePairResult
 import org.teskatl.app.data.core.WirePendingApproval
+import org.teskatl.app.data.core.WireQuestionAnswer
+import org.teskatl.app.data.core.WireQuestionResult
 import org.teskatl.app.data.core.WireRecord
 import org.teskatl.app.data.core.WireSession
 import org.teskatl.app.data.core.WireStatus
@@ -93,6 +96,8 @@ import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.PairingInput
 import org.teskatl.app.model.PairingProgress
 import org.teskatl.app.model.PairingStep
+import org.teskatl.app.model.QuestionAnswer
+import org.teskatl.app.model.QuestionReplyResult
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
@@ -830,6 +835,22 @@ class GoTeskatlRepository(
         return r
     }
 
+    override suspend fun answerQuestions(ref: SessionRef, id: String, answers: List<QuestionAnswer>?, note: String?): QuestionReplyResult {
+        val body = WireQuestionAnswer(
+            answers.orEmpty().map { WireAnswer(it.question, it.options, it.text, it.note) }, note?.takeIf { it.isNotBlank() }, decline = answers == null,
+        )
+        val command = newDecision()
+        return call {
+            decode(it.answerQuestions(ref.machineId, ref.sessionId, id, WireJson.encodeToString(WireQuestionAnswer.serializer(), body), command), WireQuestionResult.serializer())
+        }.fold({ it.toResult() }, { QuestionReplyResult.Failed(failureOf(it)) })
+    }
+
+    override suspend fun refreshSession(ref: SessionRef): Boolean =
+        call {
+            it.refreshSessions(ref.machineId)
+            it.sessions(ref.machineId)
+        }.onSuccess { onSessions(ref.machineId, it) }.onFailure { warn("relève", it) }.isSuccess
+
     private fun newDecision() = UUID.randomUUID().toString().also { id ->
         ownDecisions += id
         scope.launch { store.update { d -> d.copy(ownDecisions = (d.ownDecisions + id).takeLast(MAX_OWN_DECISIONS)) } }
@@ -840,6 +861,10 @@ class GoTeskatlRepository(
     override fun draft(ref: SessionRef): Flow<String> = store.draft(ref)
 
     override suspend fun saveDraft(ref: SessionRef, text: String) = store.saveDraft(ref, text)
+
+    override fun questionDraft(ref: SessionRef, id: String): Flow<QuestionDraft> = store.questionDraft(ref, id)
+
+    override suspend fun saveQuestionDraft(ref: SessionRef, id: String, draft: QuestionDraft?) = store.saveQuestionDraft(ref, id, draft)
 
     // --- Fichiers ---------------------------------------------------------------------------
 

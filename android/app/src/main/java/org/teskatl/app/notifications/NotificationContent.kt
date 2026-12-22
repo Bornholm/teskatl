@@ -10,7 +10,7 @@ import org.teskatl.app.model.SessionRef
 
 // Contenu d'une notification, décidé sans Android pour être testé. Le
 // service d'arrière-plan, à venir, le traduira en NotificationCompat.
-enum class NotificationKind { APPROVAL, TURN_ENDED, TURN_FAILED, FILE_RECEIVED }
+enum class NotificationKind { APPROVAL, QUESTION, LOCAL_PROMPT, TURN_ENDED, TURN_FAILED, FILE_RECEIVED }
 
 enum class NotificationAction { ACCEPT, REFUSE, OPEN }
 
@@ -58,7 +58,8 @@ fun approvalNotification(
     )
 }
 
-// Notification d'un fin de tour, d'un échec ou d'un fichier reçu. La
+// Notification d'une question de l'agent, d'un dialogue du terminal, d'une fin
+// de tour, d'un échec ou d'un fichier reçu. Aucune ne porte de réponse. La
 // session affichée à l'écran n'en produit pas (F16-06).
 fun eventNotification(
     kind: NotificationKind,
@@ -75,6 +76,7 @@ fun eventNotification(
         NotificationKind.TURN_FAILED -> settings.turnFailed
         NotificationKind.FILE_RECEIVED -> settings.fileReceived
         NotificationKind.APPROVAL -> settings.approvals
+        NotificationKind.QUESTION, NotificationKind.LOCAL_PROMPT -> settings.questions
     }
     if (!enabled || muted || !machine.notificationsEnabled || visible == session.ref) return null
     return NotificationContent(

@@ -8,6 +8,7 @@ import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.Failure
 import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.NetworkState
+import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionState
 
 // Texte d'un motif d'échec, dans la langue de l'interface. Un code inconnu
@@ -37,6 +38,8 @@ fun failureRes(code: FailureCode): Int = when (code) {
         FailureCode.FILE_TOO_LARGE -> R.string.failure_file_too_large
         FailureCode.UNAUTHORIZED -> R.string.failure_unauthorized
         FailureCode.APPROVAL_RESOLVED -> R.string.failure_approval_resolved
+        FailureCode.UNKNOWN_QUESTION -> R.string.failure_unknown_question
+        FailureCode.QUESTION_CLOSED -> R.string.failure_question_closed
         FailureCode.CURSOR_EXPIRED -> R.string.failure_cursor_expired
         FailureCode.PAIRING_BUSY -> R.string.failure_pairing_busy
         FailureCode.RESULT_UNKNOWN -> R.string.failure_result_unknown
@@ -55,7 +58,16 @@ fun failureRes(code: FailureCode): Int = when (code) {
 
 // Puce d'état d'une session : icône et libellé, jamais la couleur seule.
 @Composable
-fun sessionStateChip(state: SessionState) = when (state) {
+fun sessionStateChip(session: Session) = when {
+    // Une demande d'approbation prime : elle se règle d'ici.
+    session.state == SessionState.AWAITING_APPROVAL -> sessionStateChip(session.state)
+    session.awaitsAnswer -> StatusChip(stringResource(R.string.state_question), TkIcons.Help, ChipTone.ATTENTION)
+    session.awaitsTerminal -> StatusChip(stringResource(R.string.state_terminal), TkIcons.Lock, ChipTone.ATTENTION)
+    else -> sessionStateChip(session.state)
+}
+
+@Composable
+private fun sessionStateChip(state: SessionState) = when (state) {
     SessionState.IDLE -> StatusChip(stringResource(R.string.state_idle), TkIcons.Dots, ChipTone.OUTLINE)
     SessionState.RUNNING -> StatusChip(stringResource(R.string.state_running), TkIcons.Spinner, ChipTone.PRIMARY)
     SessionState.AWAITING_APPROVAL -> StatusChip(stringResource(R.string.state_approval), TkIcons.Warning, ChipTone.ATTENTION)

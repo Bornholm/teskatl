@@ -118,7 +118,87 @@ data class WireSession(
     @SerialName("first_seq") val firstSeq: Long = 0,
     @SerialName("last_seq") val lastSeq: Long = 0,
     @SerialName("approvals") val approvals: List<WireApproval> = emptyList(),
+    @SerialName("local_prompt") val localPrompt: WireLocalPrompt? = null,
+    @SerialName("questions") val questions: List<WireQuestionnaire> = emptyList(),
+    @SerialName("tasks") val tasks: WireTaskList? = null,
     @SerialName("extra") val extra: JsonElement? = null,
+)
+
+@Serializable
+data class WireLocalPrompt(
+    @SerialName("kind") val kind: String = "",
+    @SerialName("title") val title: String? = null,
+    @SerialName("opened_at") val openedAt: String? = null,
+)
+
+@Serializable
+data class WireQuestionOption(
+    @SerialName("label") val label: String = "",
+    @SerialName("description") val description: String? = null,
+    @SerialName("preview") val preview: Boolean = false,
+)
+
+@Serializable
+data class WireQuestion(
+    @SerialName("header") val header: String? = null,
+    @SerialName("text") val text: String = "",
+    @SerialName("multiple") val multiple: Boolean = false,
+    @SerialName("options") val options: List<WireQuestionOption> = emptyList(),
+    @SerialName("free_text") val freeText: Boolean = false,
+)
+
+@Serializable
+data class WireAnswer(
+    @SerialName("question") val question: Int = 0,
+    @SerialName("options") val options: List<Int> = emptyList(),
+    @SerialName("text") val text: String? = null,
+    @SerialName("note") val note: String? = null,
+)
+
+@Serializable
+data class WireQuestionResolution(
+    @SerialName("outcome") val outcome: String = "",
+    @SerialName("answers") val answers: List<WireAnswer> = emptyList(),
+    @SerialName("note") val note: String? = null,
+    @SerialName("decided_by") val decidedBy: WireDecider = WireDecider(),
+)
+
+@Serializable
+data class WireQuestionnaire(
+    @SerialName("id") val id: String = "",
+    @SerialName("turn_id") val turnId: String? = null,
+    @SerialName("tool_call_id") val toolCallId: String? = null,
+    @SerialName("questions") val questions: List<WireQuestion> = emptyList(),
+    @SerialName("asked_at") val askedAt: String? = null,
+    @SerialName("resolution") val resolution: WireQuestionResolution? = null,
+)
+
+// Réponse d'answerQuestions (`question_answer` du schéma).
+@Serializable
+data class WireQuestionAnswer(
+    @SerialName("answers") val answers: List<WireAnswer> = emptyList(),
+    @SerialName("note") val note: String? = null,
+    @SerialName("decline") val decline: Boolean = false,
+)
+
+@Serializable
+data class WireQuestionResult(
+    @SerialName("outcome") val outcome: String = "",
+    @SerialName("failure") val failure: WireFailure? = null,
+)
+
+@Serializable
+data class WireTask(
+    @SerialName("id") val id: String = "",
+    @SerialName("title") val title: String = "",
+    @SerialName("status") val status: String = "",
+    @SerialName("activity") val activity: String? = null,
+    @SerialName("depends_on") val dependsOn: List<String> = emptyList(),
+)
+
+@Serializable
+data class WireTaskList(
+    @SerialName("items") val items: List<WireTask> = emptyList(),
 )
 
 // Fichier décrit dans un événement ou un bloc de contenu (proto.FileInfo).
@@ -150,6 +230,7 @@ data class WireOrigin(
     @SerialName("kind") val kind: String = "",
     @SerialName("command_id") val commandId: String? = null,
     @SerialName("client") val client: String? = null,
+    @SerialName("name") val name: String? = null,
 )
 
 // Événement du modèle commun (proto.Event) : seuls les champs utiles à son
@@ -178,6 +259,8 @@ data class WireEvent(
     @SerialName("at") val at: String? = null,
     @SerialName("origin") val origin: WireOrigin? = null,
     @SerialName("file") val file: WireFileInfo? = null,
+    @SerialName("questionnaire") val questionnaire: WireQuestionnaire? = null,
+    @SerialName("tasks") val tasks: WireTaskList? = null,
 )
 
 @Serializable

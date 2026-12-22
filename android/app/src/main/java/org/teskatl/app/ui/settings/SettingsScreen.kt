@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -33,15 +34,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -117,6 +118,9 @@ data class BackgroundInfo(
 // Seuils proposés pour le téléchargement automatique (F15-08).
 val AUTO_DOWNLOAD_LIMITS = listOf(0L, 1_000_000L, 10_000_000L, 25_000_000L, 100_000_000L)
 
+private const val LICENSE = "AGPL-3.0-or-later"
+private const val SOURCE_URL = "https://github.com/Bornholm/teskatl"
+
 @Composable
 fun SettingsRoute(repo: TeskatlRepository, nav: Navigator) {
     val vm = viewModel { SettingsViewModel(repo) }
@@ -171,6 +175,10 @@ fun SettingsScreen(
             SettingRow(
                 null, stringResource(R.string.notif_approvals), stringResource(R.string.notif_approvals_help),
                 toggle = s.notifications.approvals to { v -> notif { it.copy(approvals = v) } },
+            )
+            SettingRow(
+                null, stringResource(R.string.notif_questions), stringResource(R.string.notif_questions_help),
+                toggle = s.notifications.questions to { v -> notif { it.copy(questions = v) } },
             )
             SettingRow(null, stringResource(R.string.notif_turn_ended), toggle = s.notifications.turnEnded to { v -> notif { it.copy(turnEnded = v) } })
             SettingRow(null, stringResource(R.string.notif_file), toggle = s.notifications.fileReceived to { v -> notif { it.copy(fileReceived = v) } })
@@ -254,6 +262,16 @@ fun SettingsScreen(
             SettingRow(TkIcons.Help, stringResource(R.string.version)) {
                 Text(identity.appVersion, style = Teskatl.type.body, color = c.onSurfaceVariant)
             }
+            SettingRow(TkIcons.File, stringResource(R.string.license), stringResource(R.string.license_help)) {
+                Text(LICENSE, style = Teskatl.type.body, color = c.onSurfaceVariant)
+            }
+            // Accès au code source, que l'AGPL demande de donner.
+            val uri = LocalUriHandler.current
+            val context = LocalContext.current
+            SettingRow(
+                TkIcons.Code, stringResource(R.string.source_code), SOURCE_URL, subtitleMono = true,
+                onClick = { runCatching { uri.openUri(SOURCE_URL) }.onFailure { clipboard.setText(AnnotatedString(SOURCE_URL)); android.widget.Toast.makeText(context, R.string.source_copied, android.widget.Toast.LENGTH_LONG).show() } },
+            )
         }
     }
     when (dialog) {

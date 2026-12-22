@@ -36,10 +36,33 @@ class WireTest {
     private fun read(name: String): String =
         requireNotNull(javaClass.classLoader!!.getResource("facade/$name")) { name }.readText()
 
+    // Questions, tâches et dialogue du terminal d'une session.
+    @Test
+    fun sessionCarriesQuestionsTasksAndLocalPrompt() {
+        val wire = WireJson.decodeFromString(WireSession.serializer(), read("session_questions.json"))
+        val s = wire.toSession()
+        assertTrue(s.awaitsAnswer)
+        assertTrue(s.can(org.teskatl.app.model.Capability.QUESTIONS))
+        val q = s.questions.single()
+        assertEquals("call-2", q.toolCallId)
+        assertEquals(listOf(false, true), q.questions.map { it.multiple })
+        assertEquals("un fichier", q.questions[0].options[0].description)
+        assertEquals(listOf(org.teskatl.app.model.TaskStatus.COMPLETED, org.teskatl.app.model.TaskStatus.IN_PROGRESS), s.tasks!!.map { it.status })
+        assertEquals("Refonte", s.title)
+        // Sans ces champs, rien ne change ; une liste vide n'est pas une absence.
+        val plain = wire.copy(questions = emptyList(), tasks = null).toSession()
+        assertFalse(plain.awaitsAnswer)
+        assertNull(plain.tasks)
+        assertEquals(emptyList<Any>(), wire.copy(tasks = WireTaskList()).toSession().tasks)
+        // Un écran quelconque n'est pas une attente ; un dialogue, oui.
+        assertFalse(plain.copy(localPrompt = WireLocalPrompt("nouveau").let { wire.copy(localPrompt = it).toSession().localPrompt }).awaitsTerminal)
+        assertTrue(wire.copy(localPrompt = WireLocalPrompt("confirm", "Continuer ?")).toSession().awaitsTerminal)
+    }
+
     @Test
     fun everyExampleDecodes() {
         val all = javaClass.classLoader!!.getResource("facade")!!.let { java.io.File(it.toURI()).list()!!.sorted() }
-        assertEquals(26, all.size)
+        assertEquals(30, all.size)
         val decoders: Map<String, (String) -> Any> = mapOf(
             "approval_applied.json" to { s -> WireJson.decodeFromString(WireApprovalResult.serializer(), s) },
             "approval_rejected.json" to { s -> WireJson.decodeFromString(WireApprovalResult.serializer(), s) },
@@ -54,6 +77,10 @@ class WireTest {
             "transfer_verified.json" to { s -> WireJson.decodeFromString(WireTransfer.serializer(), s) },
             "event_gap.json" to { s -> WireJson.decodeFromString(WireRecord.serializer(), s) },
             "event_message.json" to { s -> WireJson.decodeFromString(WireRecord.serializer(), s) },
+            "question_answer.json" to { s -> WireJson.decodeFromString(WireQuestionAnswer.serializer(), s) },
+            "question_applied.json" to { s -> WireJson.decodeFromString(WireQuestionResult.serializer(), s) },
+            "question_rejected.json" to { s -> WireJson.decodeFromString(WireQuestionResult.serializer(), s) },
+            "session_questions.json" to { s -> WireJson.decodeFromString(WireSession.serializer(), s) },
             "failure.json" to { s -> WireJson.decodeFromString(WireFailure.serializer(), s) },
             "history_page.json" to { s -> WireJson.decodeFromString(WireHistoryPage.serializer(), s) },
             "interrupt_refused.json" to { s -> WireJson.decodeFromString(WireInterruptResult.serializer(), s) },

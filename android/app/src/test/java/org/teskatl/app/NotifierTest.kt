@@ -30,12 +30,16 @@ import org.teskatl.app.model.ApprovalState
 import org.teskatl.app.model.Capability
 import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.Decider
+import org.teskatl.app.model.LocalPrompt
 import org.teskatl.app.model.LockScreenContent
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.MessageRole
 import org.teskatl.app.model.MessageStatus
 import org.teskatl.app.model.NotificationSettings
 import org.teskatl.app.model.Origin
+import org.teskatl.app.model.PromptKind
+import org.teskatl.app.model.Question
+import org.teskatl.app.model.Questionnaire
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
@@ -52,6 +56,7 @@ import org.teskatl.app.notifications.Notifier
 import org.teskatl.app.notifications.Posted
 import org.teskatl.app.notifications.approvalKey
 import org.teskatl.app.notifications.eventKey
+import org.teskatl.app.notifications.questionKey
 import org.teskatl.app.notifications.watchedSessions
 
 // Quand le service tourne, quand notifier, avec quelles actions (F-16).
@@ -267,6 +272,63 @@ class NotifierTest {
         runCurrent()
         assertEquals(6, sink.posted.size)
         assertTrue(sink.posted.takeLast(3).all { it.quiet })
+    }
+
+    // Une question ou un dialogue du terminal : une notification chacun,
+    // retirée quand quelqu'un a répondu, sans action de réponse, et dont le
+    // contenu suit le réglage de l'écran verrouillé.
+    @Test
+    fun questionsAndTerminalDialogsAreNotified() = runTest {
+        val (repo, sink, _) = setup()
+        val q = Questionnaire("q1", listOf(Question("Quelle base ?", freeText = true)))
+        val asking = session.copy(questions = listOf(q))
+        repo.sessionList.value = listOf(asking)
+        runCurrent()
+        repo.sessionList.value = listOf(asking.copy(lastSeq = 11))
+        runCurrent()
+        val n = sink.posted.single()
+        assertEquals(questionKey(ref, "q1"), n.key)
+        assertEquals("q1", n.questionId)
+        assertEquals("Quelle base ?", n.content.publicDetail)
+        assertEquals(listOf(NotificationAction.OPEN), n.content.actions)
+        repo.sessionList.value = listOf(session)
+        runCurrent()
+        assertEquals(listOf(n.key), sink.cancelled)
+
+        // Contenu réduit, puis masqué.
+        for ((level, destination) in listOf(LockScreenContent.REDUCED to true, LockScreenContent.HIDDEN to false)) {
+            repo.settingsState.value = repo.settingsState.value.copy(lockScreen = level)
+            repo.sessionList.value = listOf(session.copy(questions = listOf(q.copy(id = level.name))))
+            runCurrent()
+            assertEquals(null, sink.posted.last().content.publicDetail)
+            assertEquals(destination, sink.posted.last().content.publicDestination)
+        }
+
+        // Dialogue du terminal ; un écran quelconque n'attend personne.
+        val before = sink.posted.size
+        repo.sessionList.value = listOf(session.copy(localPrompt = LocalPrompt(PromptKind.OTHER, "Aide", t0)))
+        runCurrent()
+        assertEquals(before, sink.posted.size)
+        repo.sessionList.value = listOf(session.copy(localPrompt = LocalPrompt(PromptKind.CONFIRM, "Continuer ?", t0)))
+        runCurrent()
+        assertEquals(NotificationKind.LOCAL_PROMPT, sink.posted.last().content.kind)
+        repo.sessionList.value = listOf(session.copy(localPrompt = LocalPrompt(PromptKind.CONFIRM, "Continuer ?", t0.plusSeconds(5))))
+        runCurrent()
+        assertEquals(before + 2, sink.posted.size)
+
+        // Réglage coupé ; question vue à l'écran, puis quittée : sans alerte.
+        val notif = repo.settingsState.value.notifications
+        repo.settingsState.value = repo.settingsState.value.copy(notifications = notif.copy(questions = false))
+        repo.sessionList.value = listOf(asking)
+        runCurrent()
+        assertEquals(before + 2, sink.posted.size)
+        repo.setVisibleSession(ref)
+        repo.settingsState.value = repo.settingsState.value.copy(notifications = notif)
+        runCurrent()
+        repo.setVisibleSession(null)
+        runCurrent()
+        assertTrue(sink.posted.last().quiet)
+        assertEquals("q1", sink.posted.last().questionId)
     }
 
     @Test

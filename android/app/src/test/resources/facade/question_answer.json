@@ -1,0 +1,20 @@
+{
+  "answers": [
+    {
+      "question": 0,
+      "options": [
+        1
+      ]
+    },
+    {
+      "question": 1,
+      "options": [
+        0,
+        2
+      ],
+      "text": "et la CI",
+      "note": "sans urgence"
+    }
+  ],
+  "note": "merci"
+}

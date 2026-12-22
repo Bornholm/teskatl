@@ -1,0 +1,90 @@
+{
+  "machine_id": "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+  "id": "s-7f3a",
+  "agent": {
+    "name": "test-agent",
+    "version": "1.2.0"
+  },
+  "capabilities": [
+    "streaming",
+    "steer",
+    "follow_up",
+    "cancel",
+    "approvals",
+    "questions"
+  ],
+  "cwd": "/home/dev/projet",
+  "agent_session_id": "a-19",
+  "model": "modele-x",
+  "title": "Refonte",
+  "state": "running",
+  "turn_id": "t-3",
+  "started_at": "2026-12-21T09:30:00Z",
+  "last_activity": "2026-12-21T09:31:30Z",
+  "first_seq": 1,
+  "last_seq": 42,
+  "questions": [
+    {
+      "id": "q-51c0",
+      "turn_id": "t-3",
+      "tool_call_id": "call-2",
+      "questions": [
+        {
+          "header": "Base",
+          "text": "Quelle base ?",
+          "options": [
+            {
+              "label": "SQLite",
+              "description": "un fichier"
+            },
+            {
+              "label": "bbolt"
+            }
+          ],
+          "free_text": true
+        },
+        {
+          "header": "Options",
+          "text": "Quoi d'autre ?",
+          "multiple": true,
+          "options": [
+            {
+              "label": "Tests"
+            },
+            {
+              "label": "Docs"
+            },
+            {
+              "label": "CI"
+            }
+          ],
+          "free_text": true
+        }
+      ],
+      "asked_at": "2026-12-21T09:30:00Z"
+    }
+  ],
+  "tasks": {
+    "items": [
+      {
+        "id": "1",
+        "title": "Lire le code",
+        "status": "completed"
+      },
+      {
+        "id": "2",
+        "title": "Écrire les tests",
+        "status": "in_progress",
+        "activity": "écrit les tests",
+        "depends_on": [
+          "1"
+        ]
+      }
+    ]
+  },
+  "extra": {
+    "test-agent": {
+      "thinking": "high"
+    }
+  }
+}

@@ -210,7 +210,7 @@ private fun SessionChoice(s: Session, selected: Boolean, onClick: () -> Unit) {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AgentChip(agentDisplay(s.agent))
-                sessionStateChip(s.state)
+                sessionStateChip(s)
             }
         }
     }

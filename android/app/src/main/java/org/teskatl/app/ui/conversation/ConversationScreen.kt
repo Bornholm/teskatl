@@ -63,7 +63,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.io.File
@@ -138,19 +137,14 @@ class ConversationActions(
     val copied: () -> Unit = {},
     val dismiss: () -> Unit = {},
     val loadOlder: () -> Unit = {},
+    val questions: (String) -> Unit = {},
 )
 
 @Composable
 fun ConversationRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, attachments: List<AttachmentSource>) {
     val vm = viewModel(key = "${ref.machineId}/${ref.sessionId}") { ConversationViewModel(repo, ref, attachments) }
     val state by vm.state.collectAsStateWithLifecycle()
-    // Session vue à l'écran tant que la conversation est au premier plan :
-    // elle n'est pas notifiée (F16-09). Écran éteint ou application en
-    // arrière-plan, elle l'est de nouveau.
-    LifecycleResumeEffect(repo, ref) {
-        repo.setVisibleSession(ref)
-        onPauseOrDispose { if (repo.visibleSession.value == ref) repo.setVisibleSession(null) }
-    }
+    VisibleSession(repo, ref)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by repo.settings.collectAsStateWithLifecycle(null)
@@ -195,6 +189,7 @@ fun ConversationRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, 
             copied = { vm.show(UiMessage.Copied) },
             dismiss = vm::dismissMessage,
             loadOlder = vm::loadOlder,
+            questions = { nav.push(Screen.Questions(ref, it)) },
         ),
     )
 }
@@ -215,6 +210,7 @@ fun ConversationScreen(state: ConversationUiState, autoLimit: Long, actions: Con
             )
             else -> Unit
         }
+        if (!composer.readOnly) TaskStrip(state.tasks)
         (state.follow as? FollowStatus.Stopped)?.let { FollowBanner(it, actions.retryFollow) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             TimelineList(state, composer, agent, autoLimit, actions)
@@ -224,6 +220,12 @@ fun ConversationScreen(state: ConversationUiState, autoLimit: Long, actions: Con
         val approval = state.timeline.pendingApproval
         if (approval != null && composer.approvalPending) {
             ApprovalBanner(approval, state.deciding, actions)
+        }
+        val waiting = state.waiting
+        if (waiting.isNotEmpty()) {
+            QuestionBanner(waiting, composer.link == Link.OK && session.can(Capability.QUESTIONS)) { actions.questions(it.id) }
+        } else if (session.isActive) {
+            session.localPrompt?.let { LocalPromptBanner(it) }
         }
         if (composer.link == Link.UNAVAILABLE) UnavailableStrip()
         if (composer.readOnly) {
@@ -272,7 +274,7 @@ private fun ConversationHeader(state: ConversationUiState, machineName: String, 
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             org.teskatl.app.ui.AgentChip(agent)
-            sessionStateChip(session.state)
+            sessionStateChip(session)
             state.machine?.let { connectionChip(it.connection, state.network) }
         }
     }
@@ -491,6 +493,7 @@ private fun TimelineRowView(
         is TimelineRow.Single -> when (val item = row.item) {
             is TimelineItem.UserMessage -> UserMessageView(item, offline, actions.editFailed, actions.retry, actions.deleteCommand)
             is TimelineItem.AgentMessage -> AgentMessageView(item, actions.copied)
+            is TimelineItem.Asked -> AskedCard(item) { actions.questions(item.questionnaire.id) }
             is TimelineItem.Tool -> tool(item)
             is TimelineItem.ApprovalDecided -> ApprovalDecidedCard(item.request)
             is TimelineItem.File -> FileEntry(

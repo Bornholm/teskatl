@@ -26,6 +26,17 @@ import org.teskatl.app.model.Origin
 import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.PairingProgress
 import org.teskatl.app.model.PairingStep
+import org.teskatl.app.model.LocalPrompt
+import org.teskatl.app.model.PromptKind
+import org.teskatl.app.model.Question
+import org.teskatl.app.model.QuestionAnswer
+import org.teskatl.app.model.QuestionOption
+import org.teskatl.app.model.QuestionOutcome
+import org.teskatl.app.model.QuestionReplyResult
+import org.teskatl.app.model.QuestionResolution
+import org.teskatl.app.model.Questionnaire
+import org.teskatl.app.model.Task
+import org.teskatl.app.model.TaskStatus
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionLink
@@ -120,7 +131,58 @@ fun WireSession.toSession(machine: String = machineId): Session = Session(
     firstSeq = firstSeq,
     lastSeq = lastSeq,
     extra = extraOf(extra),
+    questions = questions.filter { it.id.isNotBlank() && it.questions.isNotEmpty() }.map { it.toQuestionnaire() },
+    tasks = tasks?.toTasks(),
+    localPrompt = localPrompt?.let { p ->
+        val kind = when (p.kind) {
+            "confirm" -> PromptKind.CONFIRM
+            "select" -> PromptKind.SELECT
+            "input" -> PromptKind.INPUT
+            else -> PromptKind.OTHER
+        }
+        LocalPrompt(kind, p.title?.takeIf { it.isNotBlank() }, instantOf(p.openedAt))
+    },
 )
+
+fun WireQuestionnaire.toQuestionnaire(mine: (String) -> Boolean = { false }): Questionnaire = Questionnaire(
+    id = id,
+    questions = questions.map { q ->
+        Question(
+            q.text, q.header?.takeIf { it.isNotBlank() }, q.multiple,
+            q.options.map { QuestionOption(it.label, it.description?.takeIf { d -> d.isNotBlank() }, it.preview) }, q.freeText,
+        )
+    },
+    turnId = turnId,
+    toolCallId = toolCallId?.takeIf { it.isNotBlank() },
+    askedAt = instantOf(askedAt),
+    resolution = resolution?.let { r ->
+        QuestionResolution(
+            when (r.outcome) {
+                "answered" -> QuestionOutcome.ANSWERED
+                "declined" -> QuestionOutcome.DECLINED
+                else -> QuestionOutcome.CLOSED
+            },
+            r.answers.map { QuestionAnswer(it.question, it.options, it.text?.takeIf { t -> t.isNotBlank() }, it.note?.takeIf { t -> t.isNotBlank() }) },
+            r.note?.takeIf { it.isNotBlank() },
+            r.decidedBy.takeIf { it.kind.isNotBlank() }?.toDecider(mine),
+        )
+    },
+)
+
+fun WireTaskList.toTasks(): List<Task> = items.map { t ->
+    val status = when (t.status) {
+        "completed" -> TaskStatus.COMPLETED
+        "in_progress" -> TaskStatus.IN_PROGRESS
+        else -> TaskStatus.PENDING
+    }
+    Task(t.id, t.title, status, t.activity?.takeIf { it.isNotBlank() }, t.dependsOn)
+}
+
+fun WireQuestionResult.toResult(): QuestionReplyResult = when (outcome) {
+    "applied" -> QuestionReplyResult.Applied
+    "rejected" -> QuestionReplyResult.Rejected
+    else -> QuestionReplyResult.Failed(failure?.toFailure() ?: Failure.of("internal"))
+}
 
 private fun textOf(content: List<WireContent>): String =
     content.filter { it.type == "text" }.joinToString("") { it.text.orEmpty() }
@@ -222,6 +284,7 @@ private fun WireOrigin?.toOrigin(role: MessageRole, mine: (String) -> Boolean): 
     "local_ui" -> Origin.LocalUi
     "daemon" -> Origin.Daemon
     "agent" -> Origin.Agent
+    "extension" -> Origin.Extension(name.orEmpty())
     else -> if (role == MessageRole.USER) Origin.LocalUi else Origin.Agent
 }
 
@@ -311,6 +374,13 @@ fun WireRecord.toEvent(mine: (String) -> Boolean = { false }, cwd: String? = nul
                 ),
             )
         } ?: unknown
+        "question_asked" -> e.questionnaire?.takeIf { it.id.isNotBlank() }?.let {
+            SessionEvent.QuestionAsked(seq, at, it.copy(resolution = null).toQuestionnaire())
+        } ?: unknown
+        "question_closed" -> e.questionnaire?.takeIf { it.id.isNotBlank() }?.let {
+            SessionEvent.QuestionClosed(seq, at, it.toQuestionnaire(mine))
+        } ?: unknown
+        "tasks_updated" -> SessionEvent.TasksUpdated(seq, at, e.tasks?.toTasks().orEmpty())
         "file_received" -> e.file?.let { SessionEvent.FileReceivedByAgent(seq, at, it.id, it.name) } ?: unknown
         else -> unknown
     }

@@ -30,6 +30,7 @@ import org.teskatl.app.ui.failureRes
 // Canaux distincts, réglables séparément dans Android (F16-10).
 object Channels {
     const val APPROVALS = "approvals"
+    const val QUESTIONS = "questions"
     const val TURN_ENDED = "turn_ended"
     const val TURN_FAILED = "turn_failed"
     const val FILES = "files"
@@ -39,6 +40,7 @@ object Channels {
 
     fun of(kind: NotificationKind) = when (kind) {
         NotificationKind.APPROVAL -> APPROVALS
+        NotificationKind.QUESTION, NotificationKind.LOCAL_PROMPT -> QUESTIONS
         NotificationKind.TURN_ENDED -> TURN_ENDED
         NotificationKind.TURN_FAILED -> TURN_FAILED
         NotificationKind.FILE_RECEIVED -> FILES
@@ -51,6 +53,7 @@ object Channels {
         nm.createNotificationChannels(
             listOf(
                 channel(APPROVALS, R.string.channel_approvals, NotificationManager.IMPORTANCE_HIGH),
+                channel(QUESTIONS, R.string.channel_questions, NotificationManager.IMPORTANCE_HIGH),
                 channel(TURN_ENDED, R.string.channel_turn_ended, NotificationManager.IMPORTANCE_DEFAULT),
                 channel(TURN_FAILED, R.string.channel_turn_failed, NotificationManager.IMPORTANCE_DEFAULT),
                 channel(FILES, R.string.channel_files, NotificationManager.IMPORTANCE_DEFAULT),
@@ -118,6 +121,8 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
         val label = context.getString(
             when (c.kind) {
                 NotificationKind.APPROVAL -> R.string.notif_kind_approval
+                NotificationKind.QUESTION -> R.string.notif_kind_question
+                NotificationKind.LOCAL_PROMPT -> R.string.notif_kind_prompt
                 NotificationKind.TURN_ENDED -> R.string.notif_kind_turn_ended
                 NotificationKind.TURN_FAILED -> R.string.notif_kind_turn_failed
                 NotificationKind.FILE_RECEIVED -> R.string.notif_kind_file
@@ -131,7 +136,7 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
     private fun build(n: Posted, actions: List<NotificationAction>, text: String, timeout: Long?, silent: Boolean = false, result: Boolean = false): Notification {
         val c = n.content
         val title = context.getString(R.string.notif_destination, c.machineName, c.sessionName)
-        val open = openIntent(context, c.ref, n.approval?.id, n.key)
+        val open = openIntent(context, c.ref, n.approval?.id, n.key, n.questionId)
         // Écran verrouillé (F16-16) : la version publique ne montre que ce
         // que le réglage permet, et n'a jamais d'action. Les décisions
         // n'apparaissent qu'une fois le téléphone déverrouillé.
@@ -163,7 +168,7 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
             .setPublicVersion(public)
             .setGroup(group(c.ref))
             .setOnlyAlertOnce(silent)
-            .setCategory(if (c.kind == NotificationKind.APPROVAL) Notification.CATEGORY_REMINDER else Notification.CATEGORY_STATUS)
+            .setCategory(if (c.kind == NotificationKind.APPROVAL || c.kind == NotificationKind.QUESTION || c.kind == NotificationKind.LOCAL_PROMPT) Notification.CATEGORY_REMINDER else Notification.CATEGORY_STATUS)
         timeout?.let { b.setTimeoutAfter(it) }
         // Sans alerte même pour une notification nouvelle (demande déjà vue
         // à l'écran, puis notifiée en quittant la conversation) : seul le
@@ -232,6 +237,8 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
     private fun kindLabel(kind: NotificationKind) = context.getString(
         when (kind) {
             NotificationKind.APPROVAL -> R.string.notif_kind_approval
+                NotificationKind.QUESTION -> R.string.notif_kind_question
+                NotificationKind.LOCAL_PROMPT -> R.string.notif_kind_prompt
             NotificationKind.TURN_ENDED -> R.string.notif_kind_turn_ended
             NotificationKind.TURN_FAILED -> R.string.notif_kind_turn_failed
             NotificationKind.FILE_RECEIVED -> R.string.notif_kind_file
@@ -270,16 +277,18 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
         const val EXTRA_SESSION = "session"
         const val EXTRA_APPROVAL = "approval"
         const val EXTRA_DECISION = "decision"
+        const val EXTRA_QUESTION = "question"
 
         fun group(ref: SessionRef) = "session:${ref.machineId}:${ref.sessionId}"
 
-        // Ouvre la conversation, ou le détail de la demande (F16-07).
-        fun openIntent(context: Context, ref: SessionRef, approvalId: String?, key: String): PendingIntent {
+        // Ouvre la conversation, le détail de la demande ou la question (F16-07).
+        fun openIntent(context: Context, ref: SessionRef, approvalId: String?, key: String, questionId: String? = null): PendingIntent {
             val i = Intent(context, MainActivity::class.java)
                 .setAction(ACTION_OPEN)
                 .putExtra(EXTRA_MACHINE, ref.machineId)
                 .putExtra(EXTRA_SESSION, ref.sessionId)
                 .putExtra(EXTRA_APPROVAL, approvalId)
+                .putExtra(EXTRA_QUESTION, questionId)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             return PendingIntent.getActivity(context, key.hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }

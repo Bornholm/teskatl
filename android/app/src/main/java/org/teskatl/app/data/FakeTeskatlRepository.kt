@@ -18,8 +18,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.teskatl.app.model.Failure
-import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.ApprovalDecision
 import org.teskatl.app.model.ApprovalReplyResult
 import org.teskatl.app.model.ApprovalRequest
@@ -31,6 +29,8 @@ import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.Decider
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.DeviceIdentity
+import org.teskatl.app.model.Failure
+import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.MessageStatus
@@ -40,6 +40,11 @@ import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.PairingInput
 import org.teskatl.app.model.PairingProgress
 import org.teskatl.app.model.PairingStep
+import org.teskatl.app.model.QuestionAnswer
+import org.teskatl.app.model.QuestionOutcome
+import org.teskatl.app.model.QuestionReplyResult
+import org.teskatl.app.model.QuestionResolution
+import org.teskatl.app.model.Questionnaire
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
@@ -529,6 +534,22 @@ class FakeTeskatlRepository(
         return ApprovalReplyResult.Applied(state)
     }
 
+    override suspend fun answerQuestions(ref: SessionRef, id: String, answers: List<QuestionAnswer>?, note: String?): QuestionReplyResult {
+        if (!canDeliver(ref)) return QuestionReplyResult.Failed(UNREACHABLE)
+        val q = sessionState.value[ref]?.questions?.firstOrNull { it.id == id } ?: return QuestionReplyResult.Rejected
+        delay(400)
+        val outcome = if (answers == null) QuestionOutcome.DECLINED else QuestionOutcome.ANSWERED
+        closeQuestion(ref, q.copy(resolution = QuestionResolution(outcome, answers.orEmpty(), note, Decider.Device("Ce téléphone", thisDevice = true))))
+        return QuestionReplyResult.Applied
+    }
+
+    private fun closeQuestion(ref: SessionRef, q: Questionnaire) {
+        write(ref) { questionClosed(clock(), q) }
+        sessionState.update { m -> m[ref]?.let { s -> m + (ref to s.copy(questions = s.questions.filterNot { it.id == q.id })) } ?: m }
+    }
+
+    override suspend fun refreshSession(ref: SessionRef): Boolean = canDeliver(ref)
+
     private fun resolution(events: List<SessionEvent>, approvalId: String): Pair<ApprovalState, Decider?>? =
         events.filterIsInstance<SessionEvent.ApprovalResolved>().firstOrNull { it.approvalId == approvalId }?.let { it.state to it.decider }
 
@@ -611,6 +632,13 @@ class FakeTeskatlRepository(
     // --- Brouillons -------------------------------------------------------
 
     override fun draft(ref: SessionRef): Flow<String> = draftState.map { it[ref] ?: "" }.distinctUntilChanged()
+
+    private val questionDrafts = MutableStateFlow<Map<Pair<SessionRef, String>, QuestionDraft>>(emptyMap())
+
+    override fun questionDraft(ref: SessionRef, id: String): Flow<QuestionDraft> = questionDrafts.map { it[ref to id] ?: QuestionDraft() }.distinctUntilChanged()
+
+    override suspend fun saveQuestionDraft(ref: SessionRef, id: String, draft: QuestionDraft?) =
+        questionDrafts.update { if (draft == null) it - (ref to id) else it + ((ref to id) to draft) }
 
     override suspend fun saveDraft(ref: SessionRef, text: String) {
         draftState.update { it + (ref to text) }
