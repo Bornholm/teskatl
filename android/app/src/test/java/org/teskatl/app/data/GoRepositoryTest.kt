@@ -66,6 +66,7 @@ class FakeCore : CoreApi {
     var pairSteps = listOf("code_read", "machine_found", "secure_exchange", "registration")
     var sendError: CoreException? = null
     var pendingJson = """[{"machine_id":"$M","session_id":"s1","cwd":"/home/dev/projet","approval":{"id":"ap-1","tool_call":{"id":"c1","name":"bash","arguments":{"command":"ls"}},"source":"policy"}}]"""
+    var lastReplyId = ""
     var replyJson = """{"outcome":"applied","resolution":{"outcome":"accepted","decided_by":{"kind":"client","client":"Pixel"}}}"""
 
     private fun seqOf(json: String) = Regex("\"seq\":(\\d+)").find(json)!!.groupValues[1].toLong()
@@ -108,6 +109,7 @@ class FakeCore : CoreApi {
     override fun retryCommand(commandId: String, newCommandId: String): String { calls += "retry:$commandId"; return command("nouvelle") }
     override fun replyApproval(machineId: String, sessionId: String, approvalId: String, decision: String, commandId: String): String {
         calls += "reply:$sessionId:$approvalId:$decision"
+        lastReplyId = commandId
         return replyJson
     }
     override fun interrupt(machineId: String, sessionId: String, turnId: String, commandId: String): String {
@@ -406,5 +408,23 @@ class GoRepositoryTest {
         assertTrue(s.repo.machines.first().isEmpty())
         assertEquals(InterruptResult.Refused(Failure.Known(FailureCode.CLOSED, "cœur indisponible")), s.repo.interrupt(ref, "t1"))
         assertTrue(s.repo.pair(PairingInput.Code("482-cactus-violon-sable")).toList().last() is PairingProgress.Failed)
+    }
+
+    // La décision de ce téléphone revient dans le journal avec l'identifiant
+    // de sa réponse : elle se lit « ce téléphone ».
+    @Test
+    fun ownApprovalDecisionIsRecognized() = runTest(dispatcher) {
+        val s = setup()
+        val got = mutableListOf<SessionEvent>()
+        val job = backgroundScope.launch { s.repo.events(ref, 0).collect { got += it } }
+        runCurrent()
+        s.repo.replyApproval(M, "ap-1", ApprovalDecision.ACCEPT)
+        assertTrue(s.core.lastReplyId.isNotEmpty())
+        s.core.listener.onEvent(M, "s1", record(1, "approval_resolved",
+            "\"approval\":{\"id\":\"ap-1\",\"source\":\"policy\",\"resolution\":{\"outcome\":\"accepted\",\"decided_by\":{\"kind\":\"client\",\"client\":\"Pixel\",\"command_id\":\"${s.core.lastReplyId}\"}}}"))
+        runCurrent()
+        val resolved = got.single() as SessionEvent.ApprovalResolved
+        assertEquals(org.teskatl.app.model.Decider.Device("Pixel", thisDevice = true), resolved.decider)
+        job.cancel()
     }
 }

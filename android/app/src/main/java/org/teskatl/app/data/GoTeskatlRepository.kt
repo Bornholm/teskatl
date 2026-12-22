@@ -270,7 +270,12 @@ class GoTeskatlRepository(
 
     private fun putCommand(c: WireCommand) = commandWire.update { it + (c.id to c) }
 
-    private fun mine(commandId: String) = commandWire.value.containsKey(commandId) || localFailed.value.any { it.id == commandId }
+    // Identifiants des réponses d'approbation et des interruptions de ce
+    // téléphone : la machine les rend dans le décideur d'une demande.
+    private val ownDecisions: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun mine(commandId: String) =
+        commandId in ownDecisions || commandWire.value.containsKey(commandId) || localFailed.value.any { it.id == commandId }
 
     // --- Machines ----------------------------------------------------------------
 
@@ -492,7 +497,7 @@ class GoTeskatlRepository(
     }
 
     override suspend fun interrupt(ref: SessionRef, turnId: String): InterruptResult =
-        call { decode(it.interrupt(ref.machineId, ref.sessionId, turnId, ""), WireInterruptResult.serializer()) }
+        call { decode(it.interrupt(ref.machineId, ref.sessionId, turnId, newDecision()), WireInterruptResult.serializer()) }
             .fold({ it.toResult() }, { InterruptResult.Refused(failureOf(it)) })
 
     override fun interrupting(ref: SessionRef): Flow<String?> =
@@ -508,12 +513,15 @@ class GoTeskatlRepository(
         val session = pendingWire.value.firstOrNull { it.machineId == machineId && it.approval.id == approvalId }?.sessionId.orEmpty()
         val wire = if (decision == ApprovalDecision.ACCEPT) "accept" else "deny"
         val decided = if (decision == ApprovalDecision.ACCEPT) ApprovalState.ACCEPTED else ApprovalState.REFUSED
-        val r = call { decode(it.replyApproval(machineId, session, approvalId, wire, ""), WireApprovalResult.serializer()) }
+        val id = newDecision()
+        val r = call { decode(it.replyApproval(machineId, session, approvalId, wire, id), WireApprovalResult.serializer()) }
             .fold({ it.toReply(decided, ::mine) }, { ApprovalReplyResult.Failed(failureOf(it)) })
         // La demande quitte la liste dès la relève suivante.
         if (r !is ApprovalReplyResult.Failed) scope.launch { call { it.refreshSessions(machineId) } }
         return r
     }
+
+    private fun newDecision() = UUID.randomUUID().toString().also { ownDecisions += it }
 
     // --- Brouillons ------------------------------------------------------------------------
 
