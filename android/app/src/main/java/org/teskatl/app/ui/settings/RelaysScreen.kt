@@ -248,7 +248,8 @@ private fun Relay(row: RelayRow, actions: RelaysActions, onRemove: () -> Unit) {
                 failure != null -> {
                     val kept = info.fetchedAt != null
                     Status(TkIcons.Warning, failureText(failure), if (kept) c.attention else c.error)
-                    if (kept) Text(stringResource(R.string.relays_kept), style = Teskatl.type.label, color = c.onSurfaceVariant)
+                    val more = if (kept) R.string.relays_kept else if (info.malformed) R.string.relays_ignored else null
+                    if (more != null) Text(stringResource(more), style = Teskatl.type.label, color = c.onSurfaceVariant)
                 }
                 info.site -> {
                     Status(TkIcons.Check, stringResource(if (info.relays.isEmpty()) R.string.relays_found_rendezvous else R.string.relays_found), c.primary)

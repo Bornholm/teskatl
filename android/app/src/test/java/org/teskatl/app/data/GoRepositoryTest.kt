@@ -125,10 +125,13 @@ class FakeCore : CoreApi {
     }
     override fun resolveRelay(address: String): String {
         calls += "resolve:$address"
+        if ("mauvaise" in address) return """{"address":"$address","relays":[],"rendezvous":[],"failure":{"code":"relay_bad_address"}}"""
         return relayJson
     }
     var relayJson = "{}"
+    var setRelaysError: CoreException? = null
     override fun setRelays(relaysJson: String, rendezvousJson: String) {
+        setRelaysError?.let { throw it }
         if ("mauvaise" in relaysJson + rendezvousJson) throw CoreException("bad_request", "adresse")
         calls += "setRelays:$relaysJson:$rendezvousJson"
     }
@@ -955,6 +958,48 @@ class GoRepositoryTest {
         assertEquals(org.teskatl.app.model.CoreHealth.Ready, s.repo.coreHealth.value)
         assertEquals("setRelays:[\"$good\"]:[\"$good\"]", s.core.calls.last { it.startsWith("setRelays") })
         assertEquals(2, s.repo.settings.first().rendezvous.size)
+        // Les listes ne passent qu'une fois, complètes : le cœur oublie la
+        // réponse d'un site qui n'y est pas.
+        assertEquals(1, s.core.calls.count { it.startsWith("setRelays") })
+        assertTrue("resolve:$good" in s.core.calls)
+    }
+
+    // Les réglages changent ensuite : l'adresse refusée, toujours là,
+    // n'arrête pas les autres.
+    @Test
+    fun refusedStoredRelayDoesNotStopLaterChanges() = runTest(dispatcher) {
+        val good = "/ip4/203.0.113.5/tcp/4001/p2p/12D3KooWrel"
+        val site = "https://relay.example.org"
+        val s = setup(data = AppData(settings = StoredSettings(rendezvous = listOf("/mauvaise/p2p/12D3KooWrdv"), relays = listOf(good))))
+        s.repo.updateSettings { it.copy(relays = it.relays + site, rendezvous = it.rendezvous + site) }
+        runCurrent()
+        assertEquals("setRelays:[\"$good\",\"$site\"]:[\"$site\"]", s.core.calls.last { it.startsWith("setRelays") })
+        s.repo.updateSettings { it.copy(relays = emptyList(), rendezvous = it.rendezvous - site) }
+        runCurrent()
+        assertEquals("setRelays:[]:[]", s.core.calls.last { it.startsWith("setRelays") })
+        assertEquals(listOf("/mauvaise/p2p/12D3KooWrdv"), s.repo.settings.first().rendezvous)
+        assertFalse("close" in s.core.calls)
+
+        // Une autre erreur n'est pas un refus : aucune adresse n'est mise en
+        // cause.
+        val asked = s.core.calls.count { it.startsWith("resolve") }
+        s.core.setRelaysError = CoreException("internal", "panne")
+        s.repo.updateSettings { it.copy(relays = listOf(good)) }
+        runCurrent()
+        assertEquals(asked, s.core.calls.count { it.startsWith("resolve") })
+    }
+
+    // Refus déjà connu : le cœur s'ouvre du premier coup avec les autres.
+    @Test
+    fun knownRefusedRelayIsLeftOutAtOpening() = runTest(dispatcher) {
+        val bad = "/mauvaise/p2p/12D3KooWrdv"
+        val site = "https://relay.example.org"
+        val s = setup(data = AppData(settings = StoredSettings(rendezvous = listOf(bad, site), relays = listOf(site))))
+        runCurrent()
+        val again = setup(data = s.store.state.value)
+        assertTrue("relays:$site" in again.core.calls)
+        assertTrue("rendezvous:$site" in again.core.calls)
+        assertTrue(again.core.calls.none { it.startsWith("setRelays") })
     }
 
     @Test

@@ -41,9 +41,12 @@ data class AppData(
     // (approbations, interruptions) : une décision relue dans l'historique
     // après un redémarrage reste « de ce téléphone ».
     @SerialName("own_decisions") val ownDecisions: List<String> = emptyList(),
-    // Réponses en cours de saisie, par session et questionnaire.
+    // Adresses de relais des réglages que le cœur a refusées : il s'ouvre
+    // sans elles.
+    @SerialName("refused_relays") val refusedRelays: Set<String> = emptySet(),
     // Modèles choisis depuis ce téléphone, par machine et agent.
     @SerialName("recent_models") val recentModels: Map<String, List<StoredModel>> = emptyMap(),
+    // Réponses en cours de saisie, par session et questionnaire.
     @SerialName("question_drafts") val questionDrafts: Map<String, QuestionDraft> = emptyMap(),
 )
 
@@ -176,6 +179,10 @@ class AppStore(private val store: DataStore<AppData>) {
 
     suspend fun update(transform: (AppData) -> AppData) {
         store.updateData(transform)
+    }
+
+    suspend fun setRefusedRelays(addresses: Set<String>) {
+        store.updateData { it.copy(refusedRelays = addresses) }
     }
 
     suspend fun updateSettings(transform: (Settings) -> Settings) {

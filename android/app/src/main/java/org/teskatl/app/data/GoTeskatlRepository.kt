@@ -8,6 +8,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -134,7 +136,9 @@ private const val MAX_OWN_DECISIONS = 200
 // ceux qu'elles donnent : serveurs de rendez-vous et relais, chacun une
 // adresse de site ou une multiaddr.
 data class Reach(val rendezvous: List<String> = emptyList(), val relays: List<String> = emptyList()) {
+    val addresses get() = (relays + rendezvous).distinct()
     operator fun plus(o: Reach) = Reach((rendezvous + o.rendezvous).distinct(), (relays + o.relays).distinct())
+    operator fun minus(refused: Set<String>) = Reach(rendezvous - refused, relays - refused)
 }
 
 // Code d'appairage saisi, mis sous la forme canonique : minuscules, un
@@ -152,8 +156,8 @@ fun normalizePairingCode(code: String): String =
  * déposer dans des canaux sans limite, sans jamais bloquer ni lever.
  *
  * Le cœur est fermé puis rouvert quand il signale un historique
- * inutilisable (erreur `storage`), et quand les serveurs de rendez-vous
- * changent : ses options ne se règlent qu'à l'ouverture.
+ * inutilisable (erreur `storage`). Le nom du téléphone et les relais
+ * changent à chaud, sans couper les connexions ouvertes.
  *
  * Fichiers : les copies privées des pièces jointes ([outgoingDir])
  * appartiennent au dépôt dès [attach]. Chacune est supprimée quand son
@@ -276,7 +280,7 @@ class GoTeskatlRepository(
         // Les relais changent à chaud : les connexions ouvertes restent.
         scope.launch {
             store.settings.map { Reach(it.rendezvous, it.relays) }.distinctUntilChanged().drop(1).collect { r ->
-                call { it.setReach(extraReach() + r) }.onFailure { warn("relais", it) }
+                call { applyReach(it, extraReach() + r) }.onFailure { warn("relais", it) }
             }
         }
         // Le nom du téléphone change à chaud : chaque machine le reçoit à sa
@@ -296,6 +300,8 @@ class GoTeskatlRepository(
         val c = withContext(io) {
             try {
                 openWith(name, extraReach() + Reach(settings?.rendezvous.orEmpty(), settings?.relays.orEmpty()))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 warn("ouverture du cœur impossible", e)
                 null
@@ -329,18 +335,50 @@ class GoTeskatlRepository(
 
     // Une adresse de relais que le cœur refuse, gardée d'une version qui la
     // vérifiait moins, n'empêche pas l'application de s'ouvrir : les autres
-    // servent, et les réglages disent laquelle ne va pas.
-    private fun openWith(name: String, reach: Reach): CoreApi = try {
-        open(name, reach, this)
-    } catch (e: CoreException) {
-        if (e.code != FailureCode.BAD_REQUEST.wire || reach == Reach()) throw e
-        warn("adresse de relais refusée", e)
-        val c = open(name, Reach(), this)
-        var kept = Reach()
-        for (one in reach.relays.map { Reach(relays = listOf(it)) } + reach.rendezvous.map { Reach(listOf(it)) }) {
-            runCatching { c.setReach(kept + one) }.onSuccess { kept += one }
+    // servent, et l'écran des relais dit laquelle ne va pas. Les refus connus
+    // évitent d'ouvrir sans relais : le cœur oublierait ce que chaque site a
+    // répondu, qui sert hors ligne.
+    private suspend fun openWith(name: String, reach: Reach): CoreApi {
+        val known = runCatching { store.data.first().refusedRelays }.getOrDefault(emptySet())
+        for (r in listOf(reach, reach - known)) {
+            try {
+                return open(name, r, this)
+            } catch (e: CoreException) {
+                if (e.code != FailureCode.BAD_REQUEST.wire || reach == Reach()) throw e
+            }
         }
-        c
+        val c = open(name, Reach(), this)
+        try {
+            applyReach(c, reach)
+        } catch (e: Throwable) {
+            runCatching { c.close() }
+            throw e
+        }
+        return c
+    }
+
+    // Donne au cœur les relais [reach], sans ceux qu'il refuse. Son refus
+    // vaut pour toute la liste et ne dit pas laquelle est en cause : il est
+    // interrogé sur chacune, les multiaddrs d'abord, qui ne demandent pas de
+    // réseau. Aucune liste partielle ne lui est donnée en route.
+    private suspend fun applyReach(c: CoreApi, reach: Reach) {
+        val refused = mutableSetOf<String>()
+        for (suspects in listOf(emptyList<String>()) + reach.addresses.partition { it.startsWith("/") }.toList()) {
+            suspects.filterTo(refused) {
+                currentCoroutineContext().ensureActive()
+                decode(c.resolveRelay(it), WireRelay.serializer()).toRelay().malformed
+            }
+            try {
+                c.setReach(reach - refused)
+            } catch (e: CoreException) {
+                if (e.code != FailureCode.BAD_REQUEST.wire) throw e
+                warn("adresse de relais refusée", e)
+                continue
+            }
+            if (refused != store.data.first().refusedRelays) store.setRefusedRelays(refused.toSet())
+            return
+        }
+        throw CoreException(FailureCode.BAD_REQUEST.wire, "relais refusés")
     }
 
     private fun CoreApi.setReach(r: Reach) {
@@ -398,12 +436,14 @@ class GoTeskatlRepository(
     // Appelle le cœur hors du fil principal. Une erreur de la façade est
     // rendue en échec, jamais levée. Une erreur `storage` fait rouvrir le
     // cœur.
-    private suspend fun <T> call(block: (CoreApi) -> T): Result<T> {
+    private suspend fun <T> call(block: suspend (CoreApi) -> T): Result<T> {
         val c = (slot.first { it !is Slot.Opening } as? Slot.Ready)?.api
             ?: return Result.failure(CoreException(FailureCode.CLOSED.wire, "cœur indisponible"))
         return withContext(io) {
             try {
                 Result.success(block(c))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val err = coreError(e)
                 if (err.code == FailureCode.STORAGE.wire) scope.launch { reopen(c) }
