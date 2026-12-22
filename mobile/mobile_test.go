@@ -142,6 +142,7 @@ func (d *daemon) prompt(t *testing.T, id, text string) {
 				if a.Status != proto.AckAccepted {
 					t.Fatalf("instruction %s : %+v", id, a)
 				}
+				d.waitStarted(t, id)
 				return
 			}
 		case <-timeout:
@@ -151,6 +152,21 @@ func (d *daemon) prompt(t *testing.T, id, text string) {
 }
 
 // waitIdle attend la fin du tour en cours de la session.
+// waitStarted attend que le message de la commande id soit au journal :
+// l'accusé précède le tour, et une session encore au repos à l'accusé
+// ferait passer waitIdle avant le tour de l'instruction.
+func (d *daemon) waitStarted(t *testing.T, id string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if info, _ := d.env.Registry.Get(d.session); info.LastSeq > 0 && userMessages(d.journal(t), id) > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("instruction %s jamais commencée", id)
+		}
+	}
+}
+
 func (d *daemon) waitIdle(t *testing.T) proto.SessionInfo {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -427,6 +443,7 @@ func TestPairFollowAndInstruct(t *testing.T) {
 		t.Fatalf("doublon : %+v", again)
 	}
 	r.wait(t, "commande acceptée", func() bool { return r.commands["c1"].State == CommandAccepted })
+	d.waitStarted(t, "c1")
 	info := d.waitIdle(t)
 	key := m.ID + "/" + d.session
 	r.wait(t, "événements", func() bool { return r.lastSeq(key) == info.LastSeq })
@@ -469,6 +486,8 @@ func TestPairFollowAndInstruct(t *testing.T) {
 	r.wait(t, "mise à la suite", func() bool { return r.commands["c2"].State == CommandAccepted })
 	decode[commandView](t, must(c.SendInstruction(m.ID, d.session, "c3", "autrement", proto.DeliverySteer, "")))
 	r.wait(t, "réorientation", func() bool { return r.commands["c3"].State == CommandAccepted })
+	d.waitStarted(t, "c2")
+	d.waitStarted(t, "c3")
 	// Réorientation d'un tour fini : jamais transmise.
 	d.waitIdle(t)
 	decode[commandView](t, must(c.SendInstruction(m.ID, d.session, "c4", "trop tard", proto.DeliverySteer, "t-fini")))
@@ -695,6 +714,7 @@ func TestOfflineQueueAndResume(t *testing.T) {
 	c2.SetNetworkAvailable(false)
 	c2.SetNetworkAvailable(true)
 	r2.wait(t, "instruction en file acceptée", func() bool { return r2.commands["q1"].State == CommandAccepted })
+	d.waitStarted(t, "q1")
 	final := d.waitIdle(t)
 	r2.wait(t, "reprise", func() bool { return r2.lastSeq(key) == final.LastSeq })
 	r2.mu.Lock()
@@ -822,6 +842,7 @@ func TestPurgeAndForget(t *testing.T) {
 	// Purge totale pendant le suivi : la session se resynchronise seule.
 	must(c.SendInstruction(m.ID, d.session, "keep", "gardée", "", ""))
 	r.wait(t, "commande", func() bool { return r.commands["keep"].State == CommandAccepted })
+	d.waitStarted(t, "keep")
 	info = d.waitIdle(t)
 	if err := c.PurgeHistory(); err != nil {
 		t.Fatal(err)
