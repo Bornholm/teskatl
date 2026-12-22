@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -355,10 +356,34 @@ func (ml *machineLink) deliver(id string) bool {
 		})
 	})
 	if err != nil {
-		// Résultat inconnu : la commande garde son état et sera renvoyée,
-		// avec le même identifiant, au prochain passage.
-		c.log.Info("commande sans accusé final", "command", id, "err", err)
-		return false
+		c.log.Info("commande sans accusé final", "command", id, "attempt", cmd.Attempts, "err", err)
+		if errors.Is(err, client.ErrNotConnected) {
+			// Jamais partie : elle retourne en file, sans compter l'essai.
+			ml.setCommand(id, func(cmd *commandView) bool {
+				if cmd.State != CommandSending {
+					return false
+				}
+				cmd.State = CommandQueued
+				cmd.Attempts = max(0, cmd.Attempts-1)
+				return true
+			})
+			return false
+		}
+		// Partie sans accusé final : renvoyée avec le même identifiant au
+		// prochain passage, au plus maxSendAttempts fois en tout, puis
+		// rendue à l'utilisateur (unknown), qui peut la supprimer ou la
+		// relancer.
+		gaveUp := false
+		ml.setCommand(id, func(cmd *commandView) bool {
+			if !inFlight(cmd.State) || cmd.Attempts < maxSendAttempts {
+				return false
+			}
+			cmd.State = CommandUnknown
+			cmd.Failure = &failure{Code: CodeResultUnknown, Message: fmt.Sprintf("aucun accusé final après %d envois : %v", cmd.Attempts, err)}
+			gaveUp = true
+			return true
+		})
+		return gaveUp
 	}
 	ml.setCommand(id, func(cmd *commandView) bool {
 		switch {
@@ -375,6 +400,39 @@ func (ml *machineLink) deliver(id string) bool {
 		return true
 	})
 	return true
+}
+
+// maxSendAttempts borne les envois d'une commande sans accusé final.
+const maxSendAttempts = 3
+
+// inFlight dit si une commande est partie sans accusé final.
+func inFlight(state string) bool { return state == CommandSending || state == CommandReceived }
+
+// expireInFlight rend à l'utilisateur, en état unknown, les commandes de
+// la machine parties sans accusé final depuis plus de deux délais
+// d'accusé alors que la machine n'est pas joignable : elle peut ne jamais
+// revenir, et une commande en cours d'envoi n'est ni supprimable ni
+// relançable. Une machine qui revient rend leur vrai état à un renvoi
+// (RetryCommand ou nouvel envoi du même texte).
+func (ml *machineLink) expireInFlight() {
+	c := ml.c
+	limit := time.Now().Add(-2 * c.cmdTO)
+	list, err := c.st.commands(func(cmd *commandView) bool {
+		return cmd.MachineID == ml.id && inFlight(cmd.State) && cmd.UpdatedAt.Before(limit)
+	})
+	if err != nil {
+		return
+	}
+	for _, x := range list {
+		ml.setCommand(x.ID, func(cmd *commandView) bool {
+			if !inFlight(cmd.State) || !cmd.UpdatedAt.Before(limit) || ml.connected() {
+				return false
+			}
+			cmd.State = CommandUnknown
+			cmd.Failure = &failure{Code: CodeResultUnknown, Message: "machine injoignable depuis l'envoi : résultat inconnu"}
+			return true
+		})
+	}
 }
 
 // setCommand applique change à une commande gardée et diffuse le

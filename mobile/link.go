@@ -125,6 +125,7 @@ func (ml *machineLink) run() {
 		case <-t.C:
 		}
 		if !ml.connected() {
+			ml.expireInFlight()
 			continue
 		}
 		if err := ml.refreshSessions(); err != nil {

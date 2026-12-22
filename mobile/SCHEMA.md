@@ -218,13 +218,16 @@ Une lacune vient de deux sources. La machine peut la journaliser elle-même : `k
 | `accepted` | oui | Prise par l'agent. |
 | `rejected` | oui | Rejetée par la machine ou l'agent, avec un code. |
 | `failed` | oui | Jamais transmise : session terminée ou inconnue, tour visé fini, réorientation hors ligne. |
-| `unknown` | oui | La machine n'a pas pu confirmer la prise par l'agent (`not_confirmed`, `command_timeout`, `session_unavailable`). L'instruction a pu être traitée. |
+| `unknown` | oui | La machine n'a pas pu confirmer la prise par l'agent (`not_confirmed`, `command_timeout`, `session_unavailable`), ou l'accusé final n'est jamais revenu (`result_unknown`, voir plus bas). L'instruction a pu être traitée. |
 
 Règles de la file d'envoi :
 
 - Une instruction est gardée avec son identifiant avant toute transmission. La file survit à la fermeture du cœur.
 - Les commandes d'une machine partent une à une, dans l'ordre de soumission, après une relève de la liste des sessions (F13-10). Une session terminée ou inconnue rend la commande `failed` et `undeliverable`.
 - Si la connexion tombe avant l'accusé final, la commande garde son état (`sending` ou `received`). Au retour, elle est renvoyée avec le même identifiant : le démon ne l'applique qu'une fois et rend son issue. Elle n'est jamais dupliquée.
+- Une commande qui n'a jamais quitté le téléphone (lien pas établi au moment de l'écriture) retourne à `queued`, sans compter d'envoi.
+- Les renvois sont bornés : après 3 envois (`attempts`) sans accusé final, ou si la machine reste injoignable plus de deux délais d'accusé (`command_timeout_ms`, 60 s par défaut) après l'envoi, la commande passe à `unknown` avec `failure.code` = `result_unknown`. Elle redevient supprimable et relançable : la main revient à l'utilisateur.
+- Les transferts suivent la même règle : jamais commencé, un transfert attend la connexion en `queued` ; commencé puis coupé, il reprend seul, mais après plus de 3 coupures de suite sans progrès, ou plus de deux délais d'accusé de suite sans connexion, il passe à `failed` (`machine_unreachable`, ou `result_unknown` pour un envoi complet dont la vérification n'est pas revenue). `resumeTransfer` le relance là où il en était.
 - Une réorientation (`steer`) n'est pas mise en file : hors connexion, elle est rendue `failed` (`machine_unreachable`), et si `target_turn` n'est plus le tour en cours, elle est rendue `failed` (`turn_ended`).
 - `retryCommand` remplace une commande `rejected`, `failed` ou `unknown` par une nouvelle, avec un nouvel identifiant, en fin de file. Ce n'est jamais automatique.
 - `deleteCommand` retire une commande `queued` ou terminale. Une commande `sending` ou `received` ne peut pas l'être.

@@ -58,7 +58,49 @@ const (
 	stopClosing   = "closing"
 	stopForgotten = "forgotten"
 	stopRemoved   = "removed"
+	// stopStalled : coupé trop longtemps ou trop souvent sans progrès, le
+	// transfert est rendu à l'utilisateur (failed), qui peut le relancer.
+	stopStalled = "stalled"
 )
+
+// stallWatch applique aux transferts la règle des commandes sans accusé :
+// un transfert jamais commencé attend en file la connexion ; un transfert
+// commencé puis coupé reprend seul, mais au plus maxSendAttempts coupures
+// de suite sans progrès, et pas plus de deux délais d'accusé de suite
+// sans connexion. Au-delà, il échoue (failed) et ResumeTransfer le
+// relance là où il en était.
+type stallWatch struct {
+	mu    sync.Mutex
+	cuts  int
+	since time.Time
+	best  int64
+}
+
+func (w *stallWatch) progress(n int64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if n > w.best || w.since.IsZero() {
+		w.best, w.cuts, w.since = max(n, w.best), 0, time.Time{}
+	}
+}
+
+// cut note une coupure ; vrai si le transfert doit être abandonné.
+func (w *stallWatch) cut() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.cuts++
+	if w.since.IsZero() {
+		w.since = time.Now()
+	}
+	return w.cuts > maxSendAttempts
+}
+
+// stalled dit si le transfert est coupé depuis plus de limit.
+func (w *stallWatch) stalled(limit time.Duration) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return !w.since.IsZero() && time.Since(w.since) > limit
+}
 
 // runningTransfer est un transfert en cours dans une goroutine.
 type runningTransfer struct {
@@ -515,6 +557,33 @@ func (c *Core) runTransfer(ctx context.Context, rt *runningTransfer, id string) 
 		return
 	}
 	var final func(*transferView)
+	watch := &stallWatch{best: t.Transferred}
+	if t.State == TransferSuspended {
+		watch.since = time.Now()
+	}
+	stall := func() {
+		rt.mu.Lock()
+		if rt.stopped == "" {
+			rt.stopped = stopStalled
+		}
+		rt.mu.Unlock()
+		rt.cancel()
+	}
+	go func() {
+		tick := time.NewTicker(max(c.cmdTO/4, 50*time.Millisecond))
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if watch.stalled(2 * c.cmdTO) {
+					stall()
+					return
+				}
+			}
+		}
+	}()
 	err = func() error {
 		ml, err := c.linkOf(t.MachineID)
 		if err != nil {
@@ -523,6 +592,7 @@ func (c *Core) runTransfer(ctx context.Context, rt *runningTransfer, id string) 
 		var last time.Time
 		hooks := client.TransferHooks{
 			Progress: func(i proto.FileInfo) {
+				watch.progress(i.Received)
 				now := time.Now()
 				newID := t.Direction == DirectionToAgent && i.ID != "" && i.ID != t.FileID
 				if !newID && now.Sub(last) < progressEvery && i.Received < t.Size {
@@ -541,6 +611,9 @@ func (c *Core) runTransfer(ctx context.Context, rt *runningTransfer, id string) 
 				}
 			},
 			Suspended: func(err error) {
+				if watch.cut() {
+					stall()
+				}
 				t, _ = c.setTransfer(id, func(x *transferView) bool {
 					x.State, x.Failure = TransferSuspended, failureOf(err)
 					return true
@@ -578,6 +651,18 @@ func (c *Core) runTransfer(ctx context.Context, rt *runningTransfer, id string) 
 	case err == nil:
 	case stopped == stopCancelled:
 		c.finishCancelled(id)
+		return
+	case stopped == stopStalled:
+		done, _ := c.setTransfer(id, func(x *transferView) bool {
+			x.State = TransferFailed
+			x.Failure = &failure{Code: CodeMachineUnreachable, Message: "transfert coupé trop longtemps : relancer par resumeTransfer"}
+			if x.Direction == DirectionToAgent && x.Transferred >= x.Size {
+				// Tout est parti, la vérification n'est pas revenue.
+				x.Failure.Code = CodeResultUnknown
+			}
+			return true
+		})
+		c.pokeMachine(done)
 		return
 	case stopped != "" || ctx.Err() != nil:
 		// Fermeture, oubli ou retrait : l'état reste tel quel.
