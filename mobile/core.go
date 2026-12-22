@@ -175,7 +175,10 @@ func (c *Core) SetListener(l Listener) { c.disp.setListener(l) }
 
 // Close arrête les liens, enregistre l'historique en attente et ferme le
 // cœur. Idempotent. Les commandes en file restent gardées pour la
-// prochaine ouverture.
+// prochaine ouverture. Aucun rappel (Listener, TransferListener) ne
+// s'exécute après le retour de Close : le rappel en cours est attendu, au
+// plus 5 s. Close ne doit pas être appelé depuis un rappel (il attendrait
+// ce délai).
 func (c *Core) Close() error {
 	c.mu.Lock()
 	if c.closed {
@@ -800,10 +803,19 @@ func (d *dispatcher) run() {
 	}
 }
 
-// close arrête la diffusion ; les rappels en attente sont abandonnés. Le
-// rappel en cours, s'il y en a un, n'est pas attendu.
+// closeGuard borne l'attente du rappel en cours à la fermeture.
+var closeGuard = 5 * time.Second
+
+// close arrête la diffusion ; les rappels en attente sont abandonnés, et
+// aucun ne commence ensuite. Le rappel en cours, s'il y en a un, est
+// attendu, au plus closeGuard : un rappel qui bloque (ou Close appelé
+// depuis un rappel) ne fige pas la fermeture.
 func (d *dispatcher) close() {
 	close(d.stop)
+	select {
+	case <-d.done:
+	case <-time.After(closeGuard):
+	}
 }
 
 // --- Écriture de l'historique ------------------------------------------------

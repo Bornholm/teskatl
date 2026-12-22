@@ -2,6 +2,7 @@ package mobile
 
 import (
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -148,5 +149,38 @@ func TestInterruptingClearedWhenSessionGone(t *testing.T) {
 	})
 	if got := ml.interruptingTurn("s2"); got != "t2" {
 		t.Fatalf("interruption de la session présente perdue : %q", got)
+	}
+}
+
+// slowListener tient chaque rappel de pairage un moment.
+type slowListener struct {
+	*recorder
+	mu   sync.Mutex
+	last time.Time
+}
+
+func (s *slowListener) OnPairingStep(step string) {
+	time.Sleep(300 * time.Millisecond)
+	s.mu.Lock()
+	s.last = time.Now()
+	s.mu.Unlock()
+}
+
+// Close attend la fin du rappel en cours : aucun rappel ne s'exécute après
+// son retour.
+func TestCloseWaitsForCallback(t *testing.T) {
+	l := &slowListener{recorder: newRecorder()}
+	c, err := Open(t.TempDir(), "Pixel", testOptions, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.disp.post(func(l Listener) { l.OnPairingStep("x") })
+	time.Sleep(50 * time.Millisecond)
+	c.Close()
+	returned := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.last.IsZero() || l.last.After(returned) {
+		t.Fatalf("rappel fini à %v, Close rendu à %v", l.last, returned)
 	}
 }

@@ -101,7 +101,7 @@ Les arguments vides valent : `commandID` (tiré au hasard), `delivery` (`standar
 
 ### Rappels (`Listener`)
 
-Les rappels arrivent sur un seul fil Go du cœur, dans l'ordre des changements. Ils ne doivent pas bloquer, ni appeler `close()`. Les objets JSON sont décrits plus bas.
+Les rappels arrivent sur un seul fil Go du cœur, dans l'ordre des changements. Ils ne doivent pas bloquer, ni appeler `close()`. Aucun rappel ne s'exécute après le retour de `close()` : le rappel en cours est attendu (5 s au plus), ceux en attente sont abandonnés. Le listener peut donc être libéré dès le retour de `close()`. Les objets JSON sont décrits plus bas.
 
 | Méthode | Quand |
 |---|---|
