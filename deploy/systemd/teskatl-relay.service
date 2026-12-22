@@ -1,9 +1,7 @@
 # Relais Circuit v2 et rendez-vous publics de Teskatl, en service système,
 # sur un serveur joignable depuis Internet :
 #
-#   make relay
-#   install -Dm755 build/bin/teskatl-relay /usr/local/bin/teskatl-relay
-#   install -Dm644 deploy/systemd/teskatl-relay.service /etc/systemd/system/teskatl-relay.service
+#   make install-relay      # en administrateur ; RELAY_BINDIR change le chemin
 #   systemctl daemon-reload
 #   systemctl enable --now teskatl-relay
 #   journalctl -u teskatl-relay   # adresses à donner à teskatl init (multiaddr … /p2p/…)

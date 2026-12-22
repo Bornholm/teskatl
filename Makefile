@@ -1,4 +1,4 @@
-.PHONY: all build relay test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service install-relay uninstall
+.PHONY: all build relay test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service install-relay uninstall uninstall-relay
 
 all: lint test
 
@@ -33,15 +33,26 @@ install-service:
 	@echo "unité écrite : $(DESTDIR)$(SYSTEMD_USER_DIR)/teskatl.service"
 	@echo "puis : systemctl --user daemon-reload && systemctl --user enable --now teskatl"
 
-# Relais : binaire seul, dans $(BINDIR). L'unité système
-# deploy/systemd/teskatl-relay.service s'installe à la main, avec les droits
-# d'administration (voir son en-tête).
+# Relais, service système d'un serveur : binaire dans $(RELAY_BINDIR)
+# (/usr/local/bin par défaut), unité dans $(SYSTEMD_SYSTEM_DIR), avec le
+# chemin du binaire réécrit dans ExecStart. Droits d'administration requis
+# sans DESTDIR.
+RELAY_BINDIR ?= /usr/local/bin
+SYSTEMD_SYSTEM_DIR ?= /etc/systemd/system
+
 install-relay: relay
-	install -Dm755 build/bin/teskatl-relay $(DESTDIR)$(BINDIR)/teskatl-relay
-	@echo "teskatl-relay installé dans $(DESTDIR)$(BINDIR) ; service système : deploy/systemd/teskatl-relay.service"
+	install -Dm755 build/bin/teskatl-relay $(DESTDIR)$(RELAY_BINDIR)/teskatl-relay
+	install -d $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)
+	sed 's|/usr/local/bin/teskatl-relay|$(RELAY_BINDIR)/teskatl-relay|' deploy/systemd/teskatl-relay.service > $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/teskatl-relay.service
+	chmod 644 $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/teskatl-relay.service
+	@echo "teskatl-relay installé dans $(DESTDIR)$(RELAY_BINDIR), unité : $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/teskatl-relay.service"
+	@echo "puis : systemctl daemon-reload && systemctl enable --now teskatl-relay"
+
+uninstall-relay:
+	rm -f $(DESTDIR)$(RELAY_BINDIR)/teskatl-relay $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/teskatl-relay.service
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/teskatl $(DESTDIR)$(BINDIR)/teskatl-relay $(DESTDIR)$(SYSTEMD_USER_DIR)/teskatl.service
+	rm -f $(DESTDIR)$(BINDIR)/teskatl $(DESTDIR)$(SYSTEMD_USER_DIR)/teskatl.service
 
 test:
 	go test ./...
