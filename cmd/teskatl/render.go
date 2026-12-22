@@ -78,6 +78,9 @@ func (r *renderer) header(s proto.SessionInfo) {
 	if s.Model != "" {
 		details = append(details, "modèle : "+s.Model)
 	}
+	if s.Reasoning != nil {
+		details = append(details, "raisonnement : "+s.Reasoning.Level)
+	}
 	if len(s.Capabilities) > 0 {
 		details = append(details, "capacités : "+strings.Join(s.Capabilities, ", "))
 	}
@@ -148,7 +151,10 @@ func (r *renderer) record(rec proto.Record) {
 		}
 	case proto.EventSessionUpdated:
 		if ev.Model != "" {
-			r.line(ansiDim, "· modèle : %s", ev.Model)
+			r.line(ansiDim, "· modèle : %s%s", ev.Model, originLabel(ev.Origin))
+		}
+		if ev.Reasoning != nil {
+			r.line(ansiDim, "· raisonnement : %s%s", reasoningText(ev.Reasoning), originLabel(ev.Origin))
 		}
 		if ev.Title != "" {
 			r.line(ansiDim, "· titre : %s", ev.Title)
@@ -347,6 +353,13 @@ func (r *renderer) commandAck(kind string, a proto.CommandAck) {
 			r.line(ansiRed, "  décision non appliquée : la demande est déjà %s", resolutionLabel(*a.Resolution))
 		default:
 			r.line(ansiRed, "  décision rejetée : %s (%s)", a.Message, a.Code)
+		}
+	case kindModel:
+		switch a.Status {
+		case proto.AckAccepted:
+			r.line(ansiDim, "  réglage appliqué")
+		case proto.AckRejected:
+			r.line(ansiRed, "  réglage inchangé : %s (%s)", a.Message, a.Code)
 		}
 	case kindAnswer:
 		switch a.Status {

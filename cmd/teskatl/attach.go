@@ -34,6 +34,10 @@ Une ligne finie par \ continue sur la suivante.
   /answer <réponse>  répond aux questions de l'agent : numéros de choix ou
                      texte, une réponse par question séparée par ;
   /decline           refuse de répondre aux questions de l'agent
+  /models [recherche]  liste les modèles utilisables
+  /model <modèle>    change le modèle de la session : identifiant, ou
+                     recherche qui n'en garde qu'un
+  /reasoning [niveau]  montre ou change le niveau de raisonnement
   /file <chemin> [texte]   envoie un fichier à l'agent, avec une instruction
   /save [fichier] [destination]   récupère un fichier offert (le dernier,
                      ou celui dont l'identifiant commence ainsi) ; rien
@@ -128,6 +132,7 @@ func runAttach(args []string) int {
 	pending := newApprovalSet(info.Approvals)
 	turn := info.TurnID
 	questions := info.Questions
+	reasoning := info.Reasoning
 	// offered suit les fichiers de la session, cibles de /save.
 	offered := newFileSet()
 	if fc, err := c.files(); err == nil {
@@ -238,6 +243,7 @@ func runAttach(args []string) int {
 				pending = pending.resubscribed(sub.Session.Approvals)
 				turn = sub.Session.TurnID
 				questions = sub.Session.Questions
+				reasoning = sub.Session.Reasoning
 				continue
 			}
 			if rec.Seq <= cursor {
@@ -265,6 +271,10 @@ func runAttach(args []string) int {
 				turn = ""
 			case proto.EventApprovalRequested, proto.EventApprovalResolved:
 				pending.update(ev)
+			case proto.EventSessionUpdated:
+				if ev.Reasoning != nil {
+					reasoning = ev.Reasoning
+				}
 			case proto.EventQuestionAsked, proto.EventQuestionClosed:
 				questions = trackQuestions(questions, ev)
 			case proto.EventFileOffered:
@@ -375,6 +385,38 @@ func runAttach(args []string) int {
 				}
 				out.line(ansiGreen, "  %s enregistré : %s (%s, empreinte vérifiée)", f.Name, path, files.FormatSize(f.Size))
 				continue
+			case actionModels:
+				m, err := findModels(c, info.ID, act.arg, shownModels)
+				if err != nil {
+					out.line(ansiRed, "modèles indisponibles : %v", err)
+					continue
+				}
+				out.models(m)
+				continue
+			case actionModel:
+				m, err := findModels(c, info.ID, act.arg, proto.MaxModelsLimit)
+				var id string
+				if err == nil {
+					id, err = pickModel(m, act.arg)
+				}
+				if err == nil {
+					ch, err = c.SetModel(proto.SetModel{CommandID: commandID, SessionID: info.ID, Model: id})
+				}
+				if err != nil {
+					out.line(ansiRed, "modèle inchangé : %v", err)
+					continue
+				}
+				others[commandID] = kindModel
+			case actionReasoning:
+				if act.arg == "" {
+					out.line(ansiDim, "raisonnement : %s", reasoningText(reasoning))
+					continue
+				}
+				if ch, err = c.SetReasoning(proto.SetReasoning{CommandID: commandID, SessionID: info.ID, Level: act.arg}); err != nil {
+					out.line(ansiRed, "niveau inchangé : %v", err)
+					continue
+				}
+				others[commandID] = kindModel
 			case actionAnswer, actionDecline:
 				if len(questions) == 0 {
 					out.line(ansiRed, "aucune question en attente")
@@ -585,6 +627,9 @@ const (
 	actionSave
 	actionAnswer
 	actionDecline
+	actionModels
+	actionModel
+	actionReasoning
 )
 
 // Genres de commandes autres que les instructions, pour leurs accusés.
@@ -592,6 +637,7 @@ const (
 	kindDecision = "decision"
 	kindCancel   = "cancel"
 	kindAnswer   = "answer"
+	kindModel    = "model"
 )
 
 type action struct {
@@ -622,6 +668,15 @@ func parseInput(in string) (action, error) {
 			return action{kind: actionAccept, arg: rest}, nil
 		case "/deny":
 			return action{kind: actionDeny, arg: rest}, nil
+		case "/models":
+			return action{kind: actionModels, arg: rest}, nil
+		case "/model":
+			if rest == "" {
+				return action{}, fmt.Errorf("/model attend un modèle ; /models les liste")
+			}
+			return action{kind: actionModel, arg: rest}, nil
+		case "/reasoning":
+			return action{kind: actionReasoning, arg: rest}, nil
 		case "/answer":
 			return action{kind: actionAnswer, arg: rest}, nil
 		case "/decline":
