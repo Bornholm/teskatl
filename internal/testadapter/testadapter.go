@@ -17,6 +17,8 @@
 //     ajoutée par la politique de l'adaptateur ; "agent-approval" : la
 //     demande vient du mécanisme de l'agent ;
 //   - "expire" : la demande expire vite (Config.ApprovalTimeout, ou 300 ms) ;
+//   - "local-prompt" : un dialogue de l'interface locale, que Teskatl ne
+//     tranche pas, reste ouvert quelques pas ;
 //   - "local-accept", "local-deny" : l'interface locale simulée décide
 //     après quelques pas.
 //
@@ -164,6 +166,8 @@ type sessionState struct {
 	approvals map[string]*pendingApproval
 	resolved  map[string]proto.Resolution
 	approvalN int
+	// localPrompt est le dialogue local ouvert.
+	localPrompt *proto.LocalPrompt
 	// offers attendent le résultat d'une offre de fichier ; placed garde
 	// les pièces jointes déposées, par commande, jusqu'à leur tour.
 	offers map[string]chan proto.FileOfferResult
@@ -298,8 +302,12 @@ func connect(ctx context.Context, cfg Config, st *sessionState, state, turnID st
 	}
 	a := &Adapter{cfg: cfg, nc: nc, w: proto.NewWriter(nc), r: proto.NewReader(nc), state: st}
 	_ = nc.SetDeadline(time.Now().Add(10 * time.Second))
+	st.mu.Lock()
+	localPrompt := st.localPrompt
+	st.mu.Unlock()
 	err = a.w.Write(&proto.Hello{
-		Versions: cfg.Versions, Agent: cfg.Agent, Capabilities: cfg.Capabilities,
+		LocalPrompt: localPrompt,
+		Versions:    cfg.Versions, Agent: cfg.Agent, Capabilities: cfg.Capabilities,
 		Cwd: cfg.Cwd, AgentSessionID: cfg.AgentSessionID, Link: cfg.Link, State: state, TurnID: turnID,
 		Model: "scripted/echo", Stream: st.stream,
 		Extra: proto.Extra{cfg.Agent.Name: json.RawMessage(`{"scripted":true}`)},
@@ -535,6 +543,18 @@ func (a *Adapter) turn(p *proto.Prompt) {
 			return
 		}
 	}
+	if strings.Contains(text, "local-prompt") {
+		p := &proto.LocalPrompt{Kind: proto.PromptConfirm, Title: "Continuer ?"}
+		a.setLocalPrompt(p)
+		emit(proto.Event{Kind: proto.EventLocalPromptOpened, LocalPrompt: p})
+		ok := sleep(4 * step)
+		a.setLocalPrompt(nil)
+		emit(proto.Event{Kind: proto.EventLocalPromptClosed})
+		if !ok {
+			interrupted()
+			return
+		}
+	}
 	if strings.Contains(text, "tool") {
 		args, _ := json.Marshal(map[string]string{"text": text})
 		key := st.keyPrefix + "call-" + turnID
@@ -587,6 +607,12 @@ func (a *Adapter) turn(p *proto.Prompt) {
 	emit(agentEnd)
 	entries = append(entries, agentStart, agentEnd)
 	emit(proto.Event{Kind: proto.EventTurnEnded, StopReason: proto.StopEndTurn})
+}
+
+func (a *Adapter) setLocalPrompt(p *proto.LocalPrompt) {
+	a.state.mu.Lock()
+	a.state.localPrompt = p
+	a.state.mu.Unlock()
 }
 
 // record ajoute les entrées d'un tour à la transcription.

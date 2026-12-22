@@ -329,7 +329,9 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 			e.info.Extra = h.Extra
 		}
 		e.info.LastActivity = now
+		replay := h.Stream != "" && h.Stream == e.source.Stream
 		received := r.useStream(e, h.Stream)
+		r.adoptLocalPrompt(e, h.LocalPrompt, replay)
 		r.save(e)
 		e.setTurn(initial == proto.StateRunning, h.TurnID)
 		r.save(e)
@@ -348,6 +350,7 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		State:          initial,
 		StartedAt:      now,
 		LastActivity:   now,
+		LocalPrompt:    openedAt(h.LocalPrompt, now),
 		Extra:          h.Extra,
 	}
 	if h.Link != nil {
@@ -458,6 +461,9 @@ func checkEvent(ev proto.Event) error {
 	if reservedKinds[ev.Kind] {
 		return errorf(proto.CodeBadRequest, "l'événement %s est réservé au démon", ev.Kind)
 	}
+	if ev.Kind == proto.EventLocalPromptOpened && ev.LocalPrompt == nil {
+		return errorf(proto.CodeBadRequest, "dialogue local sans description")
+	}
 	return nil
 }
 
@@ -544,6 +550,12 @@ func (r *Registry) PublishSeq(sessionID string, a Adapter, ev proto.Event, seq u
 		if ev.Title != "" {
 			e.info.Title = ev.Title
 		}
+		r.save(e)
+	case proto.EventLocalPromptOpened:
+		e.info.LocalPrompt = openedAt(ev.LocalPrompt, r.opts.Now())
+		r.save(e)
+	case proto.EventLocalPromptClosed:
+		e.info.LocalPrompt = nil
 		r.save(e)
 	}
 	return nil
@@ -693,6 +705,7 @@ func (r *Registry) end(e *entry, reason string) []*command {
 		delete(r.active, key)
 	}
 	e.info.EndReason = reason
+	e.info.LocalPrompt = nil
 	r.append(e, proto.Event{Kind: proto.EventSessionEnded, Reason: reason, Origin: &proto.Origin{Kind: proto.OriginDaemon}}, nil)
 	r.setState(e, proto.StateEnded)
 	return failed

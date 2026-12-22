@@ -111,6 +111,15 @@ var samples = []struct {
 		Approvals: []Approval{{ID: "ap-7f3a", TurnID: "t1", Source: ApprovalSourcePolicy, ToolCall: &ToolCall{ID: "call-2", Name: "bash"}}},
 	}}}},
 	{"hello_running", &Hello{Versions: []int{1}, Agent: Agent{Name: "example-agent"}, Capabilities: []string{CapCancel}, Cwd: "/w", AgentSessionID: "c0ffee", State: StateRunning, TurnID: "t3"}},
+	{"event_local_prompt_opened", &EventMsg{Seq: 32, Event: Event{Kind: EventLocalPromptOpened, TurnID: "t1", LocalPrompt: &LocalPrompt{Kind: PromptConfirm, Title: "Lancer rm -rf build ?"}}}},
+	{"event_local_prompt_closed", &EventMsg{Seq: 33, Event: Event{Kind: EventLocalPromptClosed, TurnID: "t1"}}},
+	{"hello_local_prompt", &Hello{Versions: []int{1}, Agent: Agent{Name: "example-agent"}, Capabilities: []string{CapLocalUI}, Cwd: "/w", AgentSessionID: "c0ffee",
+		State: StateRunning, TurnID: "t1", LocalPrompt: &LocalPrompt{Kind: PromptOther}}},
+	{"sessions_local_prompt", &Sessions{ID: "r7", Sessions: []SessionInfo{{
+		ID: "a1b2c3d4e5f6", Agent: Agent{Name: "example-agent"}, Capabilities: []string{CapLocalUI}, Cwd: "/w",
+		State: StateRunning, TurnID: "t1", StartedAt: t0, LastActivity: t0, FirstSeq: 1, LastSeq: 9,
+		LocalPrompt: &LocalPrompt{Kind: PromptConfirm, Title: "Lancer rm -rf build ?", OpenedAt: &t0},
+	}}}},
 	{"file_announce", &FileAnnounce{ID: "r8", SessionID: "a1b2c3d4e5f6", File: FileInfo{
 		Name: "capture.png", Size: 48213, MimeType: "image/png", Direction: DirectionToAgent,
 		SHA256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",

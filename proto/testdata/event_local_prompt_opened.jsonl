@@ -1,0 +1,1 @@
+{"type":"event","seq":32,"event":{"kind":"local_prompt_opened","turn_id":"t1","local_prompt":{"kind":"confirm","title":"Lancer rm -rf build ?"}}}

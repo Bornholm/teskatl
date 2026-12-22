@@ -270,8 +270,10 @@ type Approval struct {
 	TurnID string `json:"turn_id,omitempty"`
 	// ToolCall décrit l'appel visé : identifiant, nom, arguments.
 	ToolCall *ToolCall `json:"tool_call,omitempty"`
-	// Source vaut "agent" (mécanisme d'approbation de l'agent) ou "policy"
-	// (politique de l'adaptateur, pour un agent qui n'en a pas).
+	// Source vaut "agent" : le mécanisme d'approbation de l'agent, que
+	// l'adaptateur relaie. "policy" désigne une demande ajoutée par un
+	// adaptateur ; aucun ne le fait plus, la valeur reste acceptée pour les
+	// journaux et les adaptateurs plus anciens.
 	Source string `json:"source"`
 	// Deadline est l'échéance, si une expiration est configurée. À
 	// l'échéance, l'adaptateur refuse l'appel (RG-023).
@@ -288,6 +290,27 @@ type Approval struct {
 const (
 	ApprovalSourceAgent  = "agent"
 	ApprovalSourcePolicy = "policy"
+)
+
+// LocalPrompt décrit un dialogue ouvert dans l'interface locale de l'agent
+// et que Teskatl ne sait pas trancher : l'agent, ou une de ses extensions,
+// y attend une réponse. Les demandes d'approbation n'en sont pas.
+type LocalPrompt struct {
+	// Kind vaut "confirm", "select", "input" ou "other" (écran dont on ne
+	// sait pas s'il attend vraiment une réponse).
+	Kind string `json:"kind"`
+	// Title est le titre du dialogue, s'il est connu.
+	Title string `json:"title,omitempty"`
+	// OpenedAt est fixé par le démon.
+	OpenedAt *time.Time `json:"opened_at,omitempty"`
+}
+
+// Genres de dialogue local.
+const (
+	PromptConfirm = "confirm"
+	PromptSelect  = "select"
+	PromptInput   = "input"
+	PromptOther   = "other"
 )
 
 // Décisions d'un client.
@@ -376,6 +399,13 @@ const (
 	EventApprovalRequested = "approval_requested"
 	EventApprovalResolved  = "approval_resolved"
 
+	// Dialogue local, émis par l'adaptateur : un dialogue que Teskatl ne
+	// tranche pas s'est ouvert ou fermé dans l'interface locale. Un seul
+	// est décrit à la fois. L'état de la session ne change pas : un lecteur
+	// qui ignore ces événements voit un tour en cours.
+	EventLocalPromptOpened = "local_prompt_opened"
+	EventLocalPromptClosed = "local_prompt_closed"
+
 	// Journal : des événements manquent, par exemple pendant une coupure
 	// entre l'adaptateur et le démon.
 	EventHistoryGap = "history_gap"
@@ -414,6 +444,8 @@ type Event struct {
 	ToolCall *ToolCall `json:"tool_call,omitempty"`
 	// Approval d'une demande d'approbation, avec son issue une fois résolue.
 	Approval *Approval `json:"approval,omitempty"`
+	// LocalPrompt, pour local_prompt_opened.
+	LocalPrompt *LocalPrompt `json:"local_prompt,omitempty"`
 	// File d'un fichier offert ou reçu.
 	File *FileInfo `json:"file,omitempty"`
 
@@ -483,7 +515,10 @@ type SessionInfo struct {
 	// Approvals sont les demandes d'approbation en attente, dans l'ordre de
 	// leur arrivée : un client qui se (re)connecte les retrouve (F11-18).
 	Approvals []Approval `json:"approvals,omitempty"`
-	Extra     Extra      `json:"extra,omitempty"`
+	// LocalPrompt est le dialogue qui attend une réponse dans l'interface
+	// locale, absent sinon.
+	LocalPrompt *LocalPrompt `json:"local_prompt,omitempty"`
+	Extra       Extra        `json:"extra,omitempty"`
 }
 
 // HasCapability indique si la session déclare la capacité.

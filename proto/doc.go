@@ -56,8 +56,9 @@
 //
 // Un adaptateur dont la session déclare la capacité "approvals" envoie un
 // "approval_request" (numéroté dans son flux) quand un appel d'outil attend
-// une décision, que la demande vienne du mécanisme de l'agent ou de la
-// politique de l'adaptateur (champ source). Le démon la journalise
+// une décision du mécanisme d'approbation de l'agent (champ source).
+// Teskatl relaie ces demandes et n'en crée pas : un agent sans mécanisme
+// d'approbation ne déclare pas la capacité. Le démon la journalise
 // (événement approval_requested, de clé l'identifiant de la demande), la
 // range parmi les demandes en attente de la session (SessionInfo.Approvals)
 // et met la session dans l'état "awaiting_approval".
@@ -81,6 +82,15 @@
 // et son flux renvoie ce que le démon n'a pas journalisé. Un adaptateur qui
 // revient sur un autre flux (nouvelle instance) ne les maintient plus : le
 // démon les clôt comme annulées, de même à la fin de la session.
+//
+// # Dialogue local
+//
+// L'agent, ou une de ses extensions, peut attendre une réponse dans un
+// dialogue de l'interface locale que Teskatl ne sait pas trancher.
+// L'adaptateur le signale par local_prompt_opened et local_prompt_closed,
+// et le démon le garde dans SessionInfo.LocalPrompt. L'état de la session
+// reste celui du tour : un lecteur plus ancien ignore ces champs. Aucun
+// message n'y répond à distance.
 //
 // # Interruption
 //

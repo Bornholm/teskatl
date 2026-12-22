@@ -87,7 +87,10 @@ type Hello struct {
 	// permet au démon d'ignorer un envoi en double et à l'adaptateur de
 	// renvoyer ce que le démon n'a pas journalisé (ERR-01). Facultatif.
 	Stream string `json:"stream,omitempty"`
-	Extra  Extra  `json:"extra,omitempty"`
+	// LocalPrompt est le dialogue local ouvert au moment de l'annonce : il
+	// remplace ce que le démon savait. Facultatif.
+	LocalPrompt *LocalPrompt `json:"local_prompt,omitempty"`
+	Extra       Extra        `json:"extra,omitempty"`
 }
 
 // ClientHello ouvre une connexion de client.
