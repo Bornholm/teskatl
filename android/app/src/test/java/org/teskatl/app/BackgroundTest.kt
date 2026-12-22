@@ -74,4 +74,28 @@ class BackgroundTest {
         runCurrent()
         assertEquals(ServiceCommand.STOP, commands.last())
     }
+
+    // Démarrage refusé par Android : rien ne change dans les entrées, il est
+    // retenté à la demande (autorisation de notifier accordée).
+    @Test
+    fun refusedStartIsRetried() = runTest {
+        val repo = Repo(FakeTeskatlRepository(backgroundScope, clock = { t0 }))
+        val running = MutableStateFlow(false)
+        val commands = mutableListOf<ServiceCommand>()
+        // Le service ne démarre jamais : running reste faux.
+        val bg = Background(ApplicationProvider.getApplicationContext<Context>(), repo, backgroundScope, MutableStateFlow(true), running) { commands += it }
+        bg.start()
+        repo.machineList.value = listOf(Machine("m1", "Poste", "poste", pairedAt = t0, connection = ConnectionState.CONNECTED_DIRECT))
+        runCurrent()
+        assertEquals(listOf(ServiceCommand.START), commands)
+        bg.retry()
+        runCurrent()
+        assertEquals(listOf(ServiceCommand.START, ServiceCommand.START), commands)
+        // Le service tourne : une relance ne le redémarre pas.
+        running.value = true
+        runCurrent()
+        bg.retry()
+        runCurrent()
+        assertEquals(2, commands.size)
+    }
 }

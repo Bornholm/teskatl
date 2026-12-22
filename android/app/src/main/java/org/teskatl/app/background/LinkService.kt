@@ -144,9 +144,10 @@ class LinkService : Service() {
         }
 
         // Affiche de nouveau la notification permanente : Android ne montre
-        // pas celle émise avant l'autorisation de notifier.
+        // pas celle émise avant l'autorisation de notifier. Un service qui ne
+        // tourne pas (démarrage refusé) est retenté s'il doit tourner.
         fun refresh(context: Context) {
-            if (running.value) start(context)
+            if (running.value) start(context) else TeskatlApplication.from(context).background?.retry()
         }
 
         fun stop(context: Context) {

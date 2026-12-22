@@ -59,13 +59,17 @@ class Background(
     private val stoppedState = MutableStateFlow<StopReason?>(null)
     val stopped: StateFlow<StopReason?> = stoppedState
 
+    // Relance de la décision : un démarrage refusé par Android ne change
+    // aucune entrée, rien ne le retenterait sinon.
+    private val kick = MutableStateFlow(0)
+
     fun start() {
         scope.launch {
             var wasForeground = false
             combine(
                 repo.settings.map { it.keepInBackground }.distinctUntilChanged(),
                 repo.machines.map { it.isNotEmpty() }.distinctUntilChanged(),
-                stoppedState,
+                combine(stoppedState, kick) { s, _ -> s },
                 foreground,
                 running,
             ) { keep, machines, stopped, fg, run ->
@@ -75,6 +79,12 @@ class Background(
                 serviceCommand(keep, machines, stoppedState.value, fg, run)
             }.collect { if (it != ServiceCommand.NONE) control(it) }
         }
+    }
+
+    // Retente un démarrage qui n'a pas abouti (autorisation de notifier
+    // accordée, par exemple), si les conditions le demandent toujours.
+    fun retry() {
+        kick.value++
     }
 
     fun stoppedBy(reason: StopReason) {
