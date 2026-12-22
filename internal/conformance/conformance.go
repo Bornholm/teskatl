@@ -470,8 +470,8 @@ func hasPrompt(recs []proto.Record, prompt string) bool {
 	return false
 }
 
-// checkIDs vérifie qu'un identifiant de tour, de message, d'appel d'outil ou de
-// questionnaire ne sert qu'une fois dans la session : un client les prendrait
+// checkIDs vérifie qu'un identifiant de tour, de message, d'appel d'outil, de
+// questionnaire ou d'approbation ne sert qu'une fois dans la session : un client les prendrait
 // pour la même entrée.
 func checkIDs(t *testing.T, recs []proto.Record) {
 	t.Helper()
@@ -487,6 +487,8 @@ func checkIDs(t *testing.T, recs []proto.Record) {
 			id = ev.ToolCall.ID
 		case ev.Kind == proto.EventQuestionAsked && ev.Questionnaire != nil:
 			id = ev.Questionnaire.ID
+		case ev.Kind == proto.EventApprovalRequested && ev.Approval != nil:
+			id = ev.Approval.ID
 		}
 		if id == "" {
 			continue
