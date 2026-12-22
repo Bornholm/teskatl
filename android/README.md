@@ -52,7 +52,76 @@ décodés par `WireTest` ; à recopier quand le schéma change.
 
 - Révocation demandée par le téléphone : `not_supported`. Elle se fait sur la
   machine (`teskatl devices revoke`).
-- Notifications : phase 9.
+
+## Arrière-plan et notifications
+
+Le cœur Go appartient au processus de l'application (`TeskatlApplication`) :
+l'interface et le service l'utilisent tous deux, il n'y en a qu'un. Le
+service au premier plan `LinkService` ne fait que garder le processus et son
+réseau en vie écran éteint, avec une notification permanente qui donne l'état
+du lien et une action « Arrêter ».
+
+- Il tourne quand une machine est appairée et que le réglage « Rester
+  connecté en arrière-plan » est actif. Android interdit de le démarrer depuis
+  l'arrière-plan : il démarre à l'ouverture de l'application, ou au démarrage
+  du téléphone.
+- Type `remoteMessaging` (Android 14 et plus) : le téléphone relaie une
+  conversation avec un agent qui tourne sur une autre machine. Ce type n'a pas
+  de plafond de durée, alors que `dataSync` est limité à 6 h par 24 h depuis
+  Android 15 (`Service.onTimeout`). Il faudra le justifier dans la console
+  Play.
+- Si Android met fin au service (`onTimeout`) ou si l'utilisateur choisit
+  « Arrêter », le service s'arrête net. Après une échéance, une notification
+  l'explique. Le suivi reprend à la prochaine ouverture de l'application.
+- Démarrage avec le téléphone (réglage « Démarrer avec le téléphone ») :
+  `BOOT_COMPLETED` arrive après le premier déverrouillage, et seulement si
+  l'application a déjà été ouverte une fois. Android 15 interdit ce démarrage
+  aux types `dataSync`, `camera`, `mediaPlayback`, `phoneCall`,
+  `mediaProjection` et `microphone`, pas à `remoteMessaging`. Un refus est
+  gardé et dit dans les réglages.
+- Android 13 et plus : l'autorisation de notifier est demandée une fois,
+  après le premier appairage ; refusée, les réglages proposent de la donner.
+  Sans elle, le service tourne mais sa notification n'apparaît pas.
+- Batterie : un service au premier plan garde l'accès au réseau pendant la
+  mise en veille (Doze). Certains constructeurs arrêtent tout de même les
+  applications en arrière-plan : les réglages ouvrent la page d'optimisation
+  de la batterie d'Android. L'application ne demande pas l'exemption
+  directement (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), réservée par Google
+  Play à des cas précis.
+
+Notifications (`notifications/`) : demandes d'approbation, fins de tour,
+échecs de tour et fichiers reçus, sur des canaux distincts, regroupées par
+session.
+
+- Elles respectent les réglages par type, par machine et par session.
+- La session affichée à l'écran n'est pas notifiée, et ses notifications sont
+  retirées quand elle s'affiche.
+- Une demande d'approbation tranchée ailleurs retire sa notification.
+- Les actions Accepter et Refuser n'existent que si le contenu de l'écran
+  verrouillé est « Complet ». Elles exigent le déverrouillage (Android 12 et
+  plus) et passent par le même chemin que l'interface ; la notification
+  montre ensuite le résultat effectif.
+- Toucher une notification ouvre sa conversation, ou le détail de la demande
+  d'approbation.
+- Les demandes d'approbation viennent de la liste des sessions, relevée
+  toutes les 5 s. Les autres notifications viennent du suivi des sessions
+  vivantes, à partir du dernier numéro connu : un événement rejoué depuis
+  l'historique n'est jamais notifié.
+
+### Limite : pas de réveil par push
+
+Le réveil par push (FCM ou UnifiedPush, F16-13 à F16-15) n'est pas fait et
+n'est pas décidé. Rien n'arrive donc quand le processus ne tourne pas :
+
+- application fermée de force, ou retirée par certains gestionnaires de
+  batterie de constructeur ;
+- service arrêté par « Arrêter », par une échéance d'Android, ou réglage
+  coupé ;
+- démarrage du téléphone refusé, ou avant le premier déverrouillage.
+
+Dans ces cas, les demandes d'approbation en attente et les événements
+apparaissent à la prochaine ouverture de l'application. Les fins de tour
+survenues pendant l'arrêt ne sont pas notifiées après coup.
 
 ## Joindre une machine hors du réseau local
 
