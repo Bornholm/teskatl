@@ -1,6 +1,6 @@
 // Copié de github.com/bornholm/tianguis/adapters/libp2p/transport.go (v0.6.2,
 // 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs ; ForgetAddrs
-// ajouté, NoHolePunching ajouté.
+// ajouté, NoHolePunching et Announce ajoutés.
 
 // Package libp2p adapte go-libp2p à l'interface transport.Transport.
 //
@@ -56,6 +56,12 @@ type Options struct {
 	// NoHolePunching désactive le hole punching (DCUtR) : un relais public
 	// n'est jamais joint par un circuit, il n'en a pas l'usage.
 	NoHolePunching bool
+	// Announce liste les adresses publiques que l'hôte ne peut pas
+	// connaître (NAT, nom DNS), annoncées en plus des siennes : /dns4/<nom>
+	// prend chaque transport et port d'écoute, /dns4/<nom>/tcp/443 est
+	// gardée telle quelle. Une identité /p2p/<id> finale doit être celle
+	// de l'hôte.
+	Announce []string
 	// Extra ajoute des options libp2p.
 	Extra []libp2p.Option
 }
@@ -79,6 +85,7 @@ type Transport struct {
 	handlers map[transport.ProtocolID]bool
 	closed   atomic.Bool
 	relays   *relaySet
+	announce []ma.Multiaddr
 }
 
 var _ transport.Transport = (*Transport)(nil)
@@ -95,13 +102,18 @@ func New(opts Options) (*Transport, error) {
 	if err != nil {
 		return nil, err
 	}
+	announce, err := parseAnnounce(opts.Announce, key)
+	if err != nil {
+		return nil, err
+	}
 	var self atomic.Value
 	factory := func(addrs []ma.Multiaddr) []ma.Multiaddr {
 		h, ok := self.Load().(host.Host)
 		if !ok {
 			return addrs
 		}
-		return expandAddrs(h.Network().ListenAddresses(), addrs)
+		listen := h.Network().ListenAddresses()
+		return unique(append(announcedAddrs(announce, listen), expandAddrs(listen, addrs)...))
 	}
 	relays := &relaySet{}
 	relayOpts, err := relayOptions(opts, relays)
@@ -125,7 +137,7 @@ func New(opts Options) (*Transport, error) {
 	}
 	self.Store(h)
 	ctx, cancel := context.WithCancel(context.Background())
-	t := &Transport{h: h, opts: opts, ctx: ctx, cancel: cancel, handlers: map[transport.ProtocolID]bool{}, relays: relays}
+	t := &Transport{h: h, opts: opts, ctx: ctx, cancel: cancel, handlers: map[transport.ProtocolID]bool{}, relays: relays, announce: announce}
 	// QUIC ne passe pas par l'upgrader : on vérifie son échange de clés à
 	// l'établissement et on ferme une connexion classique.
 	h.Network().Notify(&network.NotifyBundle{ConnectedF: func(_ network.Network, c network.Conn) {
@@ -145,6 +157,16 @@ func (t *Transport) LocalPeer() transport.PeerID { return transport.PeerID(t.h.I
 func (t *Transport) Addrs() []string {
 	var out []string
 	for _, a := range t.h.Addrs() {
+		out = append(out, a.String()+"/p2p/"+t.h.ID().String())
+	}
+	return out
+}
+
+// Announced renvoie les adresses déclarées par Options.Announce, suffixées
+// par l'identité.
+func (t *Transport) Announced() []string {
+	var out []string
+	for _, a := range announcedAddrs(t.announce, t.h.Network().ListenAddresses()) {
 		out = append(out, a.String()+"/p2p/"+t.h.ID().String())
 	}
 	return out

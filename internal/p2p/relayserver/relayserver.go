@@ -51,6 +51,9 @@ type Options struct {
 	KeyFile string
 	// ListenAddrs par défaut : ListenAddrs(DefaultPort).
 	ListenAddrs []string
+	// Announce : adresses publiques que le relais ne peut pas connaître
+	// (voir libp2p.Options.Announce).
+	Announce []string
 	// Limits règle le relais Circuit v2 ; les valeurs nulles prennent celles
 	// de go-libp2p, sauf le tampon (64 Kio) et les limites par circuit
 	// (aucune).
@@ -72,6 +75,7 @@ func Start(opts Options) (*Server, error) {
 		KeyFile:         opts.KeyFile,
 		ListenAddrs:     opts.ListenAddrs,
 		PublicReachable: true,
+		Announce:        opts.Announce,
 		NoHolePunching:  true,
 	})
 	if err != nil {
@@ -96,6 +100,10 @@ func (s *Server) ID() string { return string(s.tr.LocalPeer()) }
 // Addrs rend les adresses complètes du relais (…/p2p/<id>), à donner à
 // teskatl init --relay et --rendezvous.
 func (s *Server) Addrs() []string { return s.tr.Addrs() }
+
+// Announced rend les adresses déclarées par Options.Announce ; Addrs les
+// contient aussi.
+func (s *Server) Announced() []string { return s.tr.Announced() }
 
 // Close arrête le relais : les circuits en cours sont coupés.
 func (s *Server) Close() error {
