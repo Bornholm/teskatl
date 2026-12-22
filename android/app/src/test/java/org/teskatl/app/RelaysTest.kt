@@ -47,7 +47,11 @@ class RelaysTest {
         var answer = found
         var gate: CompletableDeferred<Unit>? = null
         val asked = mutableListOf<String>()
-        override suspend fun updateSettings(transform: (Settings) -> Settings) = settings.update(transform)
+        var saving: CompletableDeferred<Unit>? = null
+        override suspend fun updateSettings(transform: (Settings) -> Settings) {
+            saving?.await()
+            settings.update(transform)
+        }
         override suspend fun relays() = known
         override suspend fun resolveRelay(address: String): RelayAddress {
             asked += address
@@ -151,6 +155,26 @@ class RelaysTest {
         vm.remove(site)
         settle()
         assertEquals(listOf(direct) to listOf(old), r.settings.value.relays to r.settings.value.rendezvous)
+    }
+
+    @Test
+    fun addAnywayIsSentOnce() = runTest(main) {
+        val r = repo()
+        val vm = RelaysViewModel(r)
+        settle()
+        r.answer = failed(FailureCode.RELAY_NO_ANSWER)
+        vm.edit(site)
+        vm.add()
+        settle()
+        r.saving = CompletableDeferred()
+        vm.addAnyway()
+        settle()
+        assertTrue(vm.state.value.adding)
+        assertFalse(vm.state.value.canAdd || vm.state.value.canAddAnyway)
+        r.saving!!.complete(Unit)
+        settle()
+        assertFalse(vm.state.value.adding)
+        assertEquals(listOf(site), r.settings.value.relays)
     }
 
     @Test

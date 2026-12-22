@@ -137,6 +137,7 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
 
     fun addAnyway() {
         val r = local.value.refused?.takeIf { state.value.canAddAnyway } ?: return
+        local.update { it.copy(adding = true, refused = null) }
         adding = viewModelScope.launch { save(r) }
     }
 
