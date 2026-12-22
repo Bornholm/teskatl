@@ -2,6 +2,41 @@
 
 Version du schéma : 1 (`Mobile.SchemaVersion`). Les fichiers de `testdata/` donnent un exemple de chaque objet ; `TestSchema` vérifie que le code les produit et les relit à l'identique.
 
+## Changements depuis `phase-7-mobile`
+
+Tout est ajouté, rien n'est renommé ni retiré : la version du schéma reste 1 et un client écrit contre `phase-7-mobile` compile et fonctionne toujours. `Listener` est inchangé.
+
+Méthodes de `Core` :
+
+| Changement | Signature (Go) |
+|---|---|
+| Implémentée (rendait `not_supported`) : rend un `transfer` | `SendFile(machineID, sessionID, path, name, mimeType string) (string, error)` |
+| Implémentée : rend un `transfer` | `DownloadFile(machineID, transferID, destDir string) (string, error)`. `destDir` accepte aussi un chemin de fichier nouveau. |
+| Implémentée | `CancelTransfer(transferID string) error` |
+| Implémentée : rend un tableau de `transfer` (vides acceptés) | `Transfers(machineID, sessionID string) (string, error)` |
+| Nouvelle | `Transfer(transferID string) (string, error)` |
+| Nouvelle | `ResumeTransfer(transferID string) (string, error)` |
+| Nouvelle | `RemoveTransfer(transferID string, deleteLocalFile bool) error` |
+| Nouvelle | `SendInstructionWithFiles(machineID, sessionID, commandID, text, delivery, targetTurn, transferIDsJSON string) (string, error)` |
+| Nouvelle | `SetTransferListener(l TransferListener)` |
+| Comportement : aucun rappel après le retour, rappel en cours attendu (5 s au plus) | `Close() error` |
+| Comportement : la nouvelle commande est créée avant le retrait de l'ancienne ; un échec garde l'ancienne | `RetryCommand(commandID, newCommandID string) (string, error)` |
+
+Nouvelle interface : `TransferListener { OnTransfer(transferJSON string) }`.
+
+JSON :
+
+- Nouvel objet `transfer` (voir plus bas), dans `onTransfer`, `transfers`, `transfer`, `sendFile`, `downloadFile`, `resumeTransfer`.
+- `command` : nouveau champ facultatif `attachments` (tableau d'identifiants de `transfer`).
+- `storage.files_bytes` : n'est plus toujours 0.
+- `command.state` : `unknown` est désormais atteint aussi par une commande partie sans accusé final (3 envois, ou machine injoignable plus de deux délais d'accusé après l'envoi), avec `failure.code` = `result_unknown`. Une commande jamais partie retourne à `queued`.
+
+Codes d'erreur nouveaux : `unknown_transfer`, `source_unavailable`, `destination_refused`, `transfer_in_use`, `attachment_failed`, `attachment_pending`. Les fonctions de fichiers ne rendent plus `not_supported` ; `requestRevocation` le rend toujours. Une erreur `storage` peut désormais signaler un historique inutilisable après une compaction ratée : le cœur est alors à fermer et à rouvrir.
+
+Constantes de `Mobile` nouvelles : `TransferOffered`, `TransferQueued`, `TransferInProgress`, `TransferSuspended`, `TransferVerified`, `TransferFailed`, `TransferCancelled`, `DirectionToAgent`, `DirectionToClient`, et les `Code*` ci-dessus.
+
+Autres comportements : `unfollow` désabonne vraiment la session sur la machine ; une interruption en attente est close (`onInterrupting(m, s, "")`) quand sa session quitte la liste ; un marqueur de trou (`history_gap`) n'est plus perdu si le suivi s'arrête juste après.
+
 ## Conventions
 
 - Les noms de champ sont en snake_case. Un champ facultatif peut manquer : il vaut alors sa valeur par défaut (chaîne vide, 0, faux, liste vide, null).
