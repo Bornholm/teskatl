@@ -31,9 +31,11 @@ JSON :
 - `storage.files_bytes` : n'est plus toujours 0.
 - `command.state` : `unknown` est désormais atteint aussi par une commande partie sans accusé final (3 envois, ou machine injoignable plus de deux délais d'accusé après l'envoi), avec `failure.code` = `result_unknown`. Une commande jamais partie retourne à `queued`.
 
-Codes d'erreur nouveaux : `unknown_transfer`, `source_unavailable`, `destination_refused`, `transfer_in_use`, `attachment_failed`, `attachment_pending`. Les fonctions de fichiers ne rendent plus `not_supported` ; `requestRevocation` le rend toujours. Une erreur `storage` peut désormais signaler un historique inutilisable après une compaction ratée : le cœur est alors à fermer et à rouvrir.
+Codes d'erreur nouveaux : `unknown_transfer`, `source_unavailable`, `destination_refused`, `transfer_in_use`, `attachment_failed`, `attachment_pending`. Les fonctions de fichiers et `requestRevocation` ne rendent plus `not_supported`. Une erreur `storage` peut désormais signaler un historique inutilisable après une compaction ratée : le cœur est alors à fermer et à rouvrir.
 
 Constantes de `Mobile` nouvelles : `TransferOffered`, `TransferQueued`, `TransferInProgress`, `TransferSuspended`, `TransferVerified`, `TransferFailed`, `TransferCancelled`, `DirectionToAgent`, `DirectionToClient`, et les `Code*` ci-dessus.
+
+Révocation demandée par le téléphone : `RequestRevocation(machineID string) error` fonctionne (même signature). La machine révoque ce téléphone seulement, confirme, coupe ses flux ; le téléphone oublie alors la machine comme `forgetMachine` et émet `onMachines`. Erreurs : `unknown_machine`, `machine_unreachable` (hors ligne, rien ne change), `result_unknown` (réponse perdue : rappeler à la reconnexion). Les autres requêtes d'administration restent refusées aux appareils (`bad_request`).
 
 Autres comportements : `unfollow` désabonne vraiment la session sur la machine ; une interruption en attente est close (`onInterrupting(m, s, "")`) quand sa session quitte la liste ; un marqueur de trou (`history_gap`) n'est plus perdu si le suivi s'arrête juste après.
 
@@ -62,7 +64,7 @@ Les codes du contrat du démon (`proto`, constantes `Code*`) passent tels quels 
 | `machine_unreachable` | Machine injoignable ou téléphone hors ligne. La commande n'est pas partie. |
 | `result_unknown` | La connexion est tombée après l'envoi et avant l'accusé final. Rien n'est renvoyé seul. |
 | `unknown_machine` | Aucune machine appairée ne porte cet identifiant. |
-| `not_supported` | Fonction prévue mais pas encore prise en charge (révocation demandée par le téléphone). |
+| `not_supported` | Fonction prévue mais pas encore prise en charge (aucune à ce jour). |
 | `closed` | Le cœur est fermé. |
 | `unknown_command` | Aucune commande de ce téléphone ne porte cet identifiant. |
 | `command_in_flight` | Commande en cours de transmission : ni suppression ni nouvel essai. |
@@ -100,7 +102,7 @@ Le paquet Java est `org.teskatl.core.mobile`. Les fonctions de paquet sont des m
 | `(*Core) Machines() (string, error)` | `machines()` | tableau de `machine` |
 | `(*Core) RenameMachine(machineID, name string) (string, error)` | `renameMachine(String, String)` | `machine` |
 | `(*Core) ForgetMachine(machineID string) error` | `forgetMachine(String)` | |
-| `(*Core) RequestRevocation(machineID string) error` | `requestRevocation(String)` | toujours `not_supported` |
+| `(*Core) RequestRevocation(machineID string) error` | `requestRevocation(String)` | la machine révoque le téléphone, puis le téléphone l'oublie ; machine connectée requise |
 | `(*Core) Pair(input string) (string, error)` | `pair(String)` | `pair_result` |
 | `(*Core) CancelPairing()` | `cancelPairing()` | |
 | `(*Core) Sessions(machineID string) (string, error)` | `sessions(String)` | tableau de `session` |
@@ -341,8 +343,8 @@ Exemples : `testdata/pair_*.json`.
 | `network` | état tenu par l'application, transmis par `setNetworkAvailable` |
 | `reconnect` | `reconnect` |
 | `renameMachine`, `finishPairing` | `renameMachine` |
-| `forgetMachine(id, requestRevocation)` | `forgetMachine`. La révocation demandée rend `not_supported` (`RevocationResult.NotConfirmed`). |
-| `requestRevocation` | `not_supported` : le contrat distant ne le permet pas. |
+| `forgetMachine(id, requestRevocation)` | `requestRevocation` si la révocation est demandée (`RevocationResult.Confirmed` au succès, `NotConfirmed` sur `machine_unreachable` ou `result_unknown`), sinon `forgetMachine`. |
+| `requestRevocation` | `requestRevocation` : `revoke_self` sur le flux de session ; la machine confirme, coupe les flux du téléphone, puis le téléphone oublie la machine (comme `forgetMachine`). Hors ligne : `machine_unreachable`, rien ne change. Réponse perdue : `result_unknown` ; un nouvel appel à la reconnexion conclut. |
 | `setMachineNotifications` | réglage de l'application |
 | `pair`, `cancelPairing` | `pair` (bloquant), `onPairingStep`, `cancelPairing` |
 | `sessions`, `session` | `sessions()`, `onSessions`, `refreshSessions` |

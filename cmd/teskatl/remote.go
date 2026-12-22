@@ -13,7 +13,7 @@ import (
 	"github.com/bornholm/teskatl/internal/remote/client"
 )
 
-const remoteUsage = `Usage : teskatl remote <pair|machines|rename|forget> [options]
+const remoteUsage = `Usage : teskatl remote <pair|machines|rename|forget|unpair> [options]
 Client distant : joue le rôle du téléphone depuis un terminal, avec son
 propre répertoire d'état (--client-state).
   pair <contenu-ou-code>   s'appaire avec une machine : contenu du QR code
@@ -22,6 +22,8 @@ propre répertoire d'état (--client-state).
   rename <machine> <nom>   renomme une machine sur ce client
   forget <machine>         oublie une machine sur ce client (sans la
                            prévenir : ce n'est pas une révocation)
+  unpair <machine>         demande à la machine de révoquer cet appareil,
+                           puis l'oublie
 Ensuite : teskatl sessions --remote <machine>, teskatl attach --remote
 <machine> <session>.`
 
@@ -125,6 +127,20 @@ func runRemote(args []string) int {
 			err := rc.ForgetMachine(a[0])
 			if err == nil {
 				fmt.Println("Machine oubliée sur ce client. Elle autorise toujours cet appareil tant qu'elle ne l'a pas révoqué.")
+			}
+			return err
+		})
+	case "unpair":
+		return remoteChange("unpair", "<machine>", 1, args, func(rc *client.Client, a []string) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			d, err := rc.Unpair(ctx, a[0])
+			if err == nil {
+				name := d.Name
+				if name == "" {
+					name = rc.PeerID()
+				}
+				fmt.Printf("Appareil %s révoqué par la machine, machine oubliée sur ce client.\n", name)
 			}
 			return err
 		})

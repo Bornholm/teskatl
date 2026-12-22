@@ -8,6 +8,7 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/peer"
 
+	"github.com/bornholm/teskatl/internal/clientapi"
 	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/p2p/libp2p"
 	"github.com/bornholm/teskatl/internal/p2p/transport"
@@ -49,11 +50,23 @@ func deviceError(err error) error {
 // RevokeDevice implémente local.Admin : la révocation est persistée, puis
 // les flux ouverts de l'appareil sont coupés (F04-05, SEC-05).
 func (n *Node) RevokeDevice(ref string) (proto.DeviceInfo, error) {
+	d, err := n.revoke(ref, nil)
+	if err != nil {
+		return proto.DeviceInfo{}, err
+	}
+	return n.deviceInfo(d), nil
+}
+
+// revoke révoque un appareil, coupe ses flux sauf keep, et efface ses
+// transferts inachevés. La révocation est persistée et les flux retirés
+// sous n.mu, le verrou de l'acceptation des flux : aucun flux de
+// l'appareil n'est accepté ensuite.
+func (n *Node) revoke(ref string, keep *deviceStream) (pairing.Device, error) {
 	n.mu.Lock()
 	d, err := n.opts.Devices.Revoke(ref)
 	if err != nil {
 		n.mu.Unlock()
-		return proto.DeviceInfo{}, deviceError(err)
+		return pairing.Device{}, deviceError(err)
 	}
 	streams := n.streams[d.ID]
 	delete(n.streams, d.ID)
@@ -61,13 +74,33 @@ func (n *Node) RevokeDevice(ref string) (proto.DeviceInfo, error) {
 	delete(n.files, d.ID)
 	n.mu.Unlock()
 	for ds := range streams {
-		ds.st.Reset()
+		if ds != keep {
+			ds.st.Reset()
+		}
 	}
 	// Les flux coupés, ses transferts inachevés ne peuvent plus reprendre :
 	// ils sont effacés (place et quota rendus).
 	dropped := n.dropFiles(d.ID, owned)
-	n.opts.Logger.Info("appareil révoqué", "device", d.Name, "peer", d.ID, "streams", len(streams), "transfers", dropped)
-	return n.deviceInfo(d), nil
+	n.opts.Logger.Info("appareil révoqué", "device", d.Name, "peer", d.ID, "streams", len(streams), "transfers", dropped, "by_device", keep != nil)
+	return d, nil
+}
+
+// revokeSelf répond à revoke_self : l'appareil du flux ds retire son
+// propre appairage. Seule l'identité authentifiée du flux est révoquée,
+// jamais une désignation fournie par l'appareil. La réponse part avant la
+// fermeture du flux : l'appareil sait que la révocation a eu lieu.
+func (n *Node) revokeSelf(peer string, ds *deviceStream, id string) {
+	d, err := n.revoke(peer, ds)
+	if err == nil && d.ID != peer {
+		// Impossible : l'identité exacte est cherchée d'abord.
+		err = errorf(proto.CodeInternal, "appareil révoqué inattendu")
+	}
+	if err != nil {
+		_ = ds.Send(&proto.Error{ID: id, Code: clientapi.CodeOf(err), Message: err.Error()})
+		return
+	}
+	_ = ds.Send(&proto.DeviceMsg{ID: id, Device: n.deviceInfo(d)})
+	ds.st.Close()
 }
 
 // RenameDevice implémente local.Admin. Les commandes déjà journalisées

@@ -113,6 +113,16 @@ func (n *Node) serveDevice(st transport.Stream, protocol string) {
 	}
 	opts.Status = n.clientStatus
 	opts.FilesElsewhere = proto.ProtocolFile
+	// Seule requête d'administration ouverte à un appareil : retirer son
+	// propre appairage. Les autres restent réservées aux clients locaux
+	// (bad_request).
+	opts.Handle = func(m proto.Message) bool {
+		rs, ok := m.(*proto.RevokeSelf)
+		if ok {
+			n.revokeSelf(peer, ds, rs.ID)
+		}
+		return ok
+	}
 	log.Info("appareil connecté", "client", h.Client, "path", n.pathOf(peer))
 	clientapi.Serve(ds, h, opts)
 	log.Info("appareil déconnecté")

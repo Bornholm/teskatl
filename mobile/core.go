@@ -428,11 +428,37 @@ func (c *Core) ForgetMachine(machineID string) error {
 	return nil
 }
 
-// RequestRevocation demanderait à la machine de retirer l'autorisation
-// de ce téléphone. Le contrat distant ne le permet pas encore : la
-// révocation se fait sur la machine (teskatl devices revoke).
+// RequestRevocation demande à la machine de retirer l'appairage de ce
+// téléphone (revoke_self), puis oublie la machine comme ForgetMachine
+// (lien, historique, sessions, commandes, transferts). La machine doit
+// être connectée : sinon machine_unreachable, et rien ne change. Une
+// machine qui refuse déjà le téléphone (révoqué, ou appairage effacé) est
+// oubliée aussi. Une réponse perdue rend result_unknown : la machine a pu
+// révoquer le téléphone ; un nouvel appel, à la reconnexion, conclut
+// (refus de la machine, donc oubli).
 func (c *Core) RequestRevocation(machineID string) error {
-	return errorf(CodeNotSupported, "révocation demandée par le téléphone : non prise en charge, révoquer depuis la machine")
+	ml, err := c.linkOf(machineID)
+	if err != nil {
+		return err
+	}
+	if !ml.connected() {
+		if ml.refused() {
+			return c.ForgetMachine(machineID)
+		}
+		return errorf(CodeMachineUnreachable, "machine hors ligne : la révocation demande une connexion")
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, c.cmdTO)
+	defer cancel()
+	_, err = ml.link.RevokeSelf(ctx)
+	switch {
+	case err == nil, errors.Is(err, client.ErrUnauthorized):
+		return c.ForgetMachine(machineID)
+	case errors.Is(err, client.ErrNotConnected):
+		return errorf(CodeMachineUnreachable, "machine hors ligne : la révocation demande une connexion")
+	case errors.Is(err, client.ErrUnreachable), errors.Is(err, context.DeadlineExceeded):
+		return errorf(CodeResultUnknown, "révocation sans réponse de la machine : %v", err)
+	}
+	return coded(err)
 }
 
 // --- Appairage --------------------------------------------------------------

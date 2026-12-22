@@ -170,6 +170,7 @@ var samples = []struct {
 	{"list_devices", &ListDevices{ID: "r10"}},
 	{"devices", &Devices{ID: "r10", Devices: []DeviceInfo{{ID: "12D3KooWPhone", Name: "Pixel", PairedAt: t0, LastSeen: &deadline}, {ID: "12D3KooWOld", Name: "Ancien", PairedAt: t0, RevokedAt: &deadline}}}},
 	{"revoke_device", &RevokeDevice{ID: "r11", Device: "Pixel"}},
+	{"revoke_self", &RevokeSelf{ID: "r13"}},
 	{"rename_device", &RenameDevice{ID: "r12", Device: "12D3KooWPhone", Name: "Téléphone"}},
 	{"device", &DeviceMsg{ID: "r12", Device: DeviceInfo{ID: "12D3KooWPhone", Name: "Téléphone", PairedAt: t0}}},
 }
