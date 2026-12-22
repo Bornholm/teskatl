@@ -1,0 +1,60 @@
+# Command line
+
+`teskatl --help` lists the commands and `teskatl <command> --help` gives each one's options. Help and output are in French.
+
+| Command | What it does |
+|---|---|
+| `teskatl daemon` | runs the daemon in the foreground |
+| `teskatl init` | writes the configuration: name, relays, rendezvous (see [configuration.md](configuration.md)) |
+| `teskatl doctor` | checks the configuration, the daemon, listening, each relay and rendezvous server, and the devices, and says what to fix |
+| `teskatl status` | daemon state, remote access, relays, connected devices (`--json` available) |
+| `teskatl sessions` | running and recent sessions, with their agent and state (`--all` adds ended ones) |
+| `teskatl attach <session>` | follows a session and sends each typed line as an instruction |
+| `teskatl send <session> <file>` | offers a file to the session's clients, or with `--to-agent` gives it to the agent |
+| `teskatl pair` | opens a pairing: short code and QR code |
+| `teskatl devices list` | paired devices (`--all` includes revoked ones) |
+| `teskatl devices revoke <device>` | revokes a device and closes its connections |
+| `teskatl devices rename <device> <name>` | renames a device |
+| `teskatl remote ...` | terminal client that plays the phone, see below |
+| `teskatl version` | prints the version |
+
+A device is named by its identity, a prefix or suffix of it, or its name.
+
+Exit codes: 0 success, 1 failure, 2 usage error, 3 daemon unreachable, 4 another daemon already holds the socket or the state file.
+
+## Pairing
+
+```sh
+teskatl pair
+```
+
+The command prints a short code and a QR code. They are valid for 5 minutes (`--ttl`) and allow 3 attempts (`--attempts`). A wrong code does not use up the offer: the same code works again until the attempts run out. The command returns once a phone is paired.
+
+## Following a session
+
+`teskatl attach <session>` prints the session's events and sends each line you type as an instruction. `--from <seq>` replays the log after a sequence number, and `--resume` picks up after the last event a previous `attach` printed. `--json` prints raw events and acknowledgements as JSONL.
+
+Inside `attach`, `/help` lists the commands: `/steer`, `/followup`, `/accept`, `/deny`, `/abort`, `/file`, `/save`. `/file <path> [text]` sends a file to the agent with an optional instruction.
+
+## The terminal client
+
+`teskatl remote` plays the role of the phone from another terminal, over libp2p, with its own state directory. It is how the network path is tested without Android.
+
+```sh
+teskatl remote pair --client-state /tmp/phone <QR code content or code>
+teskatl remote machines --client-state /tmp/phone
+teskatl sessions --remote workstation --client-state /tmp/phone
+teskatl attach --remote workstation --client-state /tmp/phone <session>
+```
+
+`teskatl remote` subcommands:
+
+| Subcommand | What it does |
+|---|---|
+| `pair <content-or-code>` | pairs with a machine, from the QR code content printed by `teskatl pair` or from the code |
+| `machines` | lists paired machines |
+| `rename <machine> <name>` | renames a machine on this client |
+| `forget <machine>` | forgets a machine on this client, without telling it (not a revocation) |
+| `unpair <machine>` | asks the machine to revoke this device, then forgets it |
+
+`sessions --remote` and `attach --remote` accept `--relay`, `--rendezvous`, `--no-mdns` and `--force-relay` (relays only, to test the relayed path). `--device-name` sets the name proposed at pairing.

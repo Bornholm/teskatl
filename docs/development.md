@@ -1,0 +1,79 @@
+# Development
+
+## Requirements
+
+- Go 1.27 or newer, for the daemon, the relay and the mobile core.
+- Node.js, for the Pi extension's type check and tests. CI uses Node 26.
+- For the app: JDK 21, the Android SDK and NDK 27.2.12479018 (see [android.md](android.md)).
+
+## Make targets
+
+```sh
+make build        # build/bin/teskatl and build/bin/teskatl-relay
+make relay        # build/bin/teskatl-relay only
+make test         # go test ./...
+make test-race    # go test -race ./...
+make lint         # make neutral, gofmt check, go vet
+make neutral      # no agent-specific names outside adapters/
+make adapter-pi   # Pi extension: npm ci, tsc --noEmit, node --test
+make aar          # Android archive of the mobile core, then mobile/check-aar.sh
+make dist         # release archives in dist/ (see releasing.md)
+```
+
+`make` alone runs `lint` and `test`.
+
+## Agent neutrality
+
+The daemon, the local contract, the CLI and the mobile core must not know any agent (rule PF-09 of the specification). `make neutral` greps `cmd`, `internal`, `proto` and `mobile` for Pi's name and for Pi-specific event and API names, and fails on a match. Anything specific to an agent belongs in its adapter under `adapters/`.
+
+## Tests
+
+- `go test ./...` covers the daemon, the protocols, the terminal client, the mobile core and the relay. Relayed paths run through a local `teskatl-relay`.
+- `proto/testdata/` holds one golden file per message of the local contract. The Pi extension's fixtures in `adapters/pi/test/testdata/` are decoded strictly into the Go contract types by `adapters/pi/contract_test.go`, so a fixture that no longer matches the contract fails the Go tests.
+- `mobile/testdata/` holds one JSON example per object of the mobile schema. `TestSchema` checks the code produces and reads them back unchanged. The Android tests use a copy (see [android.md](android.md#tests)).
+- `internal/conformance` is a suite any adapter must pass. `internal/testadapter` is a scripted fake adapter that passes it without any agent.
+- `adapters/pi/conformance_test.go` runs that suite against a real interactive Pi session in a pseudo-terminal. It uses your model provider account, so it only runs with `TESKATL_PI_CONFORMANCE=1` and needs `pi` and `script` in the `PATH`:
+
+  ```sh
+  TESKATL_PI_CONFORMANCE=1 go test ./adapters/pi -run TestPiConformance
+  ```
+
+When you run a daemon by hand during development, point it at throwaway paths so it does not touch your real one:
+
+```sh
+export TESKATL_SOCKET=/tmp/teskatl-dev/daemon.sock TESKATL_STATE=/tmp/teskatl-dev/state.db
+teskatl daemon
+```
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request, with no secrets:
+
+- `make neutral`, `make lint`, `go test -race ./...` and `make dist` (every published platform must build);
+- `make adapter-pi`;
+- `make aar`, then `./gradlew assembleDebug testDebugUnitTest`.
+
+The Pi conformance test does not run in CI.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `cmd/teskatl` | daemon and CLI |
+| `cmd/teskatl-relay` | relay and rendezvous server |
+| `proto` | local contract (JSONL), golden files |
+| `internal/local` | Unix socket server |
+| `internal/session` | session registry, logs, cursors |
+| `internal/remote` | libp2p protocols for sessions and files |
+| `internal/pairing` | short-code pairing |
+| `internal/p2p` | libp2p host, mDNS, relay client and server, rendezvous |
+| `internal/files` | storage of exchanged files |
+| `internal/store` | bbolt state file |
+| `internal/conformance`, `internal/testadapter` | adapter conformance suite, fake adapter |
+| `mobile` | gomobile core for the app |
+| `adapters/pi` | Pi extension (TypeScript) |
+| `android` | Android app |
+| `deploy/systemd` | systemd units for the daemon and the relay |
+| `scripts` | release scripts |
+
+Comments and messages in the code are in French.

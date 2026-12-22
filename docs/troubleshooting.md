@@ -1,0 +1,29 @@
+# Troubleshooting
+
+Start with `teskatl doctor`. It checks the configuration, the daemon, listening, each relay and each rendezvous server, then the devices, and prints a fix for each problem it finds.
+
+## The daemon does not answer
+
+`teskatl` commands exit with code 3 and print `Le démon est-il démarré ? (teskatl daemon)`.
+
+- With systemd, look at `systemctl --user status teskatl` and `journalctl --user -u teskatl`.
+- Without systemd, run `teskatl daemon` in a terminal to read its log.
+
+## The service stopped with code 4
+
+Another daemon already holds the socket or the state file, usually one the Pi extension started before the service. `teskatl status` prints its pid. Stop it, then `systemctl --user restart teskatl`. To avoid it next time, set `TESKATL_SPAWN=systemd` for Pi (see [pi-adapter.md](pi-adapter.md)).
+
+## Pi does not see the daemon
+
+Check that Pi and the daemon use the same `TESKATL_SOCKET`, and read the extension log (set `TESKATL_PI_LOG` to a file). `TESKATL_DISABLE=1` in Pi's environment turns the extension off.
+
+## The phone does not find the machine outside the local network
+
+- `teskatl doctor` must show a reserved circuit on the relay and a successful rendezvous registration. Without a relay, the machine is only reachable on its local network.
+- A relay added after pairing reaches the phone at its next connection, which has to happen on the local network or through an address the phone still knows.
+- A relay or rendezvous server at `127.0.0.1`, or on a Docker bridge, is unreachable from the phone. The daemon uses it but leaves it out of the QR code and of what it sends to devices, and `teskatl doctor` flags it. Use a public address or a DNS name.
+- The daemon reads its configuration at startup only. After `teskatl init`, restart it.
+
+## The phone is refused
+
+The app shows "Access denied" when the machine no longer authorizes the phone, usually after `teskatl devices revoke`. History already synced stays readable. Pair the phone again to send instructions.

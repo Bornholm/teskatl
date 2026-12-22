@@ -1,6 +1,6 @@
 # Teskatl — Spécifications fonctionnelles
 
-Le présent document transforme le plan d'implémentation de **Teskatl** en spécifications fonctionnelles destinées à servir de référence pour le développement, la conception des interfaces, les tests et la validation du produit.
+Le présent document transforme le [plan d'implémentation](plan.fr.md) de **Teskatl** en spécifications fonctionnelles destinées à servir de référence pour le développement, la conception des interfaces, les tests et la validation du produit.
 
 Il distingue les décisions déjà prises, les règles de gestion proposées et les arbitrages restant à effectuer. Les fonctionnalités sont identifiées par des références uniques afin de faciliter leur transformation en tickets de développement et leur traçabilité.
 
@@ -2345,7 +2345,7 @@ Une notification ouvre la conversation concernée. Le retour mène à la liste d
 
 ## 12.7. Maquettes
 
-Les maquettes sont produites pendant la phase 6 du plan et déposées dans `docs/design/`. Elles couvrent chaque écran du tableau 12.2 dans les deux thèmes, le parcours d'appairage, et au moins un cas avec deux machines et un cas avec des sessions d'agents différents.
+Les maquettes sont produites pendant la phase 6 du plan. Leurs jetons, la liste des écrans et les choix de conception sont décrits dans [design/README.md](design/README.md) (en anglais). Elles couvrent chaque écran du tableau 12.2 dans les deux thèmes, le parcours d'appairage, et au moins un cas avec deux machines et un cas avec des sessions d'agents différents.
 
 ---
 
@@ -2683,7 +2683,7 @@ Les valeurs chiffrées sont des cibles proposées, à confirmer par la mesure.
 | Dépendance | Usage | Risque |
 |---|---|---|
 | Interface d'extension de l'agent | Observation et pilotage d'une session. Pour Pi : son interface d'extension, voir l'annexe A | Changement d'interface à une mise à jour de l'agent |
-| Bibliothèque de transport pair-à-pair | Connexion directe, relais, découverte | Reprise du code de Tianguis |
+| Bibliothèque de transport pair-à-pair | Connexion directe, relais, découverte | Code repris d'un projet antérieur du même auteur, maintenu dans ce dépôt |
 | Relais | Connexion quand le chemin direct échoue | Disponibilité |
 | Service de réveil | Notification quand l'application est arrêtée | Choix ouvert, voir DO-04 |
 | Android | Service en arrière-plan, notifications, sélecteurs | Restrictions variables selon la version et le constructeur |
@@ -2712,7 +2712,7 @@ Les valeurs chiffrées sont des cibles proposées, à confirmer par la mesure.
 | Contrat | Messages des deux contrats | Fichiers de référence partagés entre le démon, les adaptateurs et le cœur mobile |
 | Conformance des adaptateurs | Respect du contrat local et des capacités déclarées | Suite de conformance, voir F-20 |
 | Intégration locale | Adaptateur, démon et client en ligne de commande | Adaptateur de test, puis agent réel |
-| Réseau | Connexion directe, relais, changement d'adresse, coupure | Laboratoire réseau repris de Tianguis |
+| Réseau | Connexion directe, relais, changement d'adresse, coupure | Scénarios réseau automatisés : NAT, relais, coupure |
 | Mobile | Façade et application | Tests instrumentés sur émulateur et sur téléphone |
 | Bout en bout | Parcours de la section 11 | Recette manuelle guidée |
 | Robustesse | Décodeurs des deux contrats | Tests à données aléatoires |
@@ -2749,7 +2749,7 @@ Le découpage suit les phases du plan d'implémentation.
 | 3 | Approbations | F-11, F-09 | Décision depuis l'interface locale ou le client |
 | 4 | Fichiers | F-14, F-15 | Échange dans les deux sens |
 | 5 | Réseau et appairage | F-02, F-04, F-19 | Seconde machine appairée à travers deux réseaux |
-| 6 | Maquettes | Section 12 | Écrans couverts dans `docs/design/` |
+| 6 | Maquettes | Section 12 | Écrans couverts, voir [design/README.md](design/README.md) |
 | 7 | Cœur mobile | F-03, F-13, parties mobiles de F-12 et F-19 | Test instrumenté |
 | 8 | Application Android | F-03, F-06, F-07 à F-11, F-13 à F-15, F-17 | Parcours P-01 à P-07 |
 | 9 | Arrière-plan et notifications | F-16 | Approbation reçue sur téléphone verrouillé |
