@@ -105,6 +105,10 @@ var (
 	// ErrUnreachable : la machine n'a pas pu être jointe ; rien ne lui a
 	// été présenté, aucun essai n'a pu être compté.
 	ErrUnreachable = errors.New("machine injoignable")
+	// ErrUnexpectedReply : la machine a répondu au code par un statut
+	// inconnu (version plus récente ?). Ce n'est pas une offre absente : la
+	// machine n'est pas abandonnée pour un autre candidat.
+	ErrUnexpectedReply = errors.New("réponse d'appairage inattendue de la machine")
 	// ErrRefused : la machine a refusé l'appareil après un échange réussi
 	// (enregistrement impossible).
 	ErrRefused = errors.New("appairage refusé par la machine")
@@ -672,8 +676,10 @@ func Claim(ctx context.Context, tr transport.Transport, peer transport.PeerID, c
 	case statusOK:
 	case statusBusy:
 		return nil, ErrBusy
-	default:
+	case statusNoOffer:
 		return nil, ErrNoOffer
+	default:
+		return nil, fmt.Errorf("%w : statut %d", ErrUnexpectedReply, rep.Status)
 	}
 	// fail signale l'échec à la machine et lit les essais restants.
 	fail := func() error {

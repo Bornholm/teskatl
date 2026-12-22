@@ -396,4 +396,41 @@ func TestClaimFailureKinds(t *testing.T) {
 	if err == nil || errors.Is(err, ErrNoOffer) || errors.Is(err, ErrUnreachable) || !errors.Is(err, ErrAborted) {
 		t.Fatalf("échange coupé : %v", err)
 	}
+
+	// Un statut inconnu n'est ni une offre absente ni une machine
+	// injoignable : la machine n'est pas abandonnée pour un autre candidat.
+	odd, err := libp2p.New(libp2p.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer odd.Close()
+	odd.RegisterHandler(Protocol, func(_ context.Context, st transport.Stream) {
+		var h hello
+		if read(bufio.NewReader(st), &h) == nil {
+			write(st, reply{Status: 9})
+		}
+		st.Close()
+	})
+	device.AddPeer(transport.PeerInfo{ID: odd.LocalPeer(), Addrs: odd.Addrs()})
+	_, err = Claim(ctx, device, odd.LocalPeer(), code, nil)
+	if !errors.Is(err, ErrUnexpectedReply) || errors.Is(err, ErrNoOffer) || errors.Is(err, ErrUnreachable) {
+		t.Fatalf("statut inconnu : %v", err)
+	}
+	// Le statut « pas d'offre » reste une offre absente.
+	none, err := libp2p.New(libp2p.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer none.Close()
+	none.RegisterHandler(Protocol, func(_ context.Context, st transport.Stream) {
+		var h hello
+		if read(bufio.NewReader(st), &h) == nil {
+			write(st, reply{Status: statusNoOffer})
+		}
+		st.Close()
+	})
+	device.AddPeer(transport.PeerInfo{ID: none.LocalPeer(), Addrs: none.Addrs()})
+	if _, err = Claim(ctx, device, none.LocalPeer(), code, nil); !errors.Is(err, ErrNoOffer) {
+		t.Fatalf("pas d'offre : %v", err)
+	}
 }
