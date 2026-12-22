@@ -45,16 +45,14 @@ private fun TimelineItem.byAgent() = (this is TimelineItem.AgentMessage && exten
 // Construit les lignes. [expanded] porte les identifiants d'appels des
 // groupes dépliés : un groupe est déplié si l'un de ses appels y est, ce qui
 // tient quand il s'allonge ou que deux groupes se rejoignent.
-fun timelineRows(items: List<TimelineItem>, expanded: Set<String> = emptySet()): List<TimelineRow> {
+fun timelineRows(all: List<TimelineItem>, expanded: Set<String> = emptySet()): List<TimelineRow> {
+    // Un lien vers une autre session ne s'affiche pas : il ne coupe rien.
+    val items = all.filterNot { it is TimelineItem.Linked }
     val rows = ArrayList<TimelineRow>(items.size)
     var previous: TimelineItem? = null
     var i = 0
     while (i < items.size) {
         val item = items[i]
-        if (item is TimelineItem.Linked) {
-            i++
-            continue
-        }
         val before = previous
         val labeled = item.byAgent() && before?.byAgent() != true
         val space = when {

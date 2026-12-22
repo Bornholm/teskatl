@@ -26,6 +26,8 @@ import org.teskatl.app.model.MessageRole
 import org.teskatl.app.model.MessageStatus
 import org.teskatl.app.model.Origin
 import org.teskatl.app.model.SessionEvent
+import org.teskatl.app.model.SessionLink
+import org.teskatl.app.model.SessionRelation
 import org.teskatl.app.model.ToolCall
 import org.teskatl.app.model.ToolStatus
 import org.teskatl.app.model.TurnEndReason
@@ -178,6 +180,16 @@ class TimelineRowsTest {
         // Une date d'origine postérieure à l'enregistrement est fausse.
         val future = event("""{"seq":1,"time":"2026-12-21T10:00:00Z","event":{"kind":"message_started","message_id":"m","key":"k","at":"2030-01-01T00:00:00Z"}}""")
         assertEquals(Instant.parse("2026-12-21T10:00:00Z"), future.at)
+    }
+
+    // Un lien vers une autre session ne s'affiche pas et ne coupe pas la série.
+    @Test
+    fun sessionLinkDoesNotSplitAGroup() {
+        val j = Journal(t0)
+        j.call("c1")
+        j.add { n, t -> SessionEvent.SessionLinked(n, t, SessionLink(SessionRelation.RESUMES, null)) }
+        j.call("c2")
+        assertEquals(listOf("group:c1,c2"), shape(j.rows()))
     }
 
     // Un appel bloqué par une extension de l'agent arrive en échec, avec le
