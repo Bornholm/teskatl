@@ -902,3 +902,35 @@ func TestNotSupported(t *testing.T) {
 		t.Fatalf("cœur fermé : %v", err)
 	}
 }
+
+// Deux machines : chacune a son lien et ses sessions ; quand la première
+// devient injoignable, la seconde reste connectée et pilotable.
+func TestTwoMachines(t *testing.T) {
+	d1, d2 := newDaemon(t), newDaemon(t)
+	r := newRecorder()
+	c := openCore(t, t.TempDir(), r)
+	m1, m2 := pair(t, c, d1), pair(t, c, d2)
+	if m1.ID == m2.ID {
+		t.Fatal("même machine")
+	}
+	r.wait(t, "deux connexions", func() bool { return connected(r, m1.ID) && connected(r, m2.ID) })
+	r.wait(t, "sessions des deux machines", func() bool {
+		return len(r.sessions[m1.ID]) == 1 && r.sessions[m1.ID][0].ID == d1.session &&
+			len(r.sessions[m2.ID]) == 1 && r.sessions[m2.ID][0].ID == d2.session
+	})
+	d1.stop()
+	r.wait(t, "première machine hors ligne", func() bool { return !connected(r, m1.ID) })
+	must(c.SendInstruction(m2.ID, d2.session, "two-1", "toujours là", "", ""))
+	must(c.SendInstruction(m1.ID, d1.session, "one-1", "en attente", "", ""))
+	r.wait(t, "instruction à la seconde machine", func() bool { return r.commands["two-1"].State == CommandAccepted })
+	if !connected(r, m2.ID) || r.commands["one-1"].State != CommandQueued {
+		t.Fatalf("états : %+v %+v", r.machines, r.commands["one-1"])
+	}
+	if n := userMessages(d2.journal(t), "two-1"); n != 1 {
+		t.Fatalf("%d messages", n)
+	}
+	list := decode[[]machineView](t, must(c.Machines()))
+	if len(list) != 2 || list[0].ID != m1.ID || list[1].ID != m2.ID {
+		t.Fatalf("ordre d'appairage : %+v", list)
+	}
+}
