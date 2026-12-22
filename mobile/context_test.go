@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,10 +42,23 @@ func cutJournal() []storedEvent {
 	// Un tour terminé, réponse en flux.
 	add(proto.Event{Kind: proto.EventTurnStarted, TurnID: "t1"})
 	user("t1", "u1", "première")
+	// Une demande tranchée dans son tour : elle ne doit pas renaître.
+	settled := &proto.Approval{ID: "ap0", TurnID: "t1", Source: proto.ApprovalSourceAgent, ToolCall: &proto.ToolCall{ID: "c0", Name: "bash"}}
+	call(proto.EventToolCallStarted, "t1", "c0", proto.ToolPending, "")
+	add(proto.Event{Kind: proto.EventApprovalRequested, TurnID: "t1", Approval: settled})
+	add(proto.Event{Kind: proto.EventApprovalResolved, TurnID: "t1", Approval: &proto.Approval{ID: "ap0", Resolution: &proto.Resolution{Outcome: proto.OutcomeAccepted, DecidedBy: proto.Decider{Kind: proto.DeciderLocalUI}}}})
+	call(proto.EventToolCallEnded, "t1", "c0", proto.ToolCompleted, "fait")
 	add(proto.Event{Kind: proto.EventMessageStarted, TurnID: "t1", MessageID: "m1", Role: proto.RoleAgent})
 	add(proto.Event{Kind: proto.EventMessageDelta, TurnID: "t1", MessageID: "m1", Part: proto.PartThought, Text: "hum \"turn_ended\""})
+	// Un appel commence et finit pendant que le message s'écrit.
 	for i := range 4 {
 		add(proto.Event{Kind: proto.EventMessageDelta, TurnID: "t1", MessageID: "m1", Part: proto.PartText, Text: fmt.Sprintf("mot%d ", i)})
+		switch i {
+		case 1:
+			call(proto.EventToolCallStarted, "t1", "cx", proto.ToolInProgress, "")
+		case 2:
+			call(proto.EventToolCallEnded, "t1", "cx", proto.ToolCompleted, "x")
+		}
 	}
 	add(proto.Event{Kind: proto.EventMessageEnded, TurnID: "t1", MessageID: "m1", Role: proto.RoleAgent, Content: proto.TextContent("mot0 mot1 mot2 mot3 "), Status: proto.MessageComplete})
 	add(proto.Event{Kind: proto.EventTurnEnded, TurnID: "t1", StopReason: proto.StopEndTurn})
@@ -147,19 +161,111 @@ func TestOpenBeforeEveryCut(t *testing.T) {
 			t.Fatalf("contexte entre deux tours : %v", kinds(e.Seq))
 		}
 	}
+	// Une demande tranchée sous la coupure n'est dans aucun contexte plus
+	// récent, alors que l'appel qu'elle visait y est encore ouvert.
+	resolved := false
+	for _, e := range journal {
+		if resolved && fmt.Sprint(kinds(e.Seq)) != "[]" {
+			for _, ev := range golden.Cuts[e.Seq-1].Context {
+				if ev.Event.Approval != nil && ev.Event.Approval.ID == "ap0" {
+					t.Fatalf("demande tranchée rendue avant %d", e.Seq)
+				}
+			}
+		}
+		resolved = resolved || e.Event.Kind == proto.EventApprovalResolved
+	}
 	js, err := json.MarshalIndent(golden, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	js = append(js, '\n')
-	file := filepath.Join("testdata", "history_cuts.json")
-	if *update {
-		if err := os.WriteFile(file, js, 0o644); err != nil {
-			t.Fatal(err)
+	// L'application lit sa propre copie, dans ses ressources de test : les
+	// deux restent identiques.
+	for _, file := range []string{
+		filepath.Join("testdata", "history_cuts.json"),
+		filepath.Join("..", "android", "app", "src", "test", "resources", "journal", "history_cuts.json"),
+	} {
+		if *update {
+			if err := os.WriteFile(file, js, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ref, err := os.ReadFile(file); err != nil || string(ref) != string(js) {
+			t.Fatalf("%s à régénérer (go test ./mobile -update) : %v", file, err)
 		}
 	}
-	if ref, err := os.ReadFile(file); err != nil || string(ref) != string(js) {
-		t.Fatalf("%s à régénérer (go test ./mobile -update) : %v", file, err)
+}
+
+// kindOf lit la forme gardée sur le téléphone, écrite ici à la main : un
+// champ placé avant le type, ou un type renommé, la ferait échouer.
+func TestKindOfStoredRecord(t *testing.T) {
+	for record, want := range map[string]string{
+		`{"seq":3,"time":"2026-12-21T10:00:00Z","event":{"kind":"turn_started","turn_id":"t1"}}`:                               "turn_started",
+		`{"seq":4,"time":"2026-12-21T10:00:00Z","event":{"kind":"message_delta","text":"\"event\":{\"kind\":\"turn_ended\""}}`: "message_delta",
+		`{"seq":5}`: "",
+	} {
+		if got := kindOf([]byte(record)); got != want {
+			t.Errorf("%s : %q, %q attendu", record, got, want)
+		}
+	}
+	raw, err := json.Marshal(storedEvent{Seq: 1, Event: proto.Event{Kind: proto.EventTurnEnded, TurnID: "t"}})
+	if err != nil || kindOf(raw) != proto.EventTurnEnded {
+		t.Fatalf("enregistrement gardé : %s %v", raw, err)
+	}
+}
+
+// importedJournal est un historique repris sans aucun tour, comme celui
+// d'une conversation antérieure au raccordement.
+func importedJournal(n int) []storedEvent {
+	var out []storedEvent
+	add := func(e proto.Event) {
+		out = append(out, storedEvent{Seq: uint64(len(out) + 1), Time: time.Now(), Event: e})
+	}
+	output := strings.Repeat("ok  exemple.org/paquet 0.01s\n", 60)
+	for i := 0; len(out) < n; i++ {
+		id := fmt.Sprint(i)
+		add(proto.Event{Kind: proto.EventMessageStarted, MessageID: "h" + id, Role: proto.RoleAgent, Key: "m" + id})
+		add(proto.Event{Kind: proto.EventMessageEnded, MessageID: "h" + id, Role: proto.RoleAgent, Key: "m" + id, Status: proto.MessageComplete})
+		add(proto.Event{Kind: proto.EventToolCallStarted, Key: "t" + id, ToolCall: &proto.ToolCall{ID: "c" + id, Name: "bash", Arguments: json.RawMessage(`{"command":"go test ./..."}`)}})
+		add(proto.Event{Kind: proto.EventToolCallEnded, Key: "t" + id, ToolCall: &proto.ToolCall{ID: "c" + id, Status: proto.ToolCompleted, Output: output}})
+	}
+	return out
+}
+
+// Dans un historique importé, la remontée s'arrête à quelques événements :
+// un tour commencé 5 000 événements plus haut n'est pas atteint, alors qu'un
+// long tour véritable l'est toujours.
+func TestOpenBeforeStopsInImportedHistory(t *testing.T) {
+	list := append([]storedEvent{{Seq: 1, Event: proto.Event{Kind: proto.EventTurnStarted, TurnID: "vieux"}}}, importedJournal(5000)...)
+	for i := range list {
+		list[i].Seq = uint64(i + 1)
+	}
+	page, err := cutStore(t, list).openBefore("m", "s", uint64(len(list)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range page.Events {
+		if ev.Event.Kind == proto.EventTurnStarted {
+			t.Fatal("tout le journal importé a été relu")
+		}
+	}
+	// Un vrai tour, dont les fragments ne nomment pas leur tour.
+	live := []storedEvent{{Seq: 1, Event: proto.Event{Kind: proto.EventTurnStarted, TurnID: "t"}}, {Seq: 2, Event: proto.Event{Kind: proto.EventMessageStarted, TurnID: "t", MessageID: "m"}}}
+	for i := range 3000 {
+		live = append(live, storedEvent{Seq: uint64(i + 3), Event: proto.Event{Kind: proto.EventMessageDelta, MessageID: "m", Part: proto.PartText, Text: "x"}})
+	}
+	page, err = cutStore(t, live).openBefore("m", "s", 3000)
+	if err != nil || len(page.Events) != 3 {
+		t.Fatalf("contexte d'un long tour : %d événements, %v", len(page.Events), err)
+	}
+}
+
+func BenchmarkOpenBeforeImported(b *testing.B) {
+	st := cutStore(b, importedJournal(10_000))
+	for b.Loop() {
+		if _, err := st.openBefore("m", "s", 9_800); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
