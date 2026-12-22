@@ -79,4 +79,4 @@ These are `teskatl daemon` options. Add them to `ExecStart` in the systemd unit 
 | `TESKATL_CLIENT_STATE` | terminal client (`teskatl remote`, `--remote`) | state directory of the client |
 | `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` | CLI, daemon | base of the default socket and state paths |
 
-The Pi extension reads more variables (spawning, file size, files outside the working directory). They are listed in [pi-adapter.md](pi-adapter.md#environment-variables).
+The Pi extension reads more variables (spawning, limits on the files it sends). They are listed in [pi-adapter.md](pi-adapter.md#environment-variables).

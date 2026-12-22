@@ -33,14 +33,14 @@ The daemon and the app only know a common model: session, turn, message, tool ca
 
 1. No Pi event or command name leaves the extension. `make neutral` enforces it on `cmd`, `internal`, `proto` and `mobile`.
 2. The local protocol is the contract for every adapter. The adapter translates, the daemon translates nothing.
-3. Each session declares its agent and its capabilities in `hello`, among them `streaming`, `steer`, `follow_up`, `cancel`, `approvals`, `images`, `file_upload` and `file_offer` (the full list is in `proto/model.go`). The app hides what a session cannot do.
+3. Each session declares its agent and its capabilities in `hello`, among them `streaming`, `steer`, `follow_up`, `cancel`, `approvals`, `questions`, `images`, `file_upload` and `file_offer` (the full list is in `proto/model.go`). The app hides what a session cannot do.
 4. Whatever does not fit the common model goes into an `extra` field, under a key named after the agent, which readers may ignore.
 
 ## Local protocol
 
 JSON lines over the Unix socket, one object per line with a `type` field. The first message sets the connection's role: `hello` for an adapter announcing a session, `client_hello` for a local client such as the CLI. The daemon answers `welcome` or `refused`.
 
-An adapter then sends `event`, `history` (events from before it connected), `command_ack` and `approval_result`, and ends with `bye`. The daemon sends it `prompt`, `approval_reply` and `cancel`, each with an idempotency ID. Adapters can number their messages in a named stream, so after a daemon restart they resend what the daemon did not log and nothing is lost silently.
+An adapter then sends `event`, `history` (events from before it connected), `command_ack` and `approval_result`, and ends with `bye`. The daemon sends it `prompt`, `approval_reply`, `question_reply` and `cancel`, each with an idempotency ID. Adapters can number their messages in a named stream, so after a daemon restart they resend what the daemon did not log and nothing is lost silently.
 
 The full contract, with every message and error code, is the package comment of `proto/doc.go` (in French). `proto/testdata/` has a golden file for each message.
 
@@ -51,7 +51,7 @@ Three libp2p protocols, CBOR-encoded:
 | Protocol | Role |
 |---|---|
 | `/teskatl/pair/1` | short-code pairing |
-| `/teskatl/session/1` | session list, subscription, events, instructions, approvals, interrupts |
+| `/teskatl/session/1` | session list, subscription, events, instructions, approvals, answers to questions, interrupts |
 | `/teskatl/file/1` | file transfer in chunks, with a SHA-256 checksum |
 
 The daemon refuses any stream from a peer that is not a paired device. Files have their own protocol so a large transfer does not delay events or instruction acknowledgements.
@@ -63,6 +63,12 @@ Each session event carries an increasing sequence number. A phone subscribes wit
 Teskatl relays the approval requests of agents that have their own mechanism. It creates none, and an adapter must not block or delay a tool call by itself. A session without the `approvals` capability has no requests. That is the case with Pi.
 
 An approval request can be answered from the agent's own terminal or from any client. The adapter arbitrates. It applies the first decision among the local UI, the clients, the deadline and an interrupt, and reports which one won. Only then is the decision final. The daemon accepts the command of the client whose decision was applied and rejects the others with the actual outcome. A disconnect, a deadline or a restart never produces an acceptance.
+
+## Questions and tasks
+
+An agent can put one or more questions to the user. The adapter publishes `question_asked`, the daemon keeps the questionnaire in the session until `question_closed`, and any client can answer with `question_reply`. The daemon checks that the answer fits the questions. The adapter then decides between it and the terminal, and the first answer wins. An open questionnaire survives a daemon restart. A client never resends an answer after a disconnect.
+
+An agent that keeps a task list publishes the whole list with `tasks_updated` at each change.
 
 ## Dialogs in the terminal
 

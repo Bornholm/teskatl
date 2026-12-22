@@ -49,13 +49,43 @@ On the phone and in `teskatl attach`:
 - Interrupting the turn from the phone may leave the dialog open. If the other extension did not tie its dialog to Pi's abort signal, the turn only ends once someone closes the dialog.
 - Pi merges overlapping dialogs into one, so you see the title of the first. It also reports custom screens, such as a progress display, which may not need an answer.
 
-Earlier versions asked for approvals themselves. `TESKATL_APPROVALS`, `TESKATL_APPROVAL_TIMEOUT`, `TESKATL_SAFE_TOOLS` and `TESKATL_DESTRUCTIVE_TOOLS` no longer do anything. If one is still set, Pi shows a warning at startup.
+Earlier versions asked for approvals themselves. `TESKATL_APPROVALS`, `TESKATL_APPROVAL_TIMEOUT`, `TESKATL_SAFE_TOOLS` and `TESKATL_DESTRUCTIVE_TOOLS` no longer do anything, and neither does `TESKATL_SEND_ANYWHERE`. If one is still set, Pi shows a warning at startup.
+
+## Other Pi extensions
+
+Teskatl shows any extension's tools as ordinary tool calls. It does more for these.
+
+### Questions from the agent
+
+With [rpiv-ask-user-question](https://github.com/juicesharp/rpiv-mono), the agent can put a short questionnaire to you. It appears on the phone and in the terminal at the same time. The first answer wins, and the other side closes. You can pick options, type your own answer, add a note or decline. Every question needs an answer, as the extension accepts all or nothing.
+
+Teskatl uses the events that this extension publishes for outside programs, so it depends on that contract and not on the package. Tested with version 2.16.0. Interrupting the turn from the phone closes the questionnaire.
+
+An option can have a preview that the terminal shows. The extension does not send its content, so the phone only knows that there is one.
+
+### Task list
+
+With [rpiv-todo](https://github.com/juicesharp/rpiv-mono), clients get the agent's current list after each change, with each task's state and dependencies. Teskatl reads it from the tool's result and from the conversation when a session is resumed. That is the format the extension documents for its own storage, not a promise to other programs. If it changes, the list stops appearing and nothing else breaks.
+
+### Subagents and extension messages
+
+A message that an extension shows in Pi's conversation also reaches clients, marked with the extension's name. Pi does not tell extensions about a message added while the agent is idle, so clients get that one at the start of the next turn.
+
+[pi-subagents](https://github.com/nicobailon/pi-subagents) runs its children in `print` mode, so they do not show up as sessions. When a background child succeeds, that extension hides its notice in Pi as well. On the phone you see a new turn start, then the agent's reply. Failures are shown.
+
+### Web search review
+
+pi-web-access can open a page in the machine's browser to review search results (`workflow: "summary-review"`, off by default). That page is not a terminal dialog, so clients only see the `web_search` call running, with the page's address in its output if the browser did not open. The page has its own timeout and then continues without you.
 
 ## Files
 
 A file sent by a client to the agent first lands in the daemon, which stores and checks it. The extension then copies it into `.teskatl/inbox/` in the working directory and checks the copy. The instruction cites the file by its relative path. Images are also passed inline when the model reads images. The extension writes a `.gitignore` in `.teskatl` so the inbox stays out of the repository.
 
-In the other direction, the extension registers a `send_to_phone` tool. It takes a path and a caption. The extension checks the path (resolved, regular file, size), and the daemon copies, checks and announces it to the session's clients. It refuses paths outside the working directory. `TESKATL_SEND_ANYWHERE=1` lifts that limit: the agent can then send any file you can read to your clients, and nothing asks you first.
+In the other direction, the extension registers a `send_to_phone` tool. It takes a path, absolute or relative to the working directory, and a caption. The extension checks that the path is a regular file within the size limit and computes its checksum. The daemon then copies the file, compares size and checksum, and announces it to the session's clients. A file replaced between the two steps is refused.
+
+By default the agent can send any file you can read, and Teskatl does not ask you first. The file goes to the devices you paired and to local Teskatl clients, nowhere else. To judge each send, use an extension that checks tool calls: the path and the caption are in the call's arguments. If the path goes through a link that leaves the working directory, the tool refuses it and names the real file, so the agent has to call again with the real path.
+
+`TESKATL_SEND_CWD_ONLY=1` limits the tool to files inside the working directory. It does not stop an agent that can run commands, since it can copy a file there first.
 
 `teskatl send <session> <file>` offers a file from the command line, and `--to-agent` gives one to the agent.
 
@@ -71,6 +101,6 @@ In the other direction, the extension registers a `send_to_phone` tool. It takes
 | `TESKATL_HEADLESS=1` | also follow a Pi that has no terminal (`rpc`, `json` and `print` modes) |
 | `TESKATL_PI_LOG` | extension log file |
 | `TESKATL_SEND_MAX_SIZE` | largest file `send_to_phone` accepts, in bytes (default 64 MiB) |
-| `TESKATL_SEND_ANYWHERE=1` | let `send_to_phone` read outside the working directory, without asking |
+| `TESKATL_SEND_CWD_ONLY=1` | limit `send_to_phone` to files inside the working directory |
 
 The header of `adapters/pi/index.ts` is the reference for this list.

@@ -88,6 +88,7 @@ The Java package is `org.teskatl.core.mobile`. Package functions are static meth
 | `(*Core) RetryCommand(commandID, newCommandID string) (string, error)` | `retryCommand(String, String)` | `command` |
 | `(*Core) ReplyApproval(machineID, sessionID, approvalID, decision, commandID string) (string, error)` | `replyApproval(String ×5)` | `approval_result` |
 | `(*Core) Interrupt(machineID, sessionID, turnID, commandID string) (string, error)` | `interrupt(String ×4)` | `interrupt_result` |
+| `(*Core) AnswerQuestions(machineID, sessionID, questionnaireID, answerJSON, commandID string) (string, error)` | `answerQuestions(String ×5)` | `question_result` |
 | `(*Core) Interrupting(machineID, sessionID string) (string, error)` | `interrupting(String, String)` | turn being interrupted, or `""` |
 | `(*Core) StorageUsage() (string, error)` | `storageUsage()` | `storage` |
 | `(*Core) PurgeMachineHistory(machineID string) error` | `purgeMachineHistory(String)` | |
@@ -185,9 +186,21 @@ On every connection the machine sends its current addresses, relays and rendezvo
 
 ### `session`
 
-A session as described by the daemon contract (`proto.SessionInfo`, see `proto/doc.go`), flattened, with two more fields, `machine_id` and `gone` (the machine no longer lists the session; only the local history remains). The main fields are `id`, `agent` (`name`, `version`), `capabilities`, `cwd`, `model`, `title`, `state` (`idle`, `running`, `awaiting_approval`, `unavailable`, `ended`), `turn_id` (current turn, target of an interrupt), `link`, `end_reason`, `started_at`, `last_activity`, `first_seq`, `last_seq`, `approvals` (pending requests), `local_prompt` and `extra`. Example: [`sessions.json`](../mobile/testdata/sessions.json).
+A session as described by the daemon contract (`proto.SessionInfo`, see `proto/doc.go`), flattened, with two more fields, `machine_id` and `gone` (the machine no longer lists the session; only the local history remains). The main fields are `id`, `agent` (`name`, `version`), `capabilities`, `cwd`, `model`, `title`, `state` (`idle`, `running`, `awaiting_approval`, `unavailable`, `ended`), `turn_id` (current turn, target of an interrupt), `link`, `end_reason`, `started_at`, `last_activity`, `first_seq`, `last_seq`, `approvals` (pending requests), `local_prompt`, `questions` (open questionnaires), `tasks` and `extra`. Examples: [`sessions.json`](../mobile/testdata/sessions.json), [`session_questions.json`](../mobile/testdata/session_questions.json).
 
 `local_prompt` is present while a dialog waits for an answer in the agent's terminal: `kind` (`confirm`, `select`, `input`, or `other` for a screen that may not need an answer), `title` (optional) and `opened_at`. The phone cannot answer it. `state` stays `running` during a turn, so check this field before showing the agent as working. An `awaiting_approval` state takes precedence, since the phone can act on it.
+
+`questions` lists the questionnaires that wait for an answer, oldest first. The phone can answer them with `answerQuestions` if `capabilities` contains `questions`. `state` stays `running`. A questionnaire has:
+
+| Field | Meaning |
+|---|---|
+| `id` | Target of `answerQuestions`. |
+| `turn_id`, `tool_call_id` | Turn and tool call that ask, optional. |
+| `asked_at` | When the machine received it. |
+| `questions` | Each with `header` (short label), `text`, `multiple` (several options allowed), `free_text` (own answer allowed) and `options` (`label`, `description`, `preview` if the terminal shows a preview the phone does not get). |
+| `resolution` | Only in `question_closed`: `outcome` (`answered`, `declined`, or `closed` when nobody answered or the answer is unknown), `answers`, `note`, `decided_by` (`local_ui`, `client` or `cancellation`). |
+
+`tasks.items` is the agent's task list, in order: `id`, `title`, `status` (`pending`, `in_progress`, `completed`), `activity` (what the agent is doing, for a task in progress) and `depends_on` (task IDs). The field is missing if the agent keeps no list. An empty list means that it was cleared.
 
 ### `event`
 
@@ -199,9 +212,11 @@ A session as described by the daemon contract (`proto.SessionInfo`, see `proto/d
 | `event` | object | Common model event (`proto.Event`): `kind` and the fields that kind uses. |
 | `gap` | object? | Gap noticed by the phone: `from_seq`, `to_seq`. |
 
-Event kinds (`event.kind`) are those of the contract: `state_changed`, `session_ended`, `session_linked`, `session_updated`, `turn_started`, `turn_ended`, `message_started`, `message_delta`, `message_ended`, `tool_call_started`, `tool_call_updated`, `tool_call_ended`, `approval_requested`, `approval_resolved`, `local_prompt_opened` (`local_prompt`, without `opened_at`; use the event's `time`), `local_prompt_closed` and `history_gap`. An unknown kind is stored and ignored for display.
+Event kinds (`event.kind`) are those of the contract: `state_changed`, `session_ended`, `session_linked`, `session_updated`, `turn_started`, `turn_ended`, `message_started`, `message_delta`, `message_ended`, `tool_call_started`, `tool_call_updated`, `tool_call_ended`, `approval_requested`, `approval_resolved`, `local_prompt_opened` (`local_prompt`, without `opened_at`; use the event's `time`), `local_prompt_closed`, `question_asked` and `question_closed` (`questionnaire`), `tasks_updated` (`tasks`, the whole list) and `history_gap`. An unknown kind is stored and ignored for display.
 
 A gap has two sources. The machine can log one itself, with `kind = history_gap` and no `gap`. The phone can notice one when the machine's log was purged past the last number it kept. Then `kind = history_gap`, `event.missing` is the number of lost events, `gap` holds the bounds, and `seq` is `gap.to_seq`, just before the first event kept. Examples: [`event_message.json`](../mobile/testdata/event_message.json), [`event_gap.json`](../mobile/testdata/event_gap.json).
+
+A message with `origin.kind` = `extension` was put in the conversation by an extension of the agent, named in `origin.name`. Its `role` is `agent`, but the model did not write it. Show the name.
 
 `event.origin.command_id` links a user message to the command that produced it. To tell whether a message comes from this phone, compare that field with the IDs from `commands`, not `origin.client`, which is only a name.
 
@@ -310,6 +325,14 @@ Examples: `mobile/testdata/pair_*.json`.
 ### `interrupt_result`
 
 `outcome` is `requested` or `refused` (`failure` is `machine_unreachable`, `result_unknown`, `turn_ended`, `capability_missing`, and so on). Examples: `mobile/testdata/interrupt_*.json`.
+
+### `question_answer` (input of `answerQuestions`)
+
+`answers` has one entry per question: `question` (index from 0), `options` (indexes from 0), `text` (own answer) and `note`. A question without `multiple` takes one option or `text`. With `multiple` it takes options, `text`, or both. `note` applies to the whole questionnaire. `decline` set to true, without `answers`, refuses to answer. Example: [`question_answer.json`](../mobile/testdata/question_answer.json).
+
+### `question_result`
+
+`outcome` is `applied` (the agent took the answer), `rejected` (already closed; `question_closed` in the log says who answered) or `failed` (`failure` is `machine_unreachable`, `result_unknown`, `bad_request`, `unknown_question`, `not_confirmed`, and so on). The core neither queues nor resends an answer. After `result_unknown` or `not_confirmed`, check whether the questionnaire is still in `questions`. Examples: `mobile/testdata/question_*.json`.
 
 ### `pending_approval`
 

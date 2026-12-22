@@ -462,7 +462,7 @@ Les règles signalées par **[Proposition]** complètent le plan d'implémentati
 | RG-015 | Une instruction ne doit jamais être envoyée progressivement caractère par caractère. |
 | RG-016 | Un appareil révoqué ne peut plus utiliser ses connexions existantes ou en ouvrir de nouvelles pour accéder aux données. |
 | RG-017 | Un fichier reçu ne doit être déclaré disponible qu'après vérification de son intégrité. |
-| RG-018 | Un fichier envoyé par l'agent doit appartenir au périmètre de fichiers autorisé. |
+| RG-018 | Un fichier envoyé par l'agent doit être lisible par l'utilisateur, et appartenir au périmètre de fichiers si la machine en fixe un. |
 | RG-019 | La déconnexion d'un téléphone ne doit pas interrompre automatiquement l'agent. |
 | RG-020 | **[Proposition]** Chaque commande distante possède un identifiant d'idempotence permettant d'éviter sa double application. |
 | RG-021 | **[Proposition]** Les commandes en attente hors ligne restent attachées à leur session d'origine. |
@@ -1700,7 +1700,7 @@ Et aucun fichier n'est créé ailleurs
 |---|---|
 | F15-01 | L'agent doit pouvoir déclencher l'envoi d'un fichier vers les appareils de l'utilisateur, par le moyen que son adaptateur lui fournit. |
 | F15-02 | L'envoi doit pouvoir être accompagné d'une légende. |
-| F15-03 | L'adaptateur doit refuser un chemin situé hors du périmètre autorisé, sauf option explicite sur la machine. |
+| F15-03 | L'adaptateur accepte tout fichier ordinaire lisible par l'utilisateur. Une option de la machine limite l'envoi au répertoire de travail. |
 | F15-04 | Le fichier doit apparaître dans la conversation, à l'endroit où l'agent l'a envoyé. |
 | F15-05 | L'élément affiché doit indiquer le nom, la taille et le type du fichier. |
 | F15-06 | Le téléchargement doit se faire par blocs et se terminer par une vérification d'empreinte. |
@@ -1726,7 +1726,7 @@ Et l'utilisateur peut l'ouvrir
 ```
 
 ```gherkin
-Étant donné la politique de fichiers par défaut
+Étant donné une machine réglée pour n'envoyer que les fichiers du répertoire de travail
 Quand l'agent tente d'envoyer un fichier situé hors de son répertoire de travail
 Alors l'envoi est refusé
 Et l'agent reçoit le motif du refus
@@ -2033,6 +2033,7 @@ Cette fonctionnalité porte le principe PF-09. Pi est le premier agent pris en c
 | Instruction pendant un tour, mise à la suite | Le mode Envoyer ensuite n'est pas proposé |
 | Interruption | Le bouton d'interruption n'est pas affiché |
 | Approbations | Aucune demande n'est émise ni affichée |
+| Questions | Aucune question de l'agent n'est affichée |
 | Images dans l'instruction | Les images suivent le chemin des autres fichiers |
 | Réception de fichiers | L'ajout de pièces jointes est désactivé |
 | Envoi de fichiers par l'agent | Aucun fichier de l'agent n'apparaît |
@@ -2486,6 +2487,7 @@ Ce contrat est celui de tout adaptateur. L'extension Pi en est la première mise
 | Adaptateur vers démon | Fin de session | Motif : fermeture, nouvelle conversation, reprise, dérivation, rechargement |
 | Démon vers adaptateur | Instruction | Texte, images, fichiers reçus, mode de livraison, tour visé |
 | Démon vers adaptateur | Réponse d'approbation | Identifiant, décision, appareil d'origine |
+| Démon vers adaptateur | Réponse à une question | Questionnaire, réponses, appareil d'origine |
 | Démon vers adaptateur | Interruption | Tour visé |
 | Démon vers adaptateur | Fichier reçu | Chemin local d'un fichier vérifié |
 | Démon vers adaptateur | Résultat d'offre | Acceptation ou refus d'un fichier de l'agent |
@@ -2517,6 +2519,8 @@ Le contrat local n'est accessible qu'au compte utilisateur qui exécute le démo
 | Message | Début, fragment, fin |
 | Outil | Appel demandé, progression, résultat |
 | Approbation | Demandée, résolue avec décision et origine |
+| Question | Posée, close avec réponse et origine |
+| Tâches | Liste de tâches de l'agent, en entier |
 | Dialogue local | Ouvert ou fermé dans l'interface de l'agent, sans réponse possible à distance |
 | Fichier | Fichier offert par l'agent, fichier reçu par l'agent |
 | Journal | Lacune d'historique |
@@ -2627,7 +2631,7 @@ Les valeurs chiffrées sont des cibles proposées, à confirmer par la mesure.
 | Interception du code d'appairage | Code à usage unique, de courte durée, avec un nombre d'essais limité. |
 | Téléphone volé | Révocation depuis la machine. Verrouillage de l'application en option. |
 | Fichier piégé venu du téléphone | Écriture limitée au répertoire de réception, nom assaini, taille bornée. |
-| Agent qui tente d'exfiltrer un fichier | Envoi limité au périmètre autorisé, voir F-15. |
+| Agent qui tente d'exfiltrer un fichier | Un fichier envoyé ne va qu'aux appareils appairés et aux clients locaux, voir F-15. Le choix des fichiers revient à une extension de contrôle. |
 | Autre compte sur la machine | Contrat local réservé au compte qui exécute le démon. |
 | Service de réveil | Signal sans contenu, voir F-16. |
 | Rejeu d'une commande | Identifiant d'idempotence, voir RG-020. |
@@ -2882,6 +2886,12 @@ L'adaptateur de Pi déclare les capacités du tableau de F-20 que la phase en co
 - Un dialogue ouvert par une autre extension est signalé aux clients (`local_prompt`). Il ne se tranche que dans le terminal.
 - Si une variable d'environnement de l'ancienne politique est encore posée, Pi affiche un avertissement au démarrage.
 
+### Autres extensions
+
+- Les questions de `rpiv-ask-user-question` passent par son contrat public sur `pi.events`. La première réponse l'emporte, au terminal ou depuis un client.
+- La liste de tâches de `rpiv-todo` est lue dans le résultat de son outil et dans la conversation.
+- Un message qu'une extension affiche dans la conversation est transmis avec l'origine `extension` et son nom.
+
 ### Interruption
 
 - Une demande d'interruption vise un tour. L'adaptateur appelle `ctx.abort()` seulement si ce tour est toujours en cours. Sinon il répond `turn_ended`.
@@ -2892,7 +2902,7 @@ L'adaptateur de Pi déclare les capacités du tableau de F-20 que la phase en co
 - Un fichier joint par un client est déposé, après vérification de sa taille et de son empreinte, dans `.teskatl/inbox/` du répertoire de travail. Ce répertoire reçoit un `.gitignore` qui l'exclut du dépôt. L'instruction cite le fichier par son chemin relatif. Une image est en plus passée en ligne si le modèle lit les images.
 - C'est l'adaptateur qui dépose le fichier, pas le démon : il connaît le répertoire de travail de Pi et reste dans le processus de l'utilisateur. Si l'instruction est refusée, les fichiers déjà déposés pour elle sont retirés.
 - L'outil `send_to_phone` prend un chemin et une note. L'adaptateur contrôle le chemin résolu, le type de fichier et la taille (`TESKATL_SEND_MAX_SIZE`, 64 Mio par défaut), puis le démon copie le fichier, le vérifie et l'annonce aux clients.
-- Le chemin doit rester dans le répertoire de travail. Avec `TESKATL_SEND_ANYWHERE=1`, un chemin qui en sort est accepté, sans rien demander.
+- Tout fichier lisible par l'utilisateur convient. `TESKATL_SEND_CWD_ONLY=1` limite l'envoi au répertoire de travail. Un chemin qui en sort par un lien est refusé en citant le fichier réel.
 - Une offre en cours quand le démon redémarre est renvoyée à la reconnexion. Le démon rejoue alors le résultat qu'il a déjà donné, sans copier le fichier une seconde fois.
 
 ### Session et démon

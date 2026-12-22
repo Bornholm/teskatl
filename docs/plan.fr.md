@@ -158,7 +158,7 @@ Fini quand la même demande s'approuve soit au clavier, soit depuis `teskatl att
 
 ### Phase 4. Fichiers
 
-Fichiers vers l'agent par la boîte de réception `.teskatl/inbox/`, outil `send_to_phone` vers les clients, taille bornée, chemins confinés au répertoire de travail, `teskatl send`.
+Fichiers vers l'agent par la boîte de réception `.teskatl/inbox/`, outil `send_to_phone` vers les clients, taille bornée, `teskatl send`.
 
 Fini quand un fichier envoyé par la commande arrive dans la boîte de réception et que l'agent le lit, et qu'un fichier envoyé par l'outil arrive chez le client avec la bonne empreinte.
 
