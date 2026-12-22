@@ -351,7 +351,9 @@ func (c *Core) ResumeTransfer(transferID string) (string, error) {
 // en cours ; une récupération partielle est effacée, et avec
 // deleteLocalFile le fichier récupéré aussi. Un envoi joint à une
 // instruction pas encore partie ne peut pas l'être (transfer_in_use).
-// OnTransfer reçoit le transfert avec deleted à vrai.
+// OnTransfer reçoit le transfert avec deleted à vrai. Seul le téléphone
+// est touché : un envoi vérifié reste sur la machine, où il appartient à
+// la session (les autres clients le voient) jusqu'à son expiration.
 func (c *Core) RemoveTransfer(transferID string, deleteLocalFile bool) error {
 	if err := c.checkOpen(); err != nil {
 		return err
