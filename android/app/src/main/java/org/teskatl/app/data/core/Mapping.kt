@@ -35,6 +35,10 @@ import org.teskatl.app.model.StorageUsage
 import org.teskatl.app.model.ToolCall
 import org.teskatl.app.model.ToolStatus
 import org.teskatl.app.model.TurnEndReason
+import org.teskatl.app.model.AttachmentRef
+import org.teskatl.app.model.Transfer
+import org.teskatl.app.model.TransferDirection
+import org.teskatl.app.model.TransferState
 
 // Traduction des objets de la façade vers le modèle de l'application. Les
 // valeurs inconnues ont toujours une issue sûre : un événement inconnu
@@ -119,6 +123,9 @@ fun WireSession.toSession(machine: String = machineId): Session = Session(
 
 private fun textOf(content: List<WireContent>): String =
     content.filter { it.type == "text" }.joinToString("") { it.text.orEmpty() }
+
+private fun attachmentsOf(content: List<WireContent>): List<AttachmentRef> =
+    content.mapNotNull { c -> c.file?.takeIf { c.type == "file" }?.let { AttachmentRef(it.name, it.size, it.mimeType) } }
 
 private fun JsonElement.plain(): String = when (this) {
     is JsonPrimitive -> if (isString) content else toString()
@@ -244,7 +251,8 @@ fun WireRecord.toEvent(mine: (String) -> Boolean = { false }, cwd: String? = nul
             val role = if (e.role == "user") MessageRole.USER else MessageRole.AGENT
             SessionEvent.MessageStarted(
                 seq, at, id, e.turnId, role, e.origin.toOrigin(role, mine),
-                text = textOf(e.content), commandId = e.origin?.commandId?.takeIf { it.isNotBlank() },
+                text = textOf(e.content), attachments = attachmentsOf(e.content),
+                commandId = e.origin?.commandId?.takeIf { it.isNotBlank() },
             )
         }
         "message_delta" -> {
@@ -273,8 +281,25 @@ fun WireRecord.toEvent(mine: (String) -> Boolean = { false }, cwd: String? = nul
             SessionEvent.ApprovalResolved(seq, at, a.id, approvalStateOf(r.outcome), r.decidedBy.toDecider(mine))
         }
         // Lacune journalisée par la machine, ou constatée par le téléphone
-        // (gap) : les bornes sont des numéros, pas des dates.
-        "history_gap" -> SessionEvent.HistoryGap(seq, at, null, null)
+        // (gap) : les bornes sont des numéros, pas des dates ; la date de
+        // l'enregistrement est celle du constat, pas de la lacune.
+        "history_gap" -> SessionEvent.HistoryGap(
+            seq, at, null, null,
+            fromSeq = gap?.fromSeq?.takeIf { it > 0 }, toSeq = gap?.toSeq?.takeIf { it > 0 }, missing = e.missing.takeIf { it > 0 },
+        )
+        // Fichier offert par l'agent : le transfert du téléphone le rejoint
+        // par l'identifiant du fichier.
+        "file_offered" -> e.file?.takeIf { it.id.isNotBlank() }?.let { f ->
+            SessionEvent.FileOffered(
+                seq, at,
+                Transfer(
+                    "offer-${f.id}", TransferDirection.TO_DEVICE, machineId, sessionId, f.name, f.size, f.mimeType,
+                    digest = f.sha256, caption = f.caption?.takeIf { it.isNotBlank() }, state = TransferState.PROPOSED,
+                    createdAt = at, fileId = f.id,
+                ),
+            )
+        } ?: unknown
+        "file_received" -> e.file?.let { SessionEvent.FileReceivedByAgent(seq, at, it.id, it.name) } ?: unknown
         else -> unknown
     }
 }
@@ -301,13 +326,15 @@ fun DeliveryMode.wire(): String = when (this) {
 }
 
 // Une commande en état « unknown » garde le motif de l'incertitude.
-fun WireCommand.toCommand(): OutgoingCommand = OutgoingCommand(
+// [attachment] décrit une pièce jointe d'après son transfert.
+fun WireCommand.toCommand(attachment: (String) -> AttachmentRef? = { null }): OutgoingCommand = OutgoingCommand(
     id = id,
     machineId = machineId,
     sessionId = sessionId,
     text = text,
     mode = deliveryOf(delivery),
     targetTurn = targetTurn?.takeIf { it.isNotBlank() },
+    attachments = attachments.mapNotNull(attachment),
     state = commandStateOf(state),
     createdAt = instantOf(createdAt) ?: EPOCH,
     failure = failure?.toFailure(),
@@ -352,3 +379,46 @@ fun WireInterruptResult.toResult(): InterruptResult = when (outcome) {
 }
 
 fun WireStorage.toUsage(): StorageUsage = StorageUsage(historyBytes = databaseBytes.coerceAtLeast(historyBytes), filesBytes = filesBytes)
+
+// États d'un transfert (SCHEMA.md, `transfer`). Une récupération annulée
+// redevient un fichier proposé, qu'on peut demander de nouveau.
+fun transferStateOf(direction: String, state: String, failure: WireFailure?): TransferState = when (state) {
+    "offered" -> TransferState.PROPOSED
+    "queued", "in_progress" -> TransferState.IN_PROGRESS
+    "suspended" -> TransferState.SUSPENDED
+    "verified" -> TransferState.VERIFIED
+    "cancelled" -> if (direction == "to_client") TransferState.PROPOSED else TransferState.FAILED
+    else -> if (failure?.code == "unknown_file") TransferState.EXPIRED else TransferState.FAILED
+}
+
+// [autoLimit] : seuil de téléchargement automatique ; un fichier proposé
+// plus grand attend l'utilisateur.
+fun WireTransfer.toTransfer(autoLimit: Long = Long.MAX_VALUE): Transfer {
+    val st = transferStateOf(direction, state, failure)
+    val toDevice = direction == "to_client"
+    return Transfer(
+        id = id,
+        direction = if (toDevice) TransferDirection.TO_DEVICE else TransferDirection.TO_AGENT,
+        machineId = machineId,
+        sessionId = sessionId,
+        name = name,
+        size = size,
+        mimeType = mimeType?.takeIf { it.isNotBlank() },
+        digest = sha256?.takeIf { it.isNotBlank() },
+        caption = caption?.takeIf { it.isNotBlank() },
+        state = st,
+        progress = if (size > 0) (transferred.toFloat() / size).coerceIn(0f, 1f) else 0f,
+        failure = failure?.toFailure()?.takeIf { st == TransferState.FAILED || st == TransferState.EXPIRED },
+        createdAt = instantOf(createdAt) ?: EPOCH,
+        awaitingUser = toDevice && st == TransferState.PROPOSED && size > autoLimit,
+        fileId = fileId?.takeIf { it.isNotBlank() },
+        resumable = !toDevice && st == TransferState.FAILED && failure?.code !in FINAL_TRANSFER,
+    )
+}
+
+// Refus d'un envoi qu'une reprise ne lèverait pas.
+private val FINAL_TRANSFER = setOf(
+    "file_too_large", "quota_exceeded", "capability_missing", "session_ended", "unknown_session", "source_unavailable", "unauthorized",
+)
+
+fun WireTransfer.attachmentRef() = AttachmentRef(name, size, mimeType?.takeIf { it.isNotBlank() })

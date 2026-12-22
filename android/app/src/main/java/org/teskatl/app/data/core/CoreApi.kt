@@ -3,6 +3,7 @@ package org.teskatl.app.data.core
 import org.teskatl.core.mobile.Core
 import org.teskatl.core.mobile.Listener
 import org.teskatl.core.mobile.Mobile
+import org.teskatl.core.mobile.TransferListener
 
 // CoreApi reprend les méthodes du cœur gomobile (org.teskatl.core.mobile.Core)
 // en Kotlin. Le dépôt ne connaît que cette interface : les tests JVM la
@@ -39,6 +40,16 @@ interface CoreApi {
     fun interrupting(machineId: String, sessionId: String): String
     fun storageUsage(): String
     fun purgeHistory()
+    fun sendFile(machineId: String, sessionId: String, path: String, name: String, mimeType: String): String
+    fun sendInstructionWithFiles(
+        machineId: String, sessionId: String, commandId: String, text: String, delivery: String, targetTurn: String, transferIdsJson: String,
+    ): String
+    fun downloadFile(machineId: String, transferId: String, dest: String): String
+    fun cancelTransfer(transferId: String)
+    fun resumeTransfer(transferId: String): String
+    fun removeTransfer(transferId: String, deleteLocalFile: Boolean)
+    fun transfers(machineId: String, sessionId: String): String
+    fun transfer(transferId: String): String
 }
 
 // Rappels du cœur, reçus sur un fil Go : ils ne doivent ni bloquer ni lever.
@@ -51,6 +62,7 @@ interface CoreListener {
     fun onCommand(commandJson: String)
     fun onInterrupting(machineId: String, sessionId: String, turnId: String)
     fun onPairingStep(step: String)
+    fun onTransfer(transferJson: String)
 }
 
 // Erreur rendue par la façade : « [code] message ».
@@ -73,7 +85,12 @@ fun openCore(stateDir: String, deviceName: String, options: WireOptions, listene
     } catch (e: Exception) {
         throw coreError(e)
     }
+    core.setTransferListener(TransferBridge(listener))
     return AarCore(core)
+}
+
+private class TransferBridge(private val l: CoreListener) : TransferListener {
+    override fun onTransfer(transferJSON: String) = l.onTransfer(transferJSON)
 }
 
 // Le pont gomobile attend l'interface Java générée.
@@ -127,4 +144,15 @@ private class AarCore(private val c: Core) : CoreApi {
     override fun interrupting(machineId: String, sessionId: String): String = call { c.interrupting(machineId, sessionId) }
     override fun storageUsage(): String = call { c.storageUsage() }
     override fun purgeHistory() = call { c.purgeHistory() }
+    override fun sendFile(machineId: String, sessionId: String, path: String, name: String, mimeType: String): String =
+        call { c.sendFile(machineId, sessionId, path, name, mimeType) }
+    override fun sendInstructionWithFiles(
+        machineId: String, sessionId: String, commandId: String, text: String, delivery: String, targetTurn: String, transferIdsJson: String,
+    ): String = call { c.sendInstructionWithFiles(machineId, sessionId, commandId, text, delivery, targetTurn, transferIdsJson) }
+    override fun downloadFile(machineId: String, transferId: String, dest: String): String = call { c.downloadFile(machineId, transferId, dest) }
+    override fun cancelTransfer(transferId: String) = call { c.cancelTransfer(transferId) }
+    override fun resumeTransfer(transferId: String): String = call { c.resumeTransfer(transferId) }
+    override fun removeTransfer(transferId: String, deleteLocalFile: Boolean) = call { c.removeTransfer(transferId, deleteLocalFile) }
+    override fun transfers(machineId: String, sessionId: String): String = call { c.transfers(machineId, sessionId) }
+    override fun transfer(transferId: String): String = call { c.transfer(transferId) }
 }

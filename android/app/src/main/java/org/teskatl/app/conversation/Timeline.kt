@@ -53,7 +53,17 @@ sealed interface TimelineItem {
         val error: String?,
     ) : TimelineItem
 
-    data class Gap(override val key: String, val from: Instant?, val to: Instant?) : TimelineItem
+    // Lacune d'historique. [from] et [to] : dates des événements qui
+    // l'encadrent, si elles sont connues ; [fromSeq], [toSeq] et [missing] :
+    // bornes en numéros et nombre d'événements perdus, si la source les donne.
+    data class Gap(
+        override val key: String,
+        val from: Instant?,
+        val to: Instant?,
+        val fromSeq: Long? = null,
+        val toSeq: Long? = null,
+        val missing: Long? = null,
+    ) : TimelineItem
 
     data class AgentDisconnected(override val key: String, val at: Instant) : TimelineItem
 
@@ -109,10 +119,16 @@ class TimelineBuilder {
     private var currentTurn: String? = null
     private var lastEventAt: Instant? = null
 
+    // Lacune dont la date de fin attend le prochain événement : son rang
+    // dans [entries].
+    private var openGap: Int? = null
+
     fun apply(e: SessionEvent) {
         if (e.seq <= lastSeq) return
+        val before = lastEventAt
         lastSeq = e.seq
         lastEventAt = e.at
+        if (e !is SessionEvent.HistoryGap) closeGap(e.at)
         when (e) {
             is SessionEvent.TurnStarted -> {
                 currentTurn = e.turnId
@@ -194,10 +210,22 @@ class TimelineBuilder {
             is SessionEvent.HistoryGap -> {
                 // Le début des tours en cours est perdu : pas de durée.
                 turnStarts.clear()
-                entries += Entry.Plain(TimelineItem.Gap("gap-${e.seq}", e.from, e.to))
+                // Sans dates fournies, la lacune se situe entre l'événement
+                // qui la précède et celui qui la suit.
+                val from = e.from ?: before
+                entries += Entry.Plain(TimelineItem.Gap("gap-${e.seq}", from, e.to, e.fromSeq, e.toSeq, e.missing))
+                lastEventAt = before
+                if (e.to == null) openGap = entries.lastIndex
             }
             is SessionEvent.FileReceivedByAgent, is SessionEvent.Unknown -> Unit
         }
+    }
+
+    private fun closeGap(at: Instant) {
+        val i = openGap ?: return
+        openGap = null
+        val g = (entries[i] as Entry.Plain).item as TimelineItem.Gap
+        entries[i] = Entry.Plain(g.copy(to = at))
     }
 
     // Construit le fil. [commands] sont les commandes de ce téléphone : celles
@@ -207,6 +235,7 @@ class TimelineBuilder {
     fun build(commands: List<OutgoingCommand>, transfers: List<Transfer>): Timeline {
         val byCommand = commands.associateBy { it.id }
         val transferById = transfers.associateBy { it.id }
+        val transferByFile = transfers.filter { it.fileId != null }.associateBy { it.fileId }
         val seenCommands = mutableSetOf<String>()
         val items = ArrayList<TimelineItem>(entries.size + commands.size)
         for (e in entries) {
@@ -223,7 +252,11 @@ class TimelineBuilder {
                     TimelineItem.Tool("tool-${e.id}", call, approvalByTool[e.id]?.let { approvals[it] })
                 }
                 is Entry.Approval -> TimelineItem.ApprovalDecided("approval-${e.id}", approvals.getValue(e.id))
-                is Entry.FileRef -> TimelineItem.File("file-${e.id}", transferById[e.id] ?: files.getValue(e.id))
+                is Entry.FileRef -> {
+                    val offered = files.getValue(e.id)
+                    val current = transferById[e.id] ?: offered.fileId?.let { transferByFile[it] }
+                    TimelineItem.File("file-${e.id}", current ?: offered)
+                }
                 is Entry.Plain -> e.item
             }
         }

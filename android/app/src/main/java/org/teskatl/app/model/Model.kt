@@ -219,7 +219,17 @@ sealed interface SessionEvent {
     data class FileReceivedByAgent(override val seq: Long, override val at: Instant, val transferId: String, val name: String) : SessionEvent
 
     // Des événements manquent entre from et to (journal purgé, coupure).
-    data class HistoryGap(override val seq: Long, override val at: Instant, val from: Instant?, val to: Instant?) : SessionEvent
+    // [fromSeq] et [toSeq] bornent la lacune par numéros quand ils sont
+    // connus, [missing] compte les événements perdus.
+    data class HistoryGap(
+        override val seq: Long,
+        override val at: Instant,
+        val from: Instant?,
+        val to: Instant?,
+        val fromSeq: Long? = null,
+        val toSeq: Long? = null,
+        val missing: Long? = null,
+    ) : SessionEvent
 
     data class Unknown(override val seq: Long, override val at: Instant, val kind: String) : SessionEvent
 }
@@ -432,6 +442,11 @@ data class Transfer(
     // Vrai si le fichier dépasse le seuil de téléchargement automatique et
     // attend une action de l'utilisateur (F15-08).
     val awaitingUser: Boolean = false,
+    // Identifiant du fichier sur la machine : relie un fichier offert dans
+    // le journal au transfert du téléphone.
+    val fileId: String? = null,
+    // Un envoi en échec peut être relancé là où il en était.
+    val resumable: Boolean = false,
 )
 
 // Taille maximale d'une pièce jointe copiée par le téléphone. Une machine
@@ -496,7 +511,21 @@ data class Settings(
     // Nom de ce téléphone, proposé aux machines à l'appairage ; vide : le
     // modèle du téléphone.
     val deviceName: String = "",
+    // Serveurs de rendez-vous (multiadresses libp2p) interrogés en plus de
+    // ceux des machines : nécessaires pour un appairage par code hors du
+    // réseau local.
+    val rendezvous: List<String> = emptyList(),
 )
+
+// État du suivi en direct d'une session ouverte à l'écran.
+sealed interface FollowStatus {
+    // Les événements arrivent (ou arriveront dès la connexion).
+    data object Live : FollowStatus
+    // Le suivi s'est arrêté pour [reason]. [retrying] : une reprise est
+    // programmée (à la reconnexion, ou après un délai) ; sinon elle ne se
+    // fera qu'à la demande.
+    data class Stopped(val reason: Failure, val retrying: Boolean) : FollowStatus
+}
 
 // Fonctions prises en charge par le dépôt. L'interface masque celles qui
 // ne le sont pas, plutôt que d'offrir une action vouée à l'échec.

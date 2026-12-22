@@ -7,6 +7,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.teskatl.app.model.TransferState
+import org.teskatl.app.model.TransferDirection
+import org.teskatl.app.model.Transfer
 import org.junit.Assert.assertNotNull
 import org.teskatl.app.conversation.Timeline
 import org.teskatl.app.conversation.TimelineBuilder
@@ -130,6 +133,43 @@ class LogicTest {
         b.apply(SessionEvent.TurnEnded(3, t(20), "t1", org.teskatl.app.model.TurnEndReason.COMPLETED))
         val end = b.build(emptyList(), emptyList()).items.filterIsInstance<TimelineItem.TurnEnd>().single()
         assertNull(end.startedAt)
+    }
+
+    // Lacune sans dates (cœur) : elle se place entre l'événement qui la
+    // précède et celui qui la suit, et garde ses bornes en numéros.
+    @Test
+    fun gapWithoutDatesTakesNeighbourTimes() {
+        val b = TimelineBuilder()
+        b.apply(SessionEvent.TurnStarted(3, t(1), "t1"))
+        b.apply(SessionEvent.HistoryGap(9, t(50), null, null, fromSeq = 4, toSeq = 9, missing = 6))
+        var gap = b.build(emptyList(), emptyList()).items.filterIsInstance<TimelineItem.Gap>().single()
+        assertEquals(t(1), gap.from)
+        assertNull(gap.to)
+        b.apply(SessionEvent.TurnStarted(10, t(8), "t2"))
+        gap = b.build(emptyList(), emptyList()).items.filterIsInstance<TimelineItem.Gap>().single()
+        assertEquals(t(1), gap.from)
+        assertEquals(t(8), gap.to)
+        assertEquals(4L, gap.fromSeq)
+        assertEquals(9L, gap.toSeq)
+        assertEquals(6L, gap.missing)
+        // La date du constat ne passe pas pour celle du dernier événement.
+        assertEquals(t(8), b.build(emptyList(), emptyList()).lastEventAt)
+    }
+
+    // Un fichier offert dans le journal prend l'état du transfert du
+    // téléphone qui porte le même identifiant de fichier.
+    @Test
+    fun offeredFileJoinsTransferByFileId() {
+        val b = TimelineBuilder()
+        val offered = Transfer(
+            "offer-f1", TransferDirection.TO_DEVICE, "m", "s", "r.md", 10, null,
+            state = TransferState.PROPOSED, createdAt = t(0), fileId = "f1",
+        )
+        b.apply(SessionEvent.FileOffered(1, t(0), offered))
+        val current = offered.copy(id = "t-9", state = TransferState.VERIFIED)
+        val file = b.build(emptyList(), listOf(current)).items.filterIsInstance<TimelineItem.File>().single()
+        assertEquals("t-9", file.transfer.id)
+        assertEquals(TransferState.VERIFIED, file.transfer.state)
     }
 
     @Test

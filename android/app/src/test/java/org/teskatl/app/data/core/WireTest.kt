@@ -3,6 +3,7 @@ package org.teskatl.app.data.core
 import java.time.Instant
 import kotlinx.serialization.builtins.ListSerializer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +24,9 @@ import org.teskatl.app.model.PairingProgress
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionState
 import org.teskatl.app.model.ToolStatus
+import org.teskatl.app.model.AttachmentRef
+import org.teskatl.app.model.TransferDirection
+import org.teskatl.app.model.TransferState
 
 // Décodage des exemples du schéma de la façade (mobile/testdata, copiés
 // dans les ressources de test), et traduction vers le modèle.
@@ -35,13 +39,19 @@ class WireTest {
     @Test
     fun everyExampleDecodes() {
         val all = javaClass.classLoader!!.getResource("facade")!!.let { java.io.File(it.toURI()).list()!!.sorted() }
-        assertEquals(20, all.size)
+        assertEquals(26, all.size)
         val decoders: Map<String, (String) -> Any> = mapOf(
             "approval_applied.json" to { s -> WireJson.decodeFromString(WireApprovalResult.serializer(), s) },
             "approval_rejected.json" to { s -> WireJson.decodeFromString(WireApprovalResult.serializer(), s) },
             "command_deleted.json" to { s -> WireJson.decodeFromString(WireCommand.serializer(), s) },
             "command_queued.json" to { s -> WireJson.decodeFromString(WireCommand.serializer(), s) },
             "command_rejected.json" to { s -> WireJson.decodeFromString(WireCommand.serializer(), s) },
+            "command_with_files.json" to { s -> WireJson.decodeFromString(WireCommand.serializer(), s) },
+            "transfer_deleted.json" to { s -> WireJson.decodeFromString(WireTransfer.serializer(), s) },
+            "transfer_failed.json" to { s -> WireJson.decodeFromString(WireTransfer.serializer(), s) },
+            "transfer_offered.json" to { s -> WireJson.decodeFromString(WireTransfer.serializer(), s) },
+            "transfer_upload.json" to { s -> WireJson.decodeFromString(WireTransfer.serializer(), s) },
+            "transfer_verified.json" to { s -> WireJson.decodeFromString(WireTransfer.serializer(), s) },
             "event_gap.json" to { s -> WireJson.decodeFromString(WireRecord.serializer(), s) },
             "event_message.json" to { s -> WireJson.decodeFromString(WireRecord.serializer(), s) },
             "failure.json" to { s -> WireJson.decodeFromString(WireFailure.serializer(), s) },
@@ -144,6 +154,86 @@ class WireTest {
         val e = WireJson.decodeFromString(WireRecord.serializer(), read("event_gap.json")).toEvent()
         assertTrue(e is SessionEvent.HistoryGap)
         assertEquals(9L, e.seq)
+        // Bornes en numéros et nombre d'événements perdus, gardés.
+        e as SessionEvent.HistoryGap
+        assertEquals(4L, e.fromSeq)
+        assertEquals(9L, e.toSeq)
+        assertEquals(6L, e.missing)
+        // Pas de date de lacune : celle de l'enregistrement est celle du constat.
+        assertNull(e.from)
+        assertNull(e.to)
+    }
+
+    private fun transfer(name: String) = WireJson.decodeFromString(WireTransfer.serializer(), read(name))
+
+    @Test
+    fun transfers() {
+        val up = transfer("transfer_upload.json").toTransfer()
+        assertEquals(TransferDirection.TO_AGENT, up.direction)
+        assertEquals(TransferState.IN_PROGRESS, up.state)
+        assertEquals(262144f / 482133f, up.progress, 0.0001f)
+        assertEquals("image/png", up.mimeType)
+
+        val offered = transfer("transfer_offered.json").toTransfer(autoLimit = 1000)
+        assertEquals(TransferDirection.TO_DEVICE, offered.direction)
+        assertEquals(TransferState.PROPOSED, offered.state)
+        assertEquals("le rapport demandé", offered.caption)
+        assertEquals("f-77aa", offered.fileId)
+        assertTrue(offered.awaitingUser)
+        assertFalse(transfer("transfer_offered.json").toTransfer(autoLimit = 4096).awaitingUser)
+
+        assertEquals(TransferState.VERIFIED, transfer("transfer_verified.json").toTransfer().state)
+        val failed = transfer("transfer_failed.json").toTransfer()
+        assertEquals(TransferState.FAILED, failed.state)
+        assertEquals("checksum_mismatch", failed.failure!!.code)
+        // Récupération en échec : relancée par le bouton de téléchargement.
+        assertFalse(failed.resumable)
+        assertTrue(transfer("transfer_deleted.json").deleted)
+
+        // Un fichier expiré sur la machine ne se récupère plus.
+        val gone = transfer("transfer_failed.json").copy(failure = WireFailure("unknown_file")).toTransfer()
+        assertEquals(TransferState.EXPIRED, gone.state)
+        // Un envoi annulé est en échec, et peut être relancé.
+        val cancelled = transfer("transfer_upload.json").copy(state = "cancelled").toTransfer()
+        assertEquals(TransferState.FAILED, cancelled.state)
+        assertTrue(cancelled.resumable)
+        // Un envoi refusé pour sa taille ne se relance pas.
+        assertFalse(transfer("transfer_upload.json").copy(state = "failed", failure = WireFailure("file_too_large")).toTransfer().resumable)
+    }
+
+    @Test
+    fun commandWithFiles() {
+        val w = WireJson.decodeFromString(WireCommand.serializer(), read("command_with_files.json"))
+        assertEquals(listOf("t-5b1c0e9a"), w.attachments)
+        val up = transfer("transfer_upload.json")
+        val c = w.toCommand { id -> if (id == up.id) up.attachmentRef() else null }
+        assertEquals(listOf(AttachmentRef("capture.png", 482133, "image/png")), c.attachments)
+        assertEquals("", c.text)
+    }
+
+    @Test
+    fun fileEvents() {
+        val offered = WireJson.decodeFromString(
+            WireRecord.serializer(),
+            """{"machine_id":"$machineId","session_id":"s-7f3a","seq":12,"time":"2026-12-21T09:30:00Z","event":{"kind":"file_offered","key":"f-77aa","file":{"id":"f-77aa","name":"rapport.md","size":2048,"mime_type":"text/markdown","caption":"le rapport"}}}""",
+        ).toEvent() as SessionEvent.FileOffered
+        assertEquals("f-77aa", offered.transfer.fileId)
+        assertEquals(TransferState.PROPOSED, offered.transfer.state)
+        assertEquals("rapport.md", offered.transfer.name)
+        assertEquals("le rapport", offered.transfer.caption)
+
+        val received = WireJson.decodeFromString(
+            WireRecord.serializer(),
+            """{"machine_id":"$machineId","session_id":"s-7f3a","seq":13,"time":"2026-12-21T09:30:00Z","event":{"kind":"file_received","file":{"id":"f-1","name":"capture.png","path":"inbox/capture.png"}}}""",
+        ).toEvent() as SessionEvent.FileReceivedByAgent
+        assertEquals("capture.png", received.name)
+
+        val message = WireJson.decodeFromString(
+            WireRecord.serializer(),
+            """{"machine_id":"$machineId","session_id":"s-7f3a","seq":14,"time":"2026-12-21T09:30:00Z","event":{"kind":"message_started","message_id":"m1","role":"user","content":[{"type":"text","text":"lis ceci"},{"type":"file","file":{"id":"f-1","name":"capture.png","size":10,"mime_type":"image/png"}}]}}""",
+        ).toEvent() as SessionEvent.MessageStarted
+        assertEquals("lis ceci", message.text)
+        assertEquals(listOf(AttachmentRef("capture.png", 10, "image/png")), message.attachments)
     }
 
     @Test

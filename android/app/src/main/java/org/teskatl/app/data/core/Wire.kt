@@ -120,11 +120,28 @@ data class WireSession(
     @SerialName("extra") val extra: JsonElement? = null,
 )
 
+// Fichier décrit dans un événement ou un bloc de contenu (proto.FileInfo).
+@Serializable
+data class WireFileInfo(
+    @SerialName("id") val id: String = "",
+    @SerialName("name") val name: String = "",
+    @SerialName("size") val size: Long = 0,
+    @SerialName("mime_type") val mimeType: String? = null,
+    @SerialName("sha256") val sha256: String? = null,
+    @SerialName("direction") val direction: String? = null,
+    @SerialName("state") val state: String? = null,
+    @SerialName("caption") val caption: String? = null,
+    @SerialName("path") val path: String? = null,
+    @SerialName("code") val code: String? = null,
+    @SerialName("error") val error: String? = null,
+)
+
 @Serializable
 data class WireContent(
     @SerialName("type") val type: String = "",
     @SerialName("text") val text: String? = null,
     @SerialName("mime_type") val mimeType: String? = null,
+    @SerialName("file") val file: WireFileInfo? = null,
 )
 
 @Serializable
@@ -158,6 +175,7 @@ data class WireEvent(
     @SerialName("missing") val missing: Long = 0,
     @SerialName("key") val key: String? = null,
     @SerialName("origin") val origin: WireOrigin? = null,
+    @SerialName("file") val file: WireFileInfo? = null,
 )
 
 @Serializable
@@ -198,6 +216,32 @@ data class WireCommand(
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
     @SerialName("order") val order: Long = 0,
+    @SerialName("attachments") val attachments: List<String> = emptyList(),
+    @SerialName("deleted") val deleted: Boolean = false,
+)
+
+// Transfert de fichier du téléphone (`transfer` du schéma).
+@Serializable
+data class WireTransfer(
+    @SerialName("id") val id: String,
+    @SerialName("machine_id") val machineId: String = "",
+    @SerialName("session_id") val sessionId: String = "",
+    @SerialName("direction") val direction: String = "",
+    @SerialName("file_id") val fileId: String? = null,
+    @SerialName("name") val name: String = "",
+    @SerialName("size") val size: Long = 0,
+    @SerialName("mime_type") val mimeType: String? = null,
+    @SerialName("sha256") val sha256: String? = null,
+    @SerialName("caption") val caption: String? = null,
+    @SerialName("state") val state: String = "",
+    @SerialName("transferred") val transferred: Long = 0,
+    @SerialName("failure") val failure: WireFailure? = null,
+    @SerialName("source_path") val sourcePath: String? = null,
+    @SerialName("dest_path") val destPath: String? = null,
+    @SerialName("local_path") val localPath: String? = null,
+    @SerialName("command_id") val commandId: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
     @SerialName("deleted") val deleted: Boolean = false,
 )
 
