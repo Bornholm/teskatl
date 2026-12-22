@@ -109,8 +109,10 @@ data class Session(
     val localPrompt: LocalPrompt? = null,
 ) {
     // L'agent attend quelqu'un : une question, ou un dialogue du terminal.
-    val awaitsAnswer get() = isActive && questions.isNotEmpty()
-    val awaitsTerminal get() = isActive && localPrompt != null && localPrompt.kind != PromptKind.OTHER
+    // Une session indisponible n'attend personne : son agent n'écoute plus.
+    private val listening get() = isActive && state != SessionState.UNAVAILABLE
+    val awaitsAnswer get() = listening && questions.isNotEmpty()
+    val awaitsTerminal get() = listening && localPrompt != null && localPrompt.kind != PromptKind.OTHER
 
     val ref get() = SessionRef(machineId, id)
 

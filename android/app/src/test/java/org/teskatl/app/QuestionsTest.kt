@@ -340,5 +340,8 @@ class QuestionsTest {
         val (active, ended) = sortSessions(list)
         assertEquals(listOf("accord", "question", "terminal", "court", "ecran"), active.map { it.id })
         assertFalse(ended.single().awaitsAnswer)
+        // L'agent n'écoute plus : rien n'est demandé.
+        assertFalse(active[1].copy(state = SessionState.UNAVAILABLE).awaitsAnswer)
+        assertFalse(active[2].copy(state = SessionState.UNAVAILABLE).awaitsTerminal)
     }
 }
