@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bornholm/teskatl/internal/p2p/relayserver"
+	"github.com/bornholm/teskatl/proto"
 )
 
 const (
@@ -230,6 +231,16 @@ func TestBrokenConfigSymlink(t *testing.T) {
 	}
 	if fileExists(filepath.Dir(target)) {
 		t.Fatal("répertoire visé créé")
+	}
+}
+
+func TestOverridesUnknown(t *testing.T) {
+	if _, unknown := daemonOverrides(-1); !unknown {
+		t.Fatal("ligne de commande illisible non signalée")
+	}
+	l := newRelayListing("config.json", nil, nil, daemonView{running: true, remote: &proto.RemoteStatus{}, overridesUnknown: true})
+	if !l.OverridesUnknown || len(l.Warnings) != 1 || !strings.Contains(l.Warnings[0], "ne sont pas lisibles") {
+		t.Fatalf("%+v", l)
 	}
 }
 

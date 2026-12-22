@@ -39,7 +39,7 @@ teskatl relay remove 12D3KooW...
 
 `remove` takes a full address, or a peer ID to remove every address of that peer. A prefix or suffix of the ID works, from 4 characters, if it matches one peer. Every ID starts with `12D3KooW`, so the last characters are easier to use. If one argument is invalid, unknown or ambiguous, the command writes nothing.
 
-The daemon reads the file at startup only. After `add` or `remove`, run `systemctl --user restart teskatl`. Until then, `list` marks each address the daemon does not use yet, or still uses after its removal. It also warns when the daemon was started with `--relay` or `--rendezvous`, which override the file.
+The daemon reads the file at startup only. After `add` or `remove`, run `systemctl --user restart teskatl`. Until then, `list` marks each address the daemon does not use yet, or still uses after its removal. It also warns when the daemon was started with `--relay` or `--rendezvous`, which override the file. It reads the daemon's options from `/proc`, so this works on Linux only. On other systems `list` says it cannot tell.
 
 Read [replacing a relay](relay.md#replacing-a-relay) before removing one that phones depend on.
 

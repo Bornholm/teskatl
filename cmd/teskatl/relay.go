@@ -320,6 +320,8 @@ type daemonView struct {
 	remote *proto.RemoteStatus
 	// overrides : options du démon qui remplacent le fichier.
 	overrides []string
+	// overridesUnknown : sa ligne de commande est illisible (hors Linux).
+	overridesUnknown bool
 }
 
 // inspectDaemon interroge le démon ; un démon arrêté n'est pas une erreur.
@@ -335,7 +337,8 @@ func inspectDaemon(socket, configPath string) daemonView {
 	if err != nil {
 		return daemonView{}
 	}
-	v := daemonView{running: true, remote: st.Remote, overrides: daemonOverrides(st.PID)}
+	v := daemonView{running: true, remote: st.Remote}
+	v.overrides, v.overridesUnknown = daemonOverrides(st.PID)
 	if st.Config != "" && abs(st.Config) != abs(configPath) {
 		v.config = st.Config
 	}
@@ -343,13 +346,14 @@ func inspectDaemon(socket, configPath string) daemonView {
 }
 
 // daemonOverrides lit la ligne de commande du démon (Linux) : --relay et
-// --rendezvous l'emportent sur le fichier. Illisible : rien à signaler.
-func daemonOverrides(pid int) []string {
+// --rendezvous l'emportent sur le fichier. unknown : elle est illisible,
+// hors Linux surtout, et on ne peut rien en dire.
+func daemonOverrides(pid int) (overrides []string, unknown bool) {
 	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	if err != nil {
-		return nil
+		return nil, true
 	}
-	return overridesIn(strings.Split(string(bytes.TrimRight(b, "\x00")), "\x00"))
+	return overridesIn(strings.Split(string(bytes.TrimRight(b, "\x00")), "\x00")), false
 }
 
 func overridesIn(argv []string) []string {
@@ -405,7 +409,10 @@ type relayListing struct {
 	// Pending : le démon n'utilise pas les listes du fichier.
 	Pending bool `json:"pending"`
 	// Overrides : options du démon qui remplacent le fichier.
-	Overrides  []string     `json:"overrides,omitempty"`
+	Overrides []string `json:"overrides,omitempty"`
+	// OverridesUnknown : ces options n'ont pas pu être lues (hors Linux).
+	OverridesUnknown bool `json:"overrides_unknown,omitempty"`
+
 	Warnings   []string     `json:"warnings,omitempty"`
 	Relays     []relayEntry `json:"relays"`
 	Rendezvous []relayEntry `json:"rendezvous"`
@@ -423,8 +430,11 @@ type relayEntry struct {
 }
 
 func newRelayListing(path string, relays, rendezvous []string, v daemonView) relayListing {
-	l := relayListing{Config: path, DaemonRunning: v.running, Pending: v.pending(relays, rendezvous), Overrides: v.overrides, Relays: []relayEntry{}, Rendezvous: []relayEntry{}}
+	l := relayListing{Config: path, DaemonRunning: v.running, Pending: v.pending(relays, rendezvous), Overrides: v.overrides, OverridesUnknown: v.overridesUnknown, Relays: []relayEntry{}, Rendezvous: []relayEntry{}}
 	l.Warnings = append(l.Warnings, v.warnings()...)
+	if v.overridesUnknown {
+		l.Warnings = append(l.Warnings, "les options du démon ne sont pas lisibles sur ce système : s'il est lancé avec --relay ou --rendezvous, elles l'emportent sur le fichier")
+	}
 	for _, a := range relays {
 		l.Relays = append(l.Relays, relayEntry{Addr: a, PeerID: addrPeer(a), Configured: true})
 	}
