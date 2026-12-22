@@ -1,11 +1,16 @@
-.PHONY: all build test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service uninstall
+.PHONY: all build relay test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service install-relay uninstall
 
 all: lint test
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-build:
+build: relay
 	go build -trimpath -ldflags "-X main.version=$(VERSION)" -o build/bin/teskatl ./cmd/teskatl
+
+# Relais Circuit v2 et rendez-vous publics, à déployer sur un serveur
+# joignable depuis Internet.
+relay:
+	go build -trimpath -ldflags "-X main.version=$(VERSION)" -o build/bin/teskatl-relay ./cmd/teskatl-relay
 
 # Installation pour l'utilisateur courant, sans droits d'administration :
 # binaire dans $(PREFIX)/bin (~/.local/bin par défaut), unité systemd
@@ -28,8 +33,15 @@ install-service:
 	@echo "unité écrite : $(DESTDIR)$(SYSTEMD_USER_DIR)/teskatl.service"
 	@echo "puis : systemctl --user daemon-reload && systemctl --user enable --now teskatl"
 
+# Relais : binaire seul, dans $(BINDIR). L'unité système
+# deploy/systemd/teskatl-relay.service s'installe à la main, avec les droits
+# d'administration (voir son en-tête).
+install-relay: relay
+	install -Dm755 build/bin/teskatl-relay $(DESTDIR)$(BINDIR)/teskatl-relay
+	@echo "teskatl-relay installé dans $(DESTDIR)$(BINDIR) ; service système : deploy/systemd/teskatl-relay.service"
+
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/teskatl $(DESTDIR)$(SYSTEMD_USER_DIR)/teskatl.service
+	rm -f $(DESTDIR)$(BINDIR)/teskatl $(DESTDIR)$(BINDIR)/teskatl-relay $(DESTDIR)$(SYSTEMD_USER_DIR)/teskatl.service
 
 test:
 	go test ./...

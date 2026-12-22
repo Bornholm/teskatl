@@ -1,0 +1,51 @@
+# Relais Circuit v2 et rendez-vous publics de Teskatl, en service système,
+# sur un serveur joignable depuis Internet :
+#
+#   make relay
+#   install -Dm755 build/bin/teskatl-relay /usr/local/bin/teskatl-relay
+#   install -Dm644 deploy/systemd/teskatl-relay.service /etc/systemd/system/teskatl-relay.service
+#   systemctl daemon-reload
+#   systemctl enable --now teskatl-relay
+#   journalctl -u teskatl-relay   # adresses à donner à teskatl init (multiaddr … /p2p/…)
+#
+# Pare-feu : ouvrir 4002/udp (QUIC) et 4002/tcp.
+[Unit]
+Description=Teskatl, relais et rendez-vous
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=teskatl-relay
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/teskatl-relay --data ${STATE_DIRECTORY} --port 4002
+Restart=on-failure
+RestartSec=5s
+
+# Durcissement : aucun privilège, système de fichiers en lecture seule sauf
+# l'identité du relais.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
