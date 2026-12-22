@@ -54,11 +54,21 @@ func init() {
 	if cborEnc, err = eo.EncMode(); err != nil {
 		panic(err)
 	}
+	// Aussi strict que le décodeur de l'appairage (internal/p2p/wire), à
+	// une exception près : un champ inconnu est ignoré, pas refusé
+	// (ExtraReturnErrors absent), pour qu'un pair plus récent qui ajoute un
+	// champ reste compris (CE-03).
 	do := cbor.DecOptions{
-		DupMapKey:        cbor.DupMapKeyEnforcedAPF,
-		MaxNestedLevels:  32,
-		MaxArrayElements: 1 << 16,
-		MaxMapPairs:      1 << 12,
+		DupMapKey:         cbor.DupMapKeyEnforcedAPF,
+		IndefLength:       cbor.IndefLengthForbidden,
+		TagsMd:            cbor.TagsForbidden,
+		MaxNestedLevels:   32,
+		MaxArrayElements:  1 << 16,
+		MaxMapPairs:       1 << 12,
+		FieldNameMatching: cbor.FieldNameMatchingCaseSensitive,
+		NaN:               cbor.NaNDecodeForbidden,
+		Inf:               cbor.InfDecodeForbidden,
+		BinaryUnmarshaler: cbor.BinaryUnmarshalerNone,
 	}
 	if cborDec, err = do.DecMode(); err != nil {
 		panic(err)

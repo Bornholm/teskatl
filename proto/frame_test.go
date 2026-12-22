@@ -115,3 +115,39 @@ func TestFrameFileChunkIsRawBytes(t *testing.T) {
 		}
 	}
 }
+
+// Le décodeur du contrat distant est aussi strict que celui de
+// l'appairage : ni longueur indéfinie, ni étiquette, ni NaN ou infini, ni
+// clé à la casse différente. Un champ inconnu reste ignoré (compatibilité
+// ascendante, TestFrameUnknownTypeAndField).
+func TestFrameStrictDecoding(t *testing.T) {
+	frameOf := func(body []byte) []byte {
+		b, _ := cborEnc.Marshal(map[int]any{1: TypeListSessions, 2: cborRaw(body)})
+		return b
+	}
+	// {"id": "r1"} en map de longueur indéfinie : bf 62 69 64 62 72 31 ff.
+	indef := []byte{0xbf, 0x62, 'i', 'd', 0x62, 'r', '1', 0xff}
+	// {"id": tag 0("r1")}.
+	tagged := []byte{0xa1, 0x62, 'i', 'd', 0xc0, 0x62, 'r', '1'}
+	upper, _ := cborEnc.Marshal(map[string]any{"ID": "r1"})
+	for name, body := range map[string][]byte{"longueur indéfinie": indef, "étiquette": tagged} {
+		if _, err := UnmarshalCBOR(frameOf(body)); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s acceptée : %v", name, err)
+		}
+	}
+	m, err := UnmarshalCBOR(frameOf(upper))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ls := m.(*ListSessions); ls.ID != "" {
+		t.Errorf("clé à la casse différente lue comme id : %q", ls.ID)
+	}
+	// NaN dans un champ flottant quelconque.
+	nan := []byte{0xa1, 0x62, 'i', 'd', 0xf9, 0x7e, 0x00}
+	var x struct {
+		ID any `cbor:"id"`
+	}
+	if err := cborDec.Unmarshal(nan, &x); err == nil {
+		t.Error("NaN accepté")
+	}
+}
