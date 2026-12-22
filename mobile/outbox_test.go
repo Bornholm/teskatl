@@ -199,3 +199,41 @@ func TestGapMarkerSurvivesStop(t *testing.T) {
 		t.Fatalf("marqueur de trou perdu : dernier numéro %d, %v", seq, err)
 	}
 }
+
+// Au redémarrage, la liste des sessions gardée est la même que celle de la
+// machine : la première relève doit tout de même publier la machine, avec
+// sa date de relève et ses compteurs.
+func TestFirstSyncAfterReopenPublishesMachine(t *testing.T) {
+	d := newDaemon(t)
+	sid := silentSession(t, d)
+	dir := t.TempDir()
+	rec := newRecorder()
+	c, err := Open(dir, "Pixel", shortAckOptions, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := pair(t, c, d)
+	rec.wait(t, "session", func() bool {
+		for _, s := range rec.sessions[m.ID] {
+			if s.ID == sid {
+				return true
+			}
+		}
+		return false
+	})
+	c.Close()
+	rec2 := newRecorder()
+	c2, err := Open(dir, "Pixel", shortAckOptions, rec2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	rec2.wait(t, "machine relevée", func() bool {
+		for _, v := range rec2.machines {
+			if v.ID == m.ID && v.LastSync != nil && v.ActiveSessions >= 1 {
+				return true
+			}
+		}
+		return false
+	})
+}
