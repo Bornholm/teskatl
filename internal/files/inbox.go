@@ -64,7 +64,7 @@ func PlaceInInbox(cwd string, f proto.FileInfo) (rel, abs string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	inbox.Close()
+	defer inbox.Close()
 
 	src, err := os.Open(f.Path)
 	if err != nil {
@@ -79,6 +79,11 @@ func PlaceInInbox(cwd string, f proto.FileInfo) (rel, abs string, err error) {
 		return "", "", err
 	}
 	defer dot.Remove(tmpName)
+	copied, err := tmp.Stat()
+	if err != nil {
+		tmp.Close()
+		return "", "", err
+	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h), src)
 	if cerr := tmp.Close(); err == nil {
@@ -110,12 +115,24 @@ func PlaceInInbox(cwd string, f proto.FileInfo) (rel, abs string, err error) {
 		if err := isRealDir(dot, InboxDir); err != nil {
 			return "", "", err
 		}
+		if afterCheck != nil {
+			afterCheck()
+		}
 		err := dot.Link(tmpName, filepath.Join(InboxDir, candidate))
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
 		if err != nil {
 			return "", "", fmt.Errorf("dépôt impossible : %w", err)
+		}
+		// Le fichier déposé doit être la copie, dans la boîte de réception
+		// contrôlée (lue par son descripteur) : sinon la boîte a changé
+		// entre son contrôle et le lien, et la copie est retirée.
+		if got, err := inbox.Lstat(candidate); err != nil || !os.SameFile(got, copied) {
+			if at, err := dot.Lstat(filepath.Join(InboxDir, candidate)); err == nil && os.SameFile(at, copied) {
+				_ = dot.Remove(filepath.Join(InboxDir, candidate))
+			}
+			return "", "", fmt.Errorf("boîte de réception changée pendant le dépôt")
 		}
 		rel = filepath.Join(DotDir, InboxDir, candidate)
 		return rel, filepath.Join(root, rel), nil
@@ -159,8 +176,9 @@ func isRealDir(parent *os.Root, name string) error {
 	return nil
 }
 
-// Point d'arrêt des tests, juste avant le dépôt.
-var beforeLink func()
+// Points d'arrêt des tests, juste avant le dépôt et entre le dernier
+// contrôle de la boîte de réception et le dépôt.
+var beforeLink, afterCheck func()
 
 // numbered rend le nom pour la i-ième tentative : « nom », puis
 // « nom (1).ext », « nom (2).ext »...

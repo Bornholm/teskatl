@@ -436,6 +436,46 @@ func TestPlaceInInboxParentSwappedForLink(t *testing.T) {
 	}
 }
 
+// Une boîte de réception remplacée, juste après son dernier contrôle, par
+// un lien qui reste dans .teskatl : le dépôt est refusé et ne reste pas
+// ailleurs.
+func TestPlaceInInboxLinkLandsElsewhere(t *testing.T) {
+	s := open(t, Options{})
+	content := []byte("contenu")
+	info, err := s.Create("s1", proto.FileInfo{Name: "a.txt", Size: int64(len(content)), SHA256: sum(content)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Send(context.Background(), s, info, bytes.NewReader(content), 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	att, err := s.Attachment("s1", info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+	other := filepath.Join(cwd, DotDir, "ailleurs")
+	afterCheck = func() {
+		if err := os.Mkdir(other, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		inbox := filepath.Join(cwd, DotDir, InboxDir)
+		if err := os.Rename(inbox, inbox+"-old"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("ailleurs", inbox); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { afterCheck = nil }()
+	if _, _, err := PlaceInInbox(cwd, att); err == nil {
+		t.Error("dépôt hors de la boîte de réception contrôlée accepté")
+	}
+	if entries, _ := os.ReadDir(other); len(entries) != 0 {
+		t.Fatalf("copie laissée hors de la boîte de réception : %v", entries)
+	}
+}
+
 // Ingest ouvre le chemin contrôlé par l'adaptateur sans suivre de lien,
 // à aucun niveau : un répertoire parent remplacé par un lien est refusé.
 func TestIngestRefusesLinkedParent(t *testing.T) {
