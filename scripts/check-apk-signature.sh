@@ -30,7 +30,8 @@ fi
 # Le préfixe des lignes change selon la version d'apksigner et les schémas
 # de signature (« Signer #1 certificate », « V2 Signer: certificate ») : on
 # retient toutes les empreintes de certificat, qui doivent être une seule.
-printf '%s\n' "$certs" | grep -E '^(Verified using|Number of signers)|certificate (DN|SHA-256 digest):'
+# Affichage seulement : une sortie sans ces lignes ne doit pas arrêter le script.
+printf '%s\n' "$certs" | grep -E '^(Verified using|Number of signers)|certificate (DN|SHA-256 digest):' || true
 
 signers=$(printf '%s\n' "$certs" | sed -n 's/^Number of signers: //p')
 digests=$(printf '%s\n' "$certs" | sed -n 's/.*certificate SHA-256 digest: *\([0-9a-f]*\)$/\1/p' | sort -u)
