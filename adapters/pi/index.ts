@@ -207,7 +207,11 @@ class Runtime {
 		this.listen(Channels.prompt, (data) => {
 			// Sans terminal, l'extension pose ses questions par les
 			// dialogues de l'hôte et refuse une réponse extérieure.
-			if (this.ctx.mode === "tui") this.questions.onPrompt(data);
+			if (this.ctx.mode !== "tui") return;
+			// L'outil a pu venir après la connexion : la capacité part avant
+			// la question, sinon le démon refuserait les réponses.
+			this.publishSettings();
+			this.questions.onPrompt(data);
 		});
 		this.listen(Channels.blocked, (data) => this.questions.onBlocked(data));
 		this.listen(Channels.answerResult, (data) => this.questions.onAnswerResult(data));
@@ -672,6 +676,7 @@ export default function teskatl(pi: ExtensionAPI): void {
 	pi.on("agent_start", (_e, ctx) =>
 		run("agent_start", ctx, (rt) => {
 			rt.missedNotes();
+			rt.publishSettings();
 			rt.emit(rt.translator.agentStart());
 		}),
 	);
