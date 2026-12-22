@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { noteEvents } from "../src/notes.ts";
+import { noteEvents, NoteTracker } from "../src/notes.ts";
 import type { CommandAck, Event, QuestionReply } from "../src/protocol.ts";
 import { Channels, parseQuestions, QuestionManager } from "../src/questions.ts";
 import { parseTasks, tasksOf } from "../src/tasks.ts";
@@ -197,5 +197,15 @@ describe("messages d'extension", () => {
 		assert.deepEqual(past.map((e) => e.kind), ["message_started", "message_ended", "message_started", "message_ended"].slice(0, 2));
 		assert.equal(past[1].key, live[1].key);
 		assert.deepEqual(past[1].origin, { kind: "extension", name: "subagent" });
+	});
+
+	it("retrouve ceux que Pi n'a pas annoncés, une seule fois", () => {
+		const t = new NoteTracker();
+		const e = (id: string, content: string, display = true) => ({ type: "custom_message", id, customType: "x", display, content });
+		assert.equal(t.missed([e("1", "ancien")]).length, 1);
+		t.sent({ customType: "x", display: true, content: "direct" });
+		const branch = [e("1", "ancien"), e("2", "direct"), e("3", "muet"), e("4", "caché", false), e("5", "direct")];
+		assert.deepEqual(t.missed(branch).map((n) => n.id), ["3", "5"]);
+		assert.deepEqual(t.missed(branch), []);
 	});
 });
