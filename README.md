@@ -20,6 +20,7 @@ make relay        # build/bin/teskatl-relay seul
 make test         # tests Go
 make adapter-pi   # vérification des types et tests de l'extension Pi
 make aar          # archive Android de la façade (SDK et NDK Android requis)
+make dist         # archives de release dans dist/ (voir « Publier une version »)
 ```
 
 ## Installer
@@ -165,3 +166,39 @@ Commencer par `teskatl doctor`. Il vérifie la configuration, le démon, l'écou
 - Relais ou rendez-vous en `127.0.0.1`, ou sur un pont Docker : le téléphone ne peut pas les joindre. Le démon s'en sert, mais ne les met ni dans le QR code ni dans ce qu'il donne aux appareils, et `teskatl doctor` le signale. Utiliser une adresse publique ou un nom DNS.
 - Téléphone refusé (« non autorisé ») : l'appareil a été révoqué. Il faut un nouvel appairage.
 - Pi ne voit pas le démon : vérifier que Pi et le démon utilisent le même `TESKATL_SOCKET`, et lire le journal de l'extension (`TESKATL_PI_LOG`).
+
+## Publier une version
+
+Un tag `v*` poussé sur GitHub lance `.github/workflows/release.yml`, qui construit tout et crée la version GitHub, avec des notes générées depuis les pull requests :
+
+```sh
+git tag v0.2.0          # ou v0.2.0-rc.1 pour une préversion
+git push origin v0.2.0
+```
+
+Le tag s'écrit `vMAJEUR.MINEUR.CORRECTIF`, ou `vMAJEUR.MINEUR.CORRECTIF-rc.N` pour une préversion (N de 1 à 98). Un autre tag `v*` fait échouer le workflow. Lancé à la main (onglet Actions, « Run workflow »), le workflow fait un essai : il construit tout et garde les fichiers en artefacts, sans rien publier.
+
+Fichiers publiés :
+
+| Fichier | Contenu |
+|---|---|
+| `teskatl_<version>_linux_{amd64,arm64}.tar.gz` | démon et CLI, unité systemd utilisateur, ce README |
+| `teskatl_<version>_darwin_{amd64,arm64}.tar.gz` | démon et CLI pour macOS : compilé, pas testé |
+| `teskatl-relay_<version>_linux_{amd64,arm64}.tar.gz` | relais, unité systemd système, ce README |
+| `teskatl-pi_<version>.tar.gz` | extension Pi en sources : `tar xzf` puis `pi install ./teskatl-pi_<version>` |
+| `teskatl_<version>_android.apk` | application Android signée (arm64-v8a et x86_64) |
+| `SHA256SUMS` | sommes SHA-256 de tous ces fichiers |
+
+Les binaires sont statiques (`CGO_ENABLED=0`). Windows n'est pas publié : le démon n'y compile pas. `make dist VERSION=v0.2.0` produit les mêmes archives en local.
+
+L'APK n'est publié que signé par la clé de release enregistrée. Il faut poser dans le dépôt GitHub (Settings, Secrets and variables, Actions) :
+
+| Nom | Type | Valeur |
+|---|---|---|
+| `ANDROID_KEYSTORE_BASE64` | secret | keystore de release, encodé en base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | secret | mot de passe du keystore |
+| `ANDROID_KEY_ALIAS` | secret | alias de la clé |
+| `ANDROID_KEY_PASSWORD` | secret | mot de passe de la clé, facultatif pour un keystore PKCS12 |
+| `ANDROID_SIGNING_CERT_SHA256` | variable | empreinte SHA-256 du certificat de release |
+
+La création du keystore et le calcul de l'empreinte sont décrits dans `android/README.md`. Sans keystore, ou avec un APK signé par un autre certificat, le workflow s'arrête avant de publier. Un essai à la main avec le keystore vérifie aussi l'empreinte : la variable doit déjà être posée.

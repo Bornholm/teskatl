@@ -35,6 +35,55 @@ modification de `mobile/`, il faut reconstruire l'archive et la recopier.
 ./gradlew assembleDemo
 ```
 
+## Signature de la variante release
+
+La variante release est signée par une clé de release, hors du dépôt. Gradle
+lit le keystore et ses mots de passe dans l'environnement, ou dans les
+propriétés Gradle (`-P`, ou `~/.gradle/gradle.properties`) :
+
+| Variable d'environnement | Propriété Gradle | Valeur |
+|---|---|---|
+| `TESKATL_ANDROID_KEYSTORE` | `teskatl.keystore` | chemin du keystore |
+| `TESKATL_ANDROID_KEYSTORE_PASSWORD` | `teskatl.keystorePassword` | mot de passe du keystore |
+| `TESKATL_ANDROID_KEY_ALIAS` | `teskatl.keyAlias` | alias de la clé |
+| `TESKATL_ANDROID_KEY_PASSWORD` | `teskatl.keyPassword` | mot de passe de la clé, celui du keystore par défaut |
+
+Sans keystore, `./gradlew assembleRelease` produit un APK non signé
+(`app/build/outputs/apk/release/app-release-unsigned.apk`) et l'annonce dans
+la sortie. Il n'est jamais signé avec la clé de debug. Un keystore donné sans
+mot de passe ou sans alias arrête la construction avec un message.
+
+### Créer la clé de release
+
+Une seule fois, puis la garder en lieu sûr : Android refuse une mise à jour
+signée par une autre clé, et une clé perdue oblige à désinstaller
+l'application.
+
+```sh
+keytool -genkeypair -keystore teskatl-release.p12 -storetype PKCS12 \
+  -alias teskatl -keyalg RSA -keysize 4096 -validity 10000 \
+  -dname "CN=Teskatl"
+```
+
+Le fichier ne va jamais dans le dépôt (`*.jks`, `*.p12` et `*.keystore` y sont ignorés).
+Pour la release GitHub, poser les secrets et la variable listés dans le
+README racine (« Publier une version ») :
+
+```sh
+base64 -w0 teskatl-release.p12            # secret ANDROID_KEYSTORE_BASE64
+keytool -list -v -keystore teskatl-release.p12 -alias teskatl \
+  | sed -n 's/.*SHA256: //p'              # variable ANDROID_SIGNING_CERT_SHA256
+```
+
+Avant de publier, le workflow vérifie l'APK avec
+`scripts/check-apk-signature.sh` : signature valide, un seul certificat, pas
+de clé de debug, et empreinte égale à `ANDROID_SIGNING_CERT_SHA256`.
+
+`versionName` et `versionCode` viennent du tag (`scripts/release-version.sh`) :
+`versionCode = MAJEUR × 1 000 000 + MINEUR × 10 000 + CORRECTIF × 100 + R`,
+avec R = N pour `-rc.N` et R = 99 pour la version finale. Ainsi `v1.2.3-rc.1`
+donne 1020301, `v1.2.3` donne 1020399 et `v1.2.4` donne 1020499.
+
 ## Tests
 
 ```sh

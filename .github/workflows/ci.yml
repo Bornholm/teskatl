@@ -1,0 +1,94 @@
+name: ci
+
+# Tests à chaque push et pull request. Aucun secret ici. Les tests de
+# conformité contre un vrai Pi ne tournent pas : ils demandent
+# TESKATL_PI_CONFORMANCE=1 et un pi dans le PATH (adapters/pi/conformance_test.go).
+
+on:
+  push:
+  pull_request:
+
+permissions: {}
+
+# bash -eo pipefail : un échec dans un tube arrête l'étape.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Neutralité vis-à-vis des agents
+        run: make neutral
+      - name: Format et vet
+        run: make lint
+      - name: Tests
+        run: go test -race ./...
+      # Compile toutes les plateformes publiées, sans rien publier.
+      - name: Archives de release
+        run: make dist VERSION=v0.0.0-ci
+
+  adapter-pi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: adapters/pi/package-lock.json
+      - name: Types et tests de l'extension Pi
+        run: make adapter-pi
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      # Le NDK par défaut du runner n'est pas celui du Makefile : ANDROID_NDK_HOME
+      # est remplacé pour make aar.
+      NDK_VERSION: 27.2.12479018
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - name: NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Archive du cœur mobile
+        run: |
+          make aar
+          mkdir -p android/app/libs
+          cp build/android/teskatl.aar android/app/libs/teskatl.aar
+      - name: APK debug et tests JVM
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
