@@ -318,20 +318,46 @@ func (l *Link) PromptAcks(ctx context.Context, p proto.Prompt, onAck func(proto.
 	if err != nil {
 		return proto.CommandAck{}, err
 	}
+	return relayAcks(ctx, ch, onAck)
+}
+
+// relayAcks rend l'accusé final de ch et passe les accusés intermédiaires
+// à onAck, jamais après son retour : l'accusé tardif d'une tentative
+// abandonnée (échéance de ctx) ne touche pas à l'état de la suivante. Le
+// reste de ch est vidé à part jusqu'à sa fermeture (accusé final ou perte
+// de la connexion).
+func relayAcks(ctx context.Context, ch <-chan proto.CommandAck, onAck func(proto.CommandAck)) (proto.CommandAck, error) {
 	if onAck == nil {
 		return finalAck(ctx, ch)
 	}
+	var (
+		mu       sync.Mutex
+		returned bool
+	)
+	done := make(chan struct{})
 	relay := make(chan proto.CommandAck, 4)
 	go func() {
 		defer close(relay)
 		for a := range ch {
 			if a.Status == proto.AckReceived {
-				onAck(a)
+				mu.Lock()
+				if !returned {
+					onAck(a)
+				}
+				mu.Unlock()
 			}
-			relay <- a
+			select {
+			case relay <- a:
+			case <-done:
+			}
 		}
 	}()
-	return finalAck(ctx, relay)
+	ack, err := finalAck(ctx, relay)
+	mu.Lock()
+	returned = true
+	mu.Unlock()
+	close(done)
+	return ack, err
 }
 
 // Reply envoie une décision d'approbation et rend son accusé final, qui

@@ -1,8 +1,13 @@
 package client
 
 import (
+	"context"
 	"slices"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/bornholm/teskatl/proto"
 )
 
 // Les adresses de plusieurs sources et les adresses connues sont
@@ -22,5 +27,28 @@ func TestMergeAddrs(t *testing.T) {
 	}
 	if n := len(mergeAddrs(many, many)); n != maxAddrs {
 		t.Fatalf("%d adresses gardées", n)
+	}
+}
+
+// Un accusé intermédiaire arrivé après l'échéance de l'appel n'est plus
+// passé à onAck, et le relais ne reste pas bloqué.
+func TestRelayAcksNotAfterReturn(t *testing.T) {
+	ch := make(chan proto.CommandAck, 4)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls := 0
+	var mu sync.Mutex
+	if _, err := relayAcks(ctx, ch, func(proto.CommandAck) { mu.Lock(); calls++; mu.Unlock() }); err == nil {
+		t.Fatal("échéance ignorée")
+	}
+	for i := 0; i < 8; i++ {
+		ch <- proto.CommandAck{Status: proto.AckReceived}
+	}
+	close(ch)
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("onAck appelé %d fois après le retour", calls)
 	}
 }
