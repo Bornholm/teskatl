@@ -121,6 +121,16 @@ func (r *Registry) Subscribe(sessionID string, afterSeq uint64) (*Subscription, 
 	return s, nil
 }
 
+// Subscribers rend le nombre d'abonnés d'une session.
+func (r *Registry) Subscribers(sessionID string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e, ok := r.sessions[sessionID]; ok {
+		return len(e.subs)
+	}
+	return 0
+}
+
 // Unsubscribe met fin à un abonnement.
 func (r *Registry) Unsubscribe(s *Subscription) {
 	r.mu.Lock()

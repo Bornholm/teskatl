@@ -733,3 +733,35 @@ func TestFollowEndsOnDefinitiveError(t *testing.T) {
 		t.Fatal("suivi jamais terminé après l'effacement de la session")
 	}
 }
+
+// Follow.Stop désabonne la session sur la machine : le démon cesse d'en
+// émettre les événements.
+func TestFollowStopUnsubscribes(t *testing.T) {
+	f := newFixture(t, Options{})
+	c := newClient(t, "Pixel", client.Options{})
+	f.pairClient(t, c)
+	link, err := c.Link("poste", &states{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := link.WaitState(ctx, client.LinkDirect); err != nil {
+		t.Fatal(err)
+	}
+	rec := newRecorder()
+	fo := link.Follow(f.session, 0, rec)
+	rec.wait(t, "abonnement", func(_ []uint64, subs int) bool { return subs > 0 })
+	if n := f.env.Registry.Subscribers(f.session); n != 1 {
+		t.Fatalf("%d abonnés pendant le suivi", n)
+	}
+	fo.Stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for f.env.Registry.Subscribers(f.session) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("abonnement toujours actif sur la machine après Stop")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

@@ -361,6 +361,9 @@ type Follow struct {
 	mu     sync.Mutex
 	cursor uint64
 	ended  bool
+	// conn et sub sont l'abonnement en cours, désabonné par Stop.
+	conn *Conn
+	sub  *clientapi.ClientSubscription
 	// serving sérialise les abonnements : un seul à la fois livre.
 	serving sync.Mutex
 }
@@ -387,12 +390,20 @@ func (f *Follow) Cursor() uint64 {
 	return f.cursor
 }
 
-// Stop arrête le suivi.
+// Stop arrête le suivi : la machine est désabonnée, elle cesse d'émettre
+// les événements de la session, et la goroutine du suivi se termine.
 func (f *Follow) Stop() {
 	f.l.mu.Lock()
 	delete(f.l.follows, f)
 	f.l.mu.Unlock()
 	f.end(nil)
+	f.mu.Lock()
+	conn, sub := f.conn, f.sub
+	f.conn, f.sub = nil, nil
+	f.mu.Unlock()
+	if sub != nil {
+		conn.Unsubscribe(sub)
+	}
 }
 
 func (f *Follow) end(err error) {
@@ -449,6 +460,17 @@ func (f *Follow) serve(conn *Conn) {
 		cancel()
 		if err != nil {
 			f.fail(err)
+			return
+		}
+		f.mu.Lock()
+		stopped := f.ended
+		if !stopped {
+			f.conn, f.sub = conn, sub
+		}
+		f.mu.Unlock()
+		if stopped {
+			// Arrêté pendant l'abonnement.
+			conn.Unsubscribe(sub)
 			return
 		}
 		f.h.OnSubscribed(sub.Session, sub.Gap)

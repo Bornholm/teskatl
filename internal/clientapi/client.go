@@ -333,6 +333,23 @@ func (c *Client) Subscribe(ctx context.Context, ref string, afterSeq uint64) (*C
 	return sub, nil
 }
 
+// Unsubscribe met fin à un abonnement : le démon cesse d'émettre les
+// événements de la session sur cette connexion, et le canal Records se
+// ferme (Err rend nil).
+func (c *Client) Unsubscribe(sub *ClientSubscription) {
+	c.mu.Lock()
+	id := sub.Session.ID
+	mine := id != "" && c.subs[id] == sub
+	if mine {
+		delete(c.subs, id)
+	}
+	c.mu.Unlock()
+	sub.finish(nil)
+	if mine {
+		_ = c.mc.Write(&proto.Unsubscribe{SessionID: id})
+	}
+}
+
 // Prompt soumet une instruction. Le canal rendu livre les accusés, puis se
 // ferme après l'accusé final (acceptée ou rejetée), ou à la perte de la
 // connexion.
