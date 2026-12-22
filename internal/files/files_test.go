@@ -400,6 +400,62 @@ func TestPlaceInInbox(t *testing.T) {
 	}
 }
 
+// Une boîte de réception remplacée par un lien entre son contrôle et le
+// dépôt ne mène pas ailleurs : le dépôt est refusé.
+func TestPlaceInInboxParentSwappedForLink(t *testing.T) {
+	s := open(t, Options{})
+	content := []byte("contenu")
+	info, err := s.Create("s1", proto.FileInfo{Name: "a.txt", Size: int64(len(content)), SHA256: sum(content)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Send(context.Background(), s, info, bytes.NewReader(content), 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	att, err := s.Attachment("s1", info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+	other := t.TempDir()
+	beforeLink = func() {
+		inbox := filepath.Join(cwd, DotDir, InboxDir)
+		if err := os.Rename(inbox, inbox+"-old"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(other, inbox); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { beforeLink = nil }()
+	if _, _, err := PlaceInInbox(cwd, att); err == nil {
+		t.Error("dépôt à travers un lien accepté")
+	}
+	if entries, _ := os.ReadDir(other); len(entries) != 0 {
+		t.Fatalf("fichier déposé hors du répertoire de travail : %v", entries)
+	}
+}
+
+// Ingest ouvre le chemin contrôlé par l'adaptateur sans suivre de lien,
+// à aucun niveau : un répertoire parent remplacé par un lien est refusé.
+func TestIngestRefusesLinkedParent(t *testing.T) {
+	s := open(t, Options{})
+	dir := t.TempDir()
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "secret"), []byte("s"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Le chemin contrôlé était dir/sub/secret ; sub est devenu un lien.
+	if err := os.Symlink(other, filepath.Join(dir, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Ingest("s1", filepath.Join(dir, "sub", "secret"), proto.FileInfo{})
+	var fe *Error
+	if !errors.As(err, &fe) || fe.Code != proto.CodeNotRegularFile {
+		t.Fatalf("parent lié accepté : %v", err)
+	}
+}
+
 // Une suppression pendant l'écriture d'un morceau attend la fin de celle-ci :
 // la description du fichier n'est pas réenregistrée après sa suppression,
 // et le fichier ne revient pas au démarrage suivant.

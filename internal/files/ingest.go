@@ -59,7 +59,8 @@ func SanitizeName(name string) string {
 
 // Ingest copie dans le stockage un fichier offert par l'agent de la
 // session, pour les clients (sens to_client). path doit désigner un fichier
-// ordinaire, sans lien symbolique en dernière position. f donne le nom
+// ordinaire, par un chemin sans lien symbolique (l'adaptateur le contrôle
+// liens résolus) : un lien à n'importe quel niveau est refusé. f donne le nom
 // présenté, la légende, le type, et la taille et l'empreinte calculées par
 // l'adaptateur au contrôle : un fichier modifié depuis est refusé. Le
 // fichier n'est disponible qu'une fois copié et vérifié.
@@ -75,7 +76,7 @@ func (s *Store) Ingest(sessionID, path string, f proto.FileInfo) (proto.FileInfo
 		}
 		want = d
 	}
-	src, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	src, err := openNoLinks(path)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return proto.FileInfo{}, errorf(proto.CodeNotRegularFile, "%s est un lien symbolique", path)
