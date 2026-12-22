@@ -313,6 +313,41 @@ func (c *Client) seen(id string) {
 	_ = c.saveLocked()
 }
 
+// reachTimeout borne la demande des moyens de joindre une machine.
+const reachTimeout = 5 * time.Second
+
+// refreshReach demande à une machine connectée comment la joindre
+// (status.reach) et le garde : ses relais et rendez-vous actuels, et ses
+// adresses en plus de celles déjà connues. Une machine reconfigurée après
+// l'appairage reste ainsi joignable hors du réseau local. Sans réponse,
+// rien ne change.
+func (c *Client) refreshReach(ctx context.Context, cl *clientapi.Client, id string) {
+	ctx, cancel := context.WithTimeout(ctx, reachTimeout)
+	defer cancel()
+	st, err := cl.Status(ctx)
+	if err != nil || st.Reach == nil {
+		return
+	}
+	r := st.Reach
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.machines[id]
+	if !ok {
+		return
+	}
+	addrs := mergeAddrs(r.Addrs, m.Addrs)
+	if slices.Equal(addrs, m.Addrs) && slices.Equal(r.Relays, m.Relays) && slices.Equal(r.Rendezvous, m.Rendezvous) {
+		return
+	}
+	m.Addrs, m.Relays, m.Rendezvous = addrs, r.Relays, r.Rendezvous
+	c.machines[id] = m
+	if err := c.saveLocked(); err != nil {
+		c.opts.Logger.Warn("adresses de la machine non gardées", "machine", id, "err", err)
+		return
+	}
+	c.opts.Logger.Debug("moyens de joindre la machine mis à jour", "machine", id, "addrs", len(addrs), "relays", len(r.Relays), "rendezvous", len(r.Rendezvous))
+}
+
 // relocate garde les adresses trouvées pour une machine, pour que la
 // prochaine connexion les essaie d'emblée.
 func (c *Client) relocate(id string, addrs []string) {

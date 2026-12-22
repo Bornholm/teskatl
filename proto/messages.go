@@ -253,6 +253,21 @@ type Status struct {
 	Clients         int       `json:"clients"`
 	// Remote décrit l'accès distant ; absent pour un client distant.
 	Remote *RemoteStatus `json:"remote,omitempty"`
+	// Reach : comment joindre la machine, pour un appareil appairé
+	// seulement. L'appareil remplace ses relais et rendez-vous connus par
+	// ceux-ci et ajoute les adresses à celles qu'il garde : une machine
+	// reconfigurée (nouveau relais, nouveau rendez-vous) reste joignable
+	// hors du réseau local sans nouvel appairage.
+	Reach *MachineReach `json:"reach,omitempty"`
+}
+
+// MachineReach décrit comment joindre une machine : ses adresses (sans
+// suffixe /p2p), ses relais et ses rendez-vous (multiaddrs terminées par
+// /p2p/<id>), comme dans le QR code d'appairage.
+type MachineReach struct {
+	Addrs      []string `json:"addrs,omitempty"`
+	Relays     []string `json:"relays,omitempty"`
+	Rendezvous []string `json:"rendezvous,omitempty"`
 }
 
 // ListSessions demande la liste des sessions.

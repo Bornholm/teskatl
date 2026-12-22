@@ -149,12 +149,26 @@ type RemoteStatus struct {
 	Addrs      []string      `json:"addrs,omitempty"`
 	Relays     []RelayStatus `json:"relays,omitempty"`
 	Rendezvous []string      `json:"rendezvous,omitempty"`
+	// RendezvousStatus : inscription de la machine à chaque serveur de
+	// rendez-vous configuré.
+	RendezvousStatus []RendezvousStatus `json:"rendezvous_status,omitempty"`
 	// Pairing : une procédure d'appairage est ouverte.
 	Pairing bool `json:"pairing,omitempty"`
 	// Devices : nombre d'appareils autorisés.
 	Devices int `json:"devices"`
 	// Connected : appareils connectés.
 	Connected []DeviceInfo `json:"connected,omitempty"`
+}
+
+// RendezvousStatus décrit l'inscription à un serveur de rendez-vous.
+type RendezvousStatus struct {
+	Addr string `json:"addr"`
+	// Registered : la dernière inscription a réussi.
+	Registered bool `json:"registered"`
+	// At : date de la dernière tentative ; absente avant la première.
+	At *time.Time `json:"at,omitempty"`
+	// Error : échec de la dernière tentative.
+	Error string `json:"error,omitempty"`
 }
 
 // RelayStatus décrit un relais configuré.

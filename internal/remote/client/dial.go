@@ -148,6 +148,7 @@ func (c *Client) Dial(ctx context.Context, ref string) (*Conn, error) {
 		return nil, err
 	}
 	c.seen(m.ID)
+	c.refreshReach(ctx, cl, m.ID)
 	conn := &Conn{Client: cl, c: c, machine: m.ID}
 	// Le flux de fichiers suit le sort du flux de session.
 	go func() {

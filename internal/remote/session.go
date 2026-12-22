@@ -177,7 +177,11 @@ func (n *Node) dropFiles(peer string, ids map[string]struct{}) int {
 // ni processus.
 func (n *Node) clientStatus(id string, version int) *proto.Status {
 	sessions, active, adapters := n.opts.Registry.Counts()
-	return &proto.Status{ID: id, Version: n.opts.Version, ProtocolVersion: version, Sessions: sessions, ActiveSessions: active, Adapters: adapters}
+	st := &proto.Status{ID: id, Version: n.opts.Version, ProtocolVersion: version, Sessions: sessions, ActiveSessions: active, Adapters: adapters}
+	if n.tr != nil {
+		st.Reach = &proto.MachineReach{Addrs: n.sharedAddrs(), Relays: n.opts.Relays, Rendezvous: n.opts.Rendezvous}
+	}
+	return st
 }
 
 // pathOf rend le chemin vers un pair : "direct", "relayed" ou vide.

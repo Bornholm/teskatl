@@ -11,6 +11,7 @@ import (
 	"github.com/bornholm/teskatl/internal/clientapi"
 	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/p2p/libp2p"
+	"github.com/bornholm/teskatl/internal/p2p/rendezvous"
 	"github.com/bornholm/teskatl/internal/p2p/transport"
 	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/proto"
@@ -156,6 +157,24 @@ func (n *Node) RemoteStatus() *proto.RemoteStatus {
 			}
 		}
 		st.Relays = append(st.Relays, rs)
+	}
+	var regs map[transport.PeerID]rendezvous.Registration
+	if n.rdv != nil {
+		regs = n.rdv.Registrations()
+	}
+	for _, r := range n.opts.Rendezvous {
+		rs := proto.RendezvousStatus{Addr: r}
+		if infos, err := libp2p.PeerInfos([]string{r}); err == nil && len(infos) == 1 {
+			if reg, ok := regs[infos[0].ID]; ok {
+				at := reg.At.UTC()
+				rs.At = &at
+				rs.Registered = reg.Err == nil
+				if reg.Err != nil {
+					rs.Error = reg.Err.Error()
+				}
+			}
+		}
+		st.RendezvousStatus = append(st.RendezvousStatus, rs)
 	}
 	st.Pairing = n.pair != nil && n.pair.Current() != nil
 	n.mu.Lock()

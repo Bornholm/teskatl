@@ -1,0 +1,1 @@
+{"type":"status","id":"r8","version":"dev","protocol_version":1,"pid":0,"socket":"","started_at":"0001-01-01T00:00:00Z","sessions":1,"active_sessions":1,"adapters":1,"clients":0,"reach":{"addrs":["/ip4/192.0.2.10/udp/41000/quic-v1"],"relays":["/dns4/relais.example/udp/4002/quic-v1/p2p/12D3KooWRelay"],"rendezvous":["/dns4/relais.example/udp/4002/quic-v1/p2p/12D3KooWRelay"]}}
