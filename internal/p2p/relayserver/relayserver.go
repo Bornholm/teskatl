@@ -61,9 +61,6 @@ type Options struct {
 type Server struct {
 	tr    *libp2p.Transport
 	relay *relay.Relay
-	// Rendezvous est le service de rendez-vous (limites réglables avant
-	// la première inscription).
-	Rendezvous *rendezvous.Server
 }
 
 // Start démarre l'hôte, le relais et le rendez-vous.
@@ -85,13 +82,12 @@ func Start(opts Options) (*Server, error) {
 		tr.Close()
 		return nil, fmt.Errorf("relais Circuit v2 : %w", err)
 	}
-	rdv, err := rendezvous.Serve(tr)
-	if err != nil {
+	if _, err := rendezvous.Serve(tr); err != nil {
 		r.Close()
 		tr.Close()
 		return nil, fmt.Errorf("rendez-vous : %w", err)
 	}
-	return &Server{tr: tr, relay: r, Rendezvous: rdv}, nil
+	return &Server{tr: tr, relay: r}, nil
 }
 
 // ID rend l'identité du relais.
