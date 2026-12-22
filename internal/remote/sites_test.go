@@ -350,6 +350,27 @@ func testPeerID(t *testing.T, i int) string {
 	return id.String()
 }
 
+// Un site muet ne retarde pas ce qu'un autre donne.
+func TestSitesAreReadInParallel(t *testing.T) {
+	relay := startRelay(t)
+	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer silent.Close()
+	good := newRelaySite(t, relay)
+	n := New(Options{ListenAddrs: loopback, Relays: []string{silent.URL, good.URL}, KeyFile: filepath.Join(t.TempDir(), "k"), watch: fastWatch})
+	if err := n.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		if len(n.tr.RelayAddrs()) == 1 {
+			break
+		}
+		if time.Since(start) > 3*time.Second {
+			t.Fatal("le site qui répond attend l'autre")
+		}
+	}
+}
+
 // Chaque liste de la configuration ne prend d'un site que ce qui la concerne :
 // un site donné comme relais seulement n'ajoute pas de rendez-vous.
 func TestSiteFeedsOnlyItsList(t *testing.T) {

@@ -188,58 +188,87 @@ type siteWatch struct {
 	downWait  time.Duration
 }
 
+// siteResult est l'issue d'une lecture.
+type siteResult struct {
+	site          string
+	before, after relayurl.Entry
+	err           error
+}
+
 // watchSites relit chaque site au démarrage, à intervalle, après un échec
-// et quand ses relais ne répondent plus.
+// et quand ses relais ne répondent plus. Les sites sont lus en parallèle :
+// ce que l'un donne s'applique sans attendre les autres.
 func (n *Node) watchSites() {
 	w := n.opts.watch
 	state := map[string]*siteWatch{}
 	for _, u := range n.siteURLs() {
 		state[u] = &siteWatch{downWait: w.down}
 	}
+	results := make(chan siteResult)
+	reading := map[string]bool{}
+	defer func() {
+		for range reading {
+			<-results
+		}
+	}()
 	tick := time.NewTicker(w.tick)
 	defer tick.Stop()
 	for {
 		for _, u := range n.siteURLs() {
-			s := state[u]
-			now := time.Now()
-			due := !now.Before(s.next)
-			switch {
-			case !n.siteDown(u):
-				s.downSince, s.downWait = time.Time{}, w.down
-			case s.downSince.IsZero():
-				s.downSince = now
-			case now.Sub(s.downSince) >= s.downWait:
-				due = true
-				s.downSince, s.downWait = now, min(2*s.downWait, max(w.down, w.maxRetry))
-			}
-			if !due {
+			if reading[u] || !state[u].due(time.Now(), n.siteDown(u), w) {
 				continue
 			}
+			reading[u] = true
 			before := n.sites.Get(u)
-			after, err := n.sites.Refresh(n.ctx, u)
-			if n.ctx.Err() != nil {
-				return
-			}
-			if err != nil {
-				wait := min(w.retry<<min(s.fails, 16), w.maxRetry)
-				s.fails++
-				s.next = time.Now().Add(wait)
-				n.opts.Logger.Warn("site de relais non résolu, dernière réponse gardée", "site", u, "known", !before.FetchedAt.IsZero(), "retry", wait, "err", err)
-				continue
-			}
-			n.logPeerChange(before, after)
-			s.fails = 0
-			// Un peu de hasard : les machines d'un même relais ne
-			// reviennent pas toutes ensemble.
-			s.next = time.Now().Add(w.refresh - rand.N(w.refresh/5+1))
+			go func() {
+				after, err := n.sites.Refresh(n.ctx, u)
+				results <- siteResult{u, before, after, err}
+			}()
 		}
 		n.applyRelays()
 		select {
 		case <-n.ctx.Done():
 			return
+		case r := <-results:
+			delete(reading, r.site)
+			if n.ctx.Err() == nil {
+				n.siteRead(state[r.site], r)
+			}
 		case <-tick.C:
 		}
 	}
+}
+
+// due dit si le site est à relire maintenant ; down, que la machine n'est
+// reliée à aucun de ses relais.
+func (s *siteWatch) due(now time.Time, down bool, w watchTiming) bool {
+	switch {
+	case !down:
+		s.downSince, s.downWait = time.Time{}, w.down
+	case s.downSince.IsZero():
+		s.downSince = now
+	case now.Sub(s.downSince) >= s.downWait:
+		s.downSince, s.downWait = now, min(2*s.downWait, max(w.down, w.maxRetry))
+		return true
+	}
+	return !now.Before(s.next)
+}
+
+// siteRead prend acte d'une lecture et fixe la suivante.
+func (n *Node) siteRead(s *siteWatch, r siteResult) {
+	w := n.opts.watch
+	if r.err != nil {
+		wait := min(w.retry<<min(s.fails, 16), w.maxRetry)
+		s.fails++
+		s.next = time.Now().Add(wait)
+		n.opts.Logger.Warn("site de relais non résolu, dernière réponse gardée", "site", r.site, "known", !r.before.FetchedAt.IsZero(), "retry", wait, "err", r.err)
+		return
+	}
+	n.logPeerChange(r.before, r.after)
+	s.fails = 0
+	// Un peu de hasard : les machines d'un même relais ne reviennent pas
+	// toutes ensemble.
+	s.next = time.Now().Add(w.refresh - rand.N(w.refresh/5+1))
 }
 
 // logPeerChange signale un site qui désigne d'autres pairs qu'avant : rien
