@@ -177,6 +177,17 @@ class RelaysTest {
         assertEquals(listOf(site), r.settings.value.relays)
     }
 
+    // La démonstration accepte ce que le cœur accepte.
+    @Test
+    fun demoReadsAddressesLikeTheCore() = runTest(main) {
+        val demo = FakeTeskatlRepository(backgroundScope, clock = { t0 })
+        for ((typed, kept) in listOf(
+            "HTTPS://Relay.example.org/" to site, "relay.example.org" to site,
+            "https://host.example:8443/x" to "https://host.example:8443/x",
+        )) assertEquals(kept, demo.resolveRelay(typed).address)
+        for (typed in listOf("", "http://relay.example.org", "relais", "https://a b", "https://x.example?q=1")) assertTrue(typed, demo.resolveRelay(typed).malformed)
+    }
+
     @Test
     fun failedSiteIsReadAgainOnDemand() = runTest(main) {
         val r = repo()
