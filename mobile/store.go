@@ -301,6 +301,11 @@ const contextScan = 500
 // coupure) ne trompent pas la remontée.
 const importedScan = 200
 
+// maxTurnScan borne la recherche du début du tour dans tous les cas, même si
+// un historique nomme ses tours sans en donner les limites. Un tour plus long
+// se replie alors comme hors de tout tour.
+const maxTurnScan = 50_000
+
 // countImported compte les entrées d'historique de suite, en remontant :
 // messages et appels qui ne nomment pas leur tour. Son identifiant suit le
 // type dans la forme gardée.
@@ -321,7 +326,8 @@ func countImported(n int, v []byte, kind string) int {
 // openBefore rend ce qui est ouvert juste avant l'événement before : le
 // début du tour en cours, les demandes d'approbation sans issue, les
 // questionnaires sans réponse, les appels d'outils sans fin et les messages
-// sans fin, avec leurs mises à jour. Une page lue à partir de before se replie alors comme le journal entier.
+// sans fin, avec leurs mises à jour. Une page lue à partir de before se
+// replie alors comme le journal entier.
 // Les fragments d'un message ouvert sont réunis en un seul par partie, au
 // numéro du dernier ; seules les dernières mises à jour d'un appel sont
 // rendues. Les numéros sont croissants et inférieurs à before.
@@ -345,8 +351,9 @@ func (s *store) openBefore(machine, session string, before uint64) (historyPage,
 		// D'abord la limite du tour, sans rien décoder.
 		var from []byte
 		inTurn := false
-		imported := 0
-		for k, v := previous(); k != nil && imported < importedScan; k, v = c.Prev() {
+		imported, seen := 0, 0
+		for k, v := previous(); k != nil && imported < importedScan && seen < maxTurnScan; k, v = c.Prev() {
+			seen++
 			kind := kindOf(v)
 			if kind == proto.EventTurnStarted || kind == proto.EventTurnEnded {
 				from, inTurn = slices.Clone(k), kind == proto.EventTurnStarted

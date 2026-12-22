@@ -266,6 +266,29 @@ func TestOpenBeforeStopsInImportedHistory(t *testing.T) {
 	}
 }
 
+// Un historique importé peut nommer ses tours sans en donner les limites (le
+// champ est libre) : la remontée est bornée dans tous les cas.
+func TestOpenBeforeIsBounded(t *testing.T) {
+	list := []storedEvent{{Seq: 1, Event: proto.Event{Kind: proto.EventTurnStarted, TurnID: "vieux"}}}
+	for i := range maxTurnScan + 10 {
+		list = append(list, storedEvent{Seq: uint64(i + 2), Event: proto.Event{Kind: proto.EventMessageEnded, TurnID: "ancien", MessageID: "h", Key: "k"}})
+	}
+	st := cutStore(t, list)
+	started := func(before uint64) bool {
+		page, err := st.openBefore("m", "s", before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(page.Events) > 0 && page.Events[0].Event.Kind == proto.EventTurnStarted
+	}
+	if started(uint64(len(list))) {
+		t.Fatal("remontée sans borne")
+	}
+	if !started(maxTurnScan) {
+		t.Fatal("début d'un tour long perdu sous la borne")
+	}
+}
+
 func BenchmarkOpenBeforeImported(b *testing.B) {
 	st := cutStore(b, importedJournal(10_000))
 	for b.Loop() {
