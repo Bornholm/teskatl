@@ -169,6 +169,14 @@ class FakeTeskatlRepository(
 
     override suspend fun forgetMachine(machineId: String, requestRevocation: Boolean): RevocationResult {
         val result = if (requestRevocation) requestRevocation(machineId) else RevocationResult.NotRequested
+        forgetLocally(machineId)
+        return result
+    }
+
+    // Même moniteur que [write] : une écriture en cours se termine avant
+    // l'oubli, et celles qui suivent trouvent la session disparue.
+    @Synchronized
+    private fun forgetLocally(machineId: String) {
         // Journaux, simulations, interruptions et compteurs d'abord : les
         // flux recalculés à la mise à jour des sessions ne les voient plus.
         simulations.keys.filter { it.machineId == machineId }.forEach { simulations.remove(it)?.cancel() }
@@ -182,7 +190,6 @@ class FakeTeskatlRepository(
         receivedDir(machineId)?.deleteRecursively()
         transferState.update { l -> l.filterNot { it.machineId == machineId } }
         draftState.update { m -> m.filterKeys { it.machineId != machineId } }
-        return result
     }
 
     override suspend fun requestRevocation(machineId: String): RevocationResult {
@@ -216,8 +223,7 @@ class FakeTeskatlRepository(
             return@flow
         }
         if (code != PAIRING_CODE) {
-            val used = (pairingAttempts[PAIRING_CODE] ?: 0) + 1
-            pairingAttempts[PAIRING_CODE] = used
+            val used = pairingAttempts.merge(PAIRING_CODE, 1, Int::plus)!!
             val left = MAX_ATTEMPTS - used
             emit(if (left <= 0) PairingProgress.Exhausted(code) else PairingProgress.AttemptFailed(code, left))
             return@flow
@@ -613,14 +619,11 @@ class FakeTeskatlRepository(
             else -> null
         }
         val created = if (refused != null) t.copy(state = TransferState.FAILED, failure = refused) else t
+        // La copie privée appartient désormais au dépôt : enregistrée avant
+        // la publication du transfert, qu'un retrait concurrent la trouve.
+        if (refused == null) copies[created.id] = File(source.path) else deleteSourceCopy(File(source.path))
         transferState.update { it + created }
-        // La copie privée appartient désormais au dépôt.
-        if (refused == null) {
-            copies[created.id] = File(source.path)
-            scope.launch { uploadProgress(created.id) }
-        } else {
-            deleteSourceCopy(File(source.path))
-        }
+        if (refused == null) scope.launch { uploadProgress(created.id) }
         return created
     }
 
@@ -634,7 +637,11 @@ class FakeTeskatlRepository(
             p = (p + 0.1f).coerceAtMost(1f)
             val now = p
             updateTransfer(id) { if (it.state == TransferState.IN_PROGRESS) it.copy(progress = now) else it }
-            if (transferState.value.none { it.id == id && it.state == TransferState.IN_PROGRESS }) return
+            if (transferState.value.none { it.id == id && it.state == TransferState.IN_PROGRESS }) {
+                // Retiré ou interrompu entre-temps : la copie n'a plus d'usage.
+                dropCopy(id)
+                return
+            }
         }
         updateTransfer(id) { it.copy(state = TransferState.VERIFIED, digest = "b3:" + id.takeLast(4)) }
         dropCopy(id)
