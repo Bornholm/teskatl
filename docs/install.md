@@ -11,7 +11,8 @@ yay -S teskatl-bin
 Or install the `teskatl` package from a [release](https://github.com/Bornholm/teskatl/releases). Both contain the same files, and one replaces the other.
 
 ```sh
-sudo pacman -U teskatl_<version>_linux_amd64.pkg.tar.zst
+sudo pacman -U teskatl_<version>_linux_amd64.pkg.tar.zst     # x86_64
+sudo pacman -U teskatl_<version>_linux_arm64.pkg.tar.zst     # aarch64
 ```
 
 Then [start the daemon](#after-installing-a-package).
@@ -19,7 +20,8 @@ Then [start the daemon](#after-installing-a-package).
 ## Debian and Ubuntu
 
 ```sh
-sudo apt install ./teskatl_<version>_linux_amd64.deb
+sudo apt install ./teskatl_<version>_linux_amd64.deb     # amd64
+sudo apt install ./teskatl_<version>_linux_arm64.deb     # arm64
 ```
 
 There is no apt repository, so install each new version by hand.
@@ -68,6 +70,8 @@ Then replace the extension, or Pi loads it twice. `pi list` shows the path to re
 pi remove /path/to/teskatl/adapters/pi
 pi install /usr/share/teskatl/pi
 ```
+
+If you installed with another `PREFIX`, run `make uninstall PREFIX=<that prefix>` from the checkout instead of the `rm` line. It removes the unit and the binary in that prefix. If you put a release archive's binary somewhere else, remove it there. `command -v teskatl` should then print `/usr/bin/teskatl`.
 
 To go back, stop the daemon, remove the package, then run `make install install-service`.
 
