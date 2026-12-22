@@ -102,6 +102,88 @@ describe("questions de l'agent", () => {
 		assert.equal(m.pending.length, 1);
 	});
 
+	const verdict = (over: Record<string, unknown> = {}) => ({ requestId: "c1", toolCallId: "call-1", ok: true, ...over });
+	const terminal = { cancelled: false, answers: [{ questionIndex: 0, kind: "option", answer: "SQLite" }, { questionIndex: 1, kind: "multi", selected: ["Docs"], answer: null }] };
+	const closedBy = (events: Event[]) => events.filter((e) => e.kind === "question_closed").map((e) => [e.questionnaire?.resolution?.outcome, e.questionnaire?.resolution?.decided_by.kind]);
+
+	it("garde notre réponse quand l'appel finit avant le verdict", async () => {
+		const { m, events, acks } = setup();
+		m.onPrompt(PROMPT);
+		m.onReply(reply());
+		// L'extension a pris notre réponse : l'attente et l'appel finissent,
+		// puis le verdict arrive.
+		m.onBlocked({ active: false, toolCallId: "call-1" });
+		m.onToolEnd("call-1", { cancelled: false, answers: [{ questionIndex: 0, kind: "option", answer: "bbolt" }, { questionIndex: 1, kind: "multi", selected: ["Tests"], answer: "et la CI" }] });
+		assert.deepEqual(closedBy(events), []);
+		m.onAnswerResult(verdict());
+		assert.deepEqual(closedBy(events), [["answered", "client"]]);
+		assert.equal(events[1].questionnaire?.resolution?.decided_by.client, "Pixel");
+		assert.deepEqual(acks.map((a) => a.status), ["accepted"]);
+		await wait(40);
+		assert.equal(events.length, 2);
+	});
+
+	it("rejette notre réponse quand le terminal l'a emporté", () => {
+		const { m, events, acks } = setup();
+		m.onPrompt(PROMPT);
+		m.onReply(reply());
+		m.onToolEnd("call-1", terminal);
+		m.onAnswerResult(verdict({ ok: false, code: "not_found" }));
+		assert.deepEqual(closedBy(events), [["answered", "local_ui"]]);
+		assert.deepEqual(acks.map((a) => a.code), ["question_closed"]);
+	});
+
+	it("n'accepte qu'une réponse, même sur deux verdicts favorables", () => {
+		const { m, events, acks } = setup();
+		m.onPrompt(PROMPT);
+		m.onReply(reply());
+		m.onReply(reply({ command_id: "c2" }));
+		m.onAnswerResult(verdict());
+		m.onAnswerResult(verdict({ requestId: "c2" }));
+		assert.equal(closedBy(events).length, 1);
+		assert.deepEqual(acks.map((a) => a.code ?? a.status), ["accepted", "question_closed"]);
+	});
+
+	it("n'accuse jamais une réponse que la clôture a devancée", async () => {
+		// Fin de tour : le verdict garde sa chance, le temps de son délai.
+		const a = setup();
+		a.m.onPrompt(PROMPT);
+		a.m.onReply(reply());
+		a.m.onToolEnd("call-1", terminal);
+		a.m.closeAll();
+		assert.deepEqual(closedBy(a.events), []);
+		await wait(40);
+		assert.deepEqual(closedBy(a.events), [["answered", "local_ui"]]);
+		assert.deepEqual(a.acks.map((x) => x.code), ["not_confirmed"]);
+		a.m.onAnswerResult(verdict());
+		assert.equal(a.acks.length, 1);
+		// Fin de session : tout se clôt, le sort de la réponse est inconnu.
+		const b = setup();
+		b.m.onPrompt(PROMPT);
+		b.m.onReply(reply());
+		b.m.shutdown();
+		b.m.onAnswerResult(verdict());
+		assert.deepEqual(closedBy(b.events), [["closed", "cancellation"]]);
+		assert.deepEqual(b.acks.map((x) => x.code), ["not_confirmed"]);
+	});
+
+	it("ferme sans l'attribuer à la personne un questionnaire interrompu, et libère son appel", () => {
+		const { m, events, acks } = setup();
+		m.onPrompt(PROMPT);
+		m.dismiss();
+		assert.deepEqual(closedBy(events), [["closed", "cancellation"]]);
+		assert.equal(m.pending.length, 0);
+		m.onPrompt(PROMPT);
+		assert.equal(m.pending.length, 1);
+		// De même quand une réponse attendait son verdict.
+		m.onReply(reply({ questionnaire_id: m.pending[0].id }));
+		m.dismiss();
+		m.onToolEnd("call-1", { answers: [], cancelled: true });
+		m.onAnswerResult(verdict({ ok: false, code: "not_found" }));
+		assert.deepEqual(closedBy(events), [["closed", "cancellation"], ["closed", "cancellation"]]);
+		assert.equal(acks[0].code, "question_closed");
+	});
+
 	it("lit la réponse du terminal dans le résultat de l'appel", () => {
 		const { m, events } = setup();
 		m.onPrompt(PROMPT);

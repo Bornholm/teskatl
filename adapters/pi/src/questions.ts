@@ -14,6 +14,12 @@
 // Le bus est ouvert à toutes les extensions : ce qui en vient est contrôlé,
 // et ignoré s'il ne convient pas.
 //
+// Une réponse partie vers l'extension attend son verdict, et lui seul dit si
+// elle a été appliquée. Tant qu'il manque, le questionnaire n'est pas clos :
+// la fin de l'appel, qui peut le devancer, est peut-être l'effet de cette
+// réponse. Son issue est gardée, et sert si le verdict est défavorable ou ne
+// vient pas.
+//
 // La réponse donnée au terminal n'est pas dans ces événements. Elle est lue
 // dans le résultat de l'appel (details), qui suit la fin de l'attente ; s'il
 // manque ou change de forme, le questionnaire est clos sans réponse connue.
@@ -53,8 +59,8 @@ interface Open {
 	toolCallId: string;
 	/** L'attente est finie : l'issue vient du résultat de l'appel, ou de ce délai. */
 	ending?: Timer;
-	/** Fermé par l'adaptateur, sur interruption du tour. */
-	dismissed?: boolean;
+	/** Issue constatée pendant qu'une réponse attend son verdict. */
+	result?: QuestionResolution;
 }
 
 // Bornes de ce qui est accepté du bus.
@@ -100,14 +106,16 @@ export function parseQuestions(data: unknown): { toolCallId: string; questions: 
 	return { toolCallId: data.toolCallId, questions };
 }
 
+/** Clos sans réponse connue. */
+const CLOSED: QuestionResolution = { outcome: "closed", decided_by: { kind: "cancellation" } };
+
 /** Issue d'un questionnaire d'après le résultat de l'appel. */
 export function resolutionOf(q: Questionnaire, details: unknown): QuestionResolution {
-	const closed: QuestionResolution = { outcome: "closed", decided_by: { kind: "cancellation" } };
-	if (!isRecord(details) || !Array.isArray(details.answers) || details.error) return closed;
+	if (!isRecord(details) || !Array.isArray(details.answers) || details.error) return CLOSED;
 	const note = text(details.globalNote);
 	const rest = { ...(note ? { note } : {}), decided_by: { kind: "local_ui" as const } };
 	if (details.cancelled === true) return { outcome: "declined", ...rest };
-	if (details.cancelled !== false) return closed;
+	if (details.cancelled !== false) return CLOSED;
 	const answers: QuestionAnswer[] = [];
 	for (const a of details.answers) {
 		if (!isRecord(a) || !Number.isInteger(a.questionIndex)) continue;
@@ -159,13 +167,13 @@ export class QuestionManager {
 		if (!entry || entry.ending) return;
 		// Répondu au terminal, refusé ou en erreur : le résultat de l'appel,
 		// qui suit, le dira.
-		entry.ending = timer(() => this.close(entry, resolutionOf(entry.q, undefined)), this.deps.resultMs ?? 1000);
+		entry.ending = timer(() => this.finish(entry, CLOSED), this.deps.resultMs ?? 1000);
 	}
 
 	/** Fin d'un appel d'outil, avec les détails de son résultat. */
 	onToolEnd(toolCallId: string, details: unknown): void {
 		const entry = this.open.get(toolCallId);
-		if (entry) this.close(entry, resolutionOf(entry.q, entry.dismissed ? undefined : details));
+		if (entry) this.finish(entry, resolutionOf(entry.q, details));
 	}
 
 	/** Réponse d'un client : elle part sur le bus, le verdict décide. */
@@ -173,7 +181,7 @@ export class QuestionManager {
 		if (!r || typeof r.command_id !== "string" || r.command_id === "") return;
 		if (this.sent.has(r.command_id)) return;
 		const entry = [...this.open.values()].find((o) => o.q.id === r.questionnaire_id);
-		if (!entry || entry.ending || entry.dismissed) {
+		if (!entry || entry.ending || entry.result) {
 			const known = entry || this.closed.has(r.questionnaire_id);
 			this.reject(r, known ? Codes.questionClosed : Codes.unknownQuestion, `questionnaire ${known ? "déjà clos" : "inconnu"}`);
 			return;
@@ -181,6 +189,7 @@ export class QuestionManager {
 		const wait = timer(() => {
 			this.sent.delete(r.command_id);
 			this.reject(r, Codes.notConfirmed, "l'extension n'a pas confirmé la réponse : résultat inconnu");
+			this.release(entry);
 		}, this.deps.verdictMs ?? 5000);
 		// Le verdict peut arriver avant le retour d'emit.
 		this.sent.set(r.command_id, { entry, reply: r, timer: wait });
@@ -212,15 +221,19 @@ export class QuestionManager {
 		if (!data.ok) {
 			const code = data.code === "not_found" ? Codes.questionClosed : data.code === "unsupported_host" ? Codes.agentRejected : Codes.badRequest;
 			this.reject(r, code, text(data.reason) || "réponse refusée par l'extension");
+			this.release(s.entry);
 			return;
 		}
-		this.close(s.entry, {
+		const applied = this.close(s.entry, {
 			outcome: r.decline ? "declined" : "answered",
 			...(r.answers?.length ? { answers: r.answers } : {}),
 			...(r.note ? { note: r.note } : {}),
 			decided_by: { kind: "client", client: r.origin?.client, command_id: r.command_id },
 		});
-		this.deps.sendAck({ type: "command_ack", command_id: r.command_id, status: "accepted" });
+		// Accuser une réponse que la clôture publiée ne porte pas tromperait
+		// le client.
+		if (applied) this.deps.sendAck({ type: "command_ack", command_id: r.command_id, status: "accepted" });
+		else this.reject(r, Codes.questionClosed, "questionnaire déjà clos");
 	}
 
 	/**
@@ -230,23 +243,55 @@ export class QuestionManager {
 	dismiss(): void {
 		for (const entry of [...this.open.values()]) {
 			if (entry.ending) continue;
-			entry.dismissed = true;
 			this.deps.emit(Channels.answer, { toolCallId: entry.toolCallId, cancel: true });
+			// Clos aussitôt : le résultat de l'appel dirait que la personne
+			// a refusé de répondre.
+			this.finish(entry, CLOSED);
 		}
 	}
 
-	/** Plus aucun appel n'est en cours : ce qui reste ouvert est clos. */
+	/**
+	 * Plus aucun appel n'est en cours : ce qui reste ouvert est clos, au
+	 * verdict près des réponses parties.
+	 */
 	closeAll(): void {
-		for (const entry of [...this.open.values()]) this.close(entry, resolutionOf(entry.q, undefined));
+		for (const entry of [...this.open.values()]) this.finish(entry, CLOSED);
 	}
 
-	private close(entry: Open, resolution: QuestionResolution): void {
+	/** Fin de session : aucun verdict ne sera plus entendu. */
+	shutdown(): void {
+		for (const s of this.sent.values()) {
+			clearTimeout(s.timer);
+			this.reject(s.reply, Codes.notConfirmed, "la session se ferme avant le verdict : résultat inconnu");
+		}
+		this.sent.clear();
+		this.closeAll();
+	}
+
+	/** Clôt avec cette issue, ou garde la première si une réponse attend son verdict. */
+	private finish(entry: Open, resolution: QuestionResolution): void {
+		if (this.waiting(entry)) entry.result ??= resolution;
+		else this.close(entry, resolution);
+	}
+
+	/** Une réponse n'a pas été appliquée : l'issue gardée vaut, sans autre réponse en attente. */
+	private release(entry: Open): void {
+		if (entry.result && !this.waiting(entry)) this.close(entry, entry.result);
+	}
+
+	private waiting(entry: Open): boolean {
+		return [...this.sent.values()].some((s) => s.entry === entry);
+	}
+
+	/** Publie la clôture ; faux si le questionnaire était déjà clos. */
+	private close(entry: Open, resolution: QuestionResolution): boolean {
 		if (entry.ending) clearTimeout(entry.ending);
-		if (this.open.get(entry.toolCallId) !== entry) return;
+		if (this.open.get(entry.toolCallId) !== entry) return false;
 		this.open.delete(entry.toolCallId);
 		this.closed.add(entry.q.id);
 		if (this.closed.size > 256) this.closed.delete(this.closed.values().next().value as string);
 		this.deps.publish({ kind: "question_closed", turn_id: entry.q.turn_id, key: entry.q.id, questionnaire: { ...entry.q, resolution } });
+		return true;
 	}
 
 	private reject(r: QuestionReply, code: string, message: string): void {

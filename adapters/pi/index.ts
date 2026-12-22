@@ -562,7 +562,7 @@ class Runtime {
 	async shutdown(reason: string): Promise<void> {
 		this.offers.failAll("session fermée");
 		for (const off of this.unsubscribe) off();
-		this.questions.closeAll();
+		this.questions.shutdown();
 		this.deltas.flush();
 		this.prompts.dispose();
 		const sm = this.ctx.sessionManager;
