@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +15,7 @@ import (
 	"github.com/bornholm/teskatl/internal/conformance"
 	"github.com/bornholm/teskatl/internal/p2p/relayserver"
 	"github.com/bornholm/teskatl/internal/pairing"
+	"github.com/bornholm/teskatl/internal/relayhttp"
 	"github.com/bornholm/teskatl/internal/remote"
 	"github.com/bornholm/teskatl/internal/remote/client"
 )
@@ -35,15 +39,15 @@ func (s *syncBuffer) String() string {
 }
 
 // startRelay lance la commande sur la boucle locale ; stop l'arrête comme
-// SIGTERM et rend son code de sortie.
-func startRelay(t *testing.T, dataDir string) (srv *relayserver.Server, logs *syncBuffer, stop func() int) {
+// SIGTERM et rend son code de sortie. Sans --http dans extra, pas de page.
+func startRelay(t *testing.T, dataDir string, extra ...string) (srv *relayserver.Server, logs *syncBuffer, stop func() int) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	logs = &syncBuffer{}
 	ready := make(chan *relayserver.Server, 1)
 	done := make(chan int, 1)
 	go func() {
-		done <- run(ctx, []string{"--data", dataDir, "--listen", "/ip4/127.0.0.1/tcp/0"}, logs, func(s *relayserver.Server) { ready <- s })
+		done <- run(ctx, append([]string{"--data", dataDir, "--listen", "/ip4/127.0.0.1/tcp/0", "--http", "none"}, extra...), logs, func(s *relayserver.Server) { ready <- s })
 	}()
 	select {
 	case srv = <-ready:
@@ -149,6 +153,56 @@ func TestRelayServesTeskatl(t *testing.T) {
 	}
 }
 
+// pageURL lit l'adresse de la page dans le journal.
+func pageURL(t *testing.T, logs *syncBuffer) string {
+	t.Helper()
+	m := regexp.MustCompile(`http=(127\.0\.0\.1:\d+)`).FindStringSubmatch(logs.String())
+	if m == nil {
+		t.Fatalf("page non annoncée :\n%s", logs)
+	}
+	return "http://" + m[1]
+}
+
+func TestInfoPage(t *testing.T) {
+	srv, logs, stop := startRelay(t, t.TempDir(), "--http", "127.0.0.1:0", "--announce", "/dns4/relay.example.org")
+	url := pageURL(t, logs)
+	resp, err := http.Get(url + "/info.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var in relayhttp.Info
+	if err := json.NewDecoder(resp.Body).Decode(&in); err != nil {
+		t.Fatal(err)
+	}
+	// La boucle locale, seule adresse d'écoute, n'est pas montrée.
+	if in.PeerID != srv.ID() || len(in.Addresses) != 1 || len(in.PrivateAddresses) != 0 ||
+		!strings.HasPrefix(in.Addresses[0], "/dns4/relay.example.org/tcp/") || !strings.HasSuffix(in.Addresses[0], "/p2p/"+srv.ID()) {
+		t.Fatalf("%+v", in)
+	}
+	if len(in.Services) != 2 || in.Services[0].Protocol != "/libp2p/circuit/relay/0.2.0/hop" || in.Services[1].Protocol != "/tianguis/rendezvous/1" {
+		t.Fatalf("%+v", in.Services)
+	}
+
+	// Port occupé : le second relais démarre quand même, et le dit.
+	_, busy, stopBusy := startRelay(t, t.TempDir(), "--http", strings.TrimPrefix(url, "http://"))
+	if !strings.Contains(busy.String(), "page d'information indisponible") {
+		t.Fatalf("port occupé non signalé :\n%s", busy)
+	}
+	if code := stopBusy(); code != exitOK {
+		t.Fatalf("arrêt : %d", code)
+	}
+	stop()
+	if _, err := http.Get(url + "/healthz"); err == nil {
+		t.Fatal("page encore servie après l'arrêt")
+	}
+
+	_, off, _ := startRelay(t, t.TempDir())
+	if strings.Contains(off.String(), "page d'information") {
+		t.Fatalf("page non désactivée :\n%s", off)
+	}
+}
+
 func TestUsage(t *testing.T) {
 	var out syncBuffer
 	if code := run(context.Background(), []string{"--port", "x"}, &out, nil); code != exitUsage {
@@ -156,6 +210,9 @@ func TestUsage(t *testing.T) {
 	}
 	if code := run(context.Background(), []string{"en-trop"}, &out, nil); code != exitUsage {
 		t.Fatalf("argument en trop : %d", code)
+	}
+	if code := run(context.Background(), []string{"--http", "4003"}, &out, nil); code != exitUsage {
+		t.Fatalf("--http sans port : %d", code)
 	}
 	var noData syncBuffer
 	if code := run(context.Background(), []string{"--data", ""}, &noData, nil); code != exitUsage || !strings.Contains(noData.String(), "--data") {

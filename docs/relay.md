@@ -17,11 +17,11 @@ The relay listens on QUIC and TCP, IPv4 and IPv6, on the given port (4002 by def
 
 Its identity lives in `identity.key` under the `--data` directory. The relay creates it on first start, and the address stays the same across restarts as long as the file is kept. Without `--data`, the relay uses `teskatl-relay` under the user's configuration directory.
 
-The firewall must let the port through in UDP (QUIC) and in TCP.
+The firewall must let the port through in UDP (QUIC) and in TCP. The [information page](#information-page) uses TCP port 4003.
 
 ## Pointing machines at it
 
-At startup the relay logs its full addresses, ending in `/p2p/<identity>`. Pick one and give it to `teskatl relay add`, which uses it as relay and rendezvous server. You can replace `/ip4/<address>` with `/dns4/<name>`:
+Open `http://<server>:4003/` and copy the `teskatl relay add` command to the machine. The relay also logs its full addresses at startup, ending in `/p2p/<identity>`. `relay add` uses the address as relay and rendezvous server:
 
 ```sh
 teskatl relay add /dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooW...
@@ -30,6 +30,46 @@ teskatl doctor
 ```
 
 `teskatl doctor` should report a reserved circuit on the relay and a successful rendezvous registration.
+
+## Public address
+
+The relay lists the addresses of its network interfaces. Behind a NAT it does not know its public one, and it never knows its DNS name. Give it either with `--announce`, which can be repeated:
+
+```sh
+teskatl-relay --announce /dns4/relay.example.org
+```
+
+A name or IP alone takes each listen transport and port. If the public port differs, give the full address, for example `/dns4/relay.example.org/udp/443/quic-v1`. `/dns4` and `/ip4` cover the IPv4 listeners, `/dns6` and `/ip6` the IPv6 ones, `/dns` both.
+
+The relay shows these addresses first on its page, and also announces them to every peer over libp2p, in addition to its own. A machine builds its relayed address from what the relay announces. Behind a NAT, without `--announce`, that would be a private address.
+
+## Information page
+
+The relay serves a page over HTTP with the commands to run on a machine, its addresses, peer ID, version and protocols. It says nothing about the peers that use the relay.
+
+| Path | Content |
+|---|---|
+| `/` | the page |
+| `/info.json` | the same data for scripts |
+| `/healthz` | `ok` while the process answers |
+
+`--http` sets the listen address, `:4003` by default on every interface, and `--http none` turns the page off. If the port is taken, the relay logs an error and runs without the page.
+
+The page leaves out loopback addresses and virtual bridges such as Docker, and lists private addresses apart. In a script:
+
+```sh
+teskatl relay add "$(curl -fsS http://relay.example.org:4003/info.json | jq -r '.addresses[0]')"
+```
+
+Plain HTTP lets someone on the path swap the address for their own relay. Such a relay cannot read sessions, but it sees who connects and can refuse to relay. To serve the page over TLS, listen on loopback with `--http 127.0.0.1:4003` and put a proxy in front, here with Caddy:
+
+```text
+relay.example.org {
+	reverse_proxy 127.0.0.1:4003
+}
+```
+
+Proxy only this page. The relay's own port 4002 is not HTTP and must stay directly reachable.
 
 ## Replacing a relay
 
@@ -64,7 +104,13 @@ sudo systemctl enable --now teskatl-relay
 journalctl -u teskatl-relay        # addresses to give to teskatl relay add
 ```
 
-`RELAY_BINDIR` changes the binary location and the unit's `ExecStart` follows. `make uninstall-relay` removes both files. The unit runs the relay as a dynamic user with its identity in `/var/lib/teskatl-relay`, and most of the filesystem read-only.
+`RELAY_BINDIR` changes the binary location and the unit's `ExecStart` follows. `make uninstall-relay` removes both files. The unit runs the relay as a dynamic user with its identity in `/var/lib/teskatl-relay`, and most of the filesystem read-only. To add an option such as `--announce`, run `sudo systemctl edit teskatl-relay` and replace the command:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/teskatl-relay --data ${STATE_DIRECTORY} --port 4002 --announce /dns4/relay.example.org
+```
 
 ## Limits
 

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Teskatl relay</title>
+<style>{{.Style}}</style>
+</head>
+<body>
+<main>
+<h1>Teskatl relay</h1>
+<p>This server lets a phone reach a machine running Teskatl from another network. To use it, add it on the machine.</p>
+{{with .Info.Commands}}
+{{if not $.Info.Addresses}}<p class="note">This relay knows no public address. The commands below only work from its local network. If you run it, start it with <code>--announce /dns4/&lt;name&gt;</code>.</p>{{end}}
+<h2>Add this relay to a machine</h2>
+<div class="cmd"><code>{{.RelayAdd}}</code><button type="button" hidden>Copy</button></div>
+<div class="cmd"><code>systemctl --user restart teskatl</code><button type="button" hidden>Copy</button></div>
+<p>To make it the only relay instead, replacing any already configured:</p>
+<div class="cmd"><code>{{.Init}}</code><button type="button" hidden>Copy</button></div>
+{{else}}
+<p class="note">This relay knows no address that another machine can reach. If you run it, start it with <code>--announce /dns4/&lt;name&gt;</code>.</p>
+{{end}}
+{{with .Info.Addresses}}
+<h2>Addresses</h2>
+<p>One is enough. QUIC addresses use UDP. Take a TCP one if your network blocks UDP.</p>
+<ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul>
+{{end}}
+{{with .Info.PrivateAddresses}}
+<details{{if not $.Info.Addresses}} open{{end}}>
+<summary>Private addresses, for machines on the relay's own network</summary>
+<ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul>
+</details>
+{{end}}
+<h2>About</h2>
+<dl>
+<dt>Peer ID</dt><dd><code>{{.Info.PeerID}}</code></dd>
+<dt>Version</dt><dd>{{.Info.Version}}</dd>
+{{range .Info.Services}}<dt>{{.Name}}</dt><dd><code>{{.Protocol}}</code></dd>
+{{end}}</dl>
+<p>For scripts, the same data is in <a href="info.json">info.json</a>.</p>
+</main>
+<footer><a href="{{.Info.Documentation}}">Documentation</a> <a href="{{.Info.Source}}">Source code</a> <span>{{.Info.License}}</span></footer>
+<script>{{.Script}}</script>
+</body>
+</html>

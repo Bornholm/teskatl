@@ -4,9 +4,12 @@
 #   make install-relay      # en administrateur ; RELAY_BINDIR change le chemin
 #   systemctl daemon-reload
 #   systemctl enable --now teskatl-relay
-#   journalctl -u teskatl-relay   # adresses à donner à teskatl init (multiaddr … /p2p/…)
+#   journalctl -u teskatl-relay   # adresses à donner à teskatl relay add (multiaddr … /p2p/…)
 #
-# Pare-feu : ouvrir 4002/udp (QUIC) et 4002/tcp.
+# Pare-feu : ouvrir 4002/udp (QUIC) et 4002/tcp, et 4003/tcp pour la page
+# d'information, sauf si un proxy TLS la sert (--http 127.0.0.1:4003).
+# Derrière un NAT, ajouter --announce /dns4/<nom>. Pour changer les options :
+#   systemctl edit teskatl-relay   # ExecStart= vide, puis la nouvelle ligne
 [Unit]
 Description=Teskatl, relais et rendez-vous
 After=network-online.target
@@ -17,7 +20,7 @@ Type=simple
 DynamicUser=yes
 StateDirectory=teskatl-relay
 StateDirectoryMode=0700
-ExecStart=/usr/local/bin/teskatl-relay --data ${STATE_DIRECTORY} --port 4002
+ExecStart=/usr/local/bin/teskatl-relay --data ${STATE_DIRECTORY} --port 4002 --http :4003
 Restart=on-failure
 RestartSec=5s
 

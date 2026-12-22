@@ -1,19 +1,20 @@
 // Repris de github.com/bornholm/tianguis/cmd/tianguis-relay/main.go (v0.6.2,
 // 96cb22f). Adapté : options et journaux à la manière de cmd/teskatl,
-// adresses d'écoute réglables (--listen) ; passerelle des liens publics,
+// adresses d'écoute réglables (--listen), page d'information (--http) ; passerelle des liens publics,
 // métriques et --rendezvous=false retirés.
 
 // Commande teskatl-relay : relais Circuit v2 et rendez-vous publics pour
 // Teskatl.
 //
 //	teskatl-relay [--data DIR] [--port 4002] [--listen MULTIADDR]...
+//	              [--announce /dns4/NOM]... [--http :4003]
 //	              [--limit-duration 0] [--limit-data 0] [--buffer 65536]
 //	              [--max-reservations 128] [--max-circuits 16]
 //
 // Le relais parle les mêmes protocoles que tianguis-relay 0.6.2 : les
 // démons et les téléphones Teskatl s'en servent de la même façon. Ses
-// adresses, affichées au démarrage, se donnent à teskatl init --relay et
-// --rendezvous.
+// adresses, affichées au démarrage et sur la page HTTP, se donnent à teskatl
+// relay add.
 package main
 
 import (
@@ -23,12 +24,17 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
 
+	circuit "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/proto"
+
 	"github.com/bornholm/teskatl/internal/p2p/relayserver"
+	"github.com/bornholm/teskatl/internal/p2p/rendezvous"
+	"github.com/bornholm/teskatl/internal/relayhttp"
 )
 
 // version est fixée à la compilation (-ldflags "-X main.version=...").
@@ -72,6 +78,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 	port := fs.Int("port", relayserver.DefaultPort, "port d'écoute QUIC et TCP, IPv4 et IPv6")
 	var listen listFlag
 	fs.Var(&listen, "listen", "adresse d'écoute libp2p (répétable ; remplace --port)")
+	var announce listFlag
+	fs.Var(&announce, "announce", "adresse publique à annoncer et à afficher, si le relais ne peut pas la connaître (NAT, nom DNS) : /dns4/<nom>, ou /dns4/<nom>/udp/<port>/quic-v1 si le port diffère (répétable)")
+	httpAddr := fs.String("http", defaultHTTP, "adresse de la page d'information HTTP (\"none\" : désactivée)")
 	limits := relayserver.DefaultLimits()
 	fs.DurationVar(&limits.Duration, "limit-duration", 0, "durée maximale d'un circuit (0 : sans limite de durée ; une limite posée rend chaque circuit « limité » pour les clients)")
 	fs.Int64Var(&limits.Data, "limit-data", 0, "octets relayés par sens et par circuit (0 : sans limite de volume ; une limite posée rend chaque circuit « limité » pour les clients)")
@@ -100,6 +109,12 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 		fmt.Fprintln(stderr, "teskatl-relay : répertoire de configuration de l'utilisateur introuvable : préciser --data")
 		return exitUsage
 	}
+	if *httpAddr != "none" {
+		if _, _, err := net.SplitHostPort(*httpAddr); err != nil {
+			fmt.Fprintf(stderr, "teskatl-relay : --http : %v (attendu : [hôte]:port, ou none)\n", err)
+			return exitUsage
+		}
+	}
 	var lvl slog.Level
 	if err := lvl.UnmarshalText([]byte(*level)); err != nil {
 		fmt.Fprintf(stderr, "teskatl-relay : niveau inconnu : %s\n", *level)
@@ -113,6 +128,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 	srv, err := relayserver.Start(relayserver.Options{
 		KeyFile:     filepath.Join(*dataDir, "identity.key"),
 		ListenAddrs: listen,
+		Announce:    announce,
 		Limits:      limits,
 	})
 	if err != nil {
@@ -121,9 +137,19 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 	}
 	defer srv.Close()
 	logger.Info("relais démarré", "version", version, "pair", srv.ID(), "limites", fmt.Sprintf("%+v", limits))
-	logger.Info("adresses à donner à teskatl init --relay et --rendezvous (remplacer l'IP par le nom DNS public au besoin)")
+	logger.Info("adresses à donner à teskatl relay add (--announce ajoute un nom DNS public)")
 	for _, a := range srv.Addrs() {
 		logger.Info("adresse", "multiaddr", a)
+	}
+	if *httpAddr != "none" {
+		// La page aide à configurer ; le relais s'en passe.
+		page, addr, err := relayhttp.Listen(*httpAddr, relayhttp.Handler(func() relayhttp.Info { return pageInfo(srv) }), logger)
+		if err != nil {
+			logger.Error("page d'information indisponible, le relais continue sans elle", "http", *httpAddr, "err", err)
+		} else {
+			defer page.Close()
+			logger.Info("page d'information", "http", addr.String())
+		}
 	}
 	if started != nil {
 		started(srv)
@@ -131,6 +157,17 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 	<-ctx.Done()
 	logger.Info("arrêt du relais")
 	return exitOK
+}
+
+// defaultHTTP est l'adresse par défaut de la page d'information : le port
+// qui suit celui de libp2p.
+const defaultHTTP = ":4003"
+
+func pageInfo(srv *relayserver.Server) relayhttp.Info {
+	return relayhttp.NewInfo(srv.ID(), version, []relayhttp.Service{
+		{Name: "Circuit relay v2", Protocol: circuit.ProtoIDv2Hop},
+		{Name: "Rendezvous", Protocol: string(rendezvous.Protocol)},
+	}, srv.Announced(), srv.Addrs())
 }
 
 // defaultDataDir rend le répertoire de l'identité par défaut, vide si le
