@@ -57,6 +57,12 @@ fun failureRes(code: FailureCode): Int = when (code) {
         FailureCode.BAD_CODE -> R.string.failure_bad_code
         FailureCode.MACHINE_NOT_FOUND -> R.string.failure_machine_not_found
         FailureCode.PAIRING_REFUSED -> R.string.failure_pairing_refused
+        FailureCode.RELAY_BAD_ADDRESS -> R.string.failure_relay_bad_address
+        FailureCode.RELAY_NAME_NOT_FOUND -> R.string.failure_relay_name_not_found
+        FailureCode.RELAY_NO_ANSWER -> R.string.failure_relay_no_answer
+        FailureCode.RELAY_CERTIFICATE -> R.string.failure_relay_certificate
+        FailureCode.RELAY_NO_DOCUMENT -> R.string.failure_relay_no_document
+        FailureCode.RELAY_INVALID_DOCUMENT -> R.string.failure_relay_invalid_document
         FailureCode.PAIRING_FAILED -> R.string.failure_pairing_failed
 }
 

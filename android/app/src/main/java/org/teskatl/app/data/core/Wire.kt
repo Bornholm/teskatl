@@ -363,6 +363,18 @@ data class WireTransfer(
     @SerialName("deleted") val deleted: Boolean = false,
 )
 
+// Ce que donne une adresse de relais (objet relay de la façade).
+@Serializable
+data class WireRelay(
+    @SerialName("address") val address: String = "",
+    @SerialName("kind") val kind: String = "",
+    @SerialName("relays") val relays: List<String> = emptyList(),
+    @SerialName("rendezvous") val rendezvous: List<String> = emptyList(),
+    @SerialName("fetched_at") val fetchedAt: String? = null,
+    @SerialName("checked_at") val checkedAt: String? = null,
+    @SerialName("failure") val failure: WireFailure? = null,
+)
+
 @Serializable
 data class WirePairResult(
     @SerialName("outcome") val outcome: String = "",

@@ -25,6 +25,9 @@ interface CoreApi {
     fun setDeviceName(name: String)
     fun pair(input: String): String
     fun cancelPairing()
+    fun resolveRelay(address: String): String
+    fun setRelays(relaysJson: String, rendezvousJson: String)
+    fun relays(): String
     fun sessions(machineId: String): String
     fun refreshSessions(machineId: String)
     fun pendingApprovals(): String
@@ -132,6 +135,9 @@ private class AarCore(private val c: Core) : CoreApi {
     override fun setDeviceName(name: String) = call { c.setDeviceName(name) }
     override fun pair(input: String): String = call { c.pair(input) }
     override fun cancelPairing() = c.cancelPairing()
+    override fun resolveRelay(address: String): String = call { c.resolveRelay(address) }
+    override fun setRelays(relaysJson: String, rendezvousJson: String) = call { c.setRelays(relaysJson, rendezvousJson) }
+    override fun relays(): String = call { c.relays() }
     override fun sessions(machineId: String): String = call { c.sessions(machineId) }
     override fun refreshSessions(machineId: String) = call { c.refreshSessions(machineId) }
     override fun pendingApprovals(): String = call { c.pendingApprovals() }

@@ -1,0 +1,11 @@
+{
+  "address": "https://relay.example.org",
+  "kind": "url",
+  "relays": [],
+  "rendezvous": [],
+  "checked_at": "2026-12-21T09:31:30Z",
+  "failure": {
+    "code": "relay_certificate",
+    "message": "certificat de relay.example.org refusé : x509: certificate has expired or is not yet valid"
+  }
+}

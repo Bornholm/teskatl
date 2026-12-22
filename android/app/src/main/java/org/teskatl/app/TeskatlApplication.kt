@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onEach
 import org.teskatl.app.data.AppStore
 import org.teskatl.app.data.GoTeskatlRepository
+import org.teskatl.app.data.Reach
 import org.teskatl.app.data.core.WireJson
 import org.teskatl.app.data.core.WireOptions
 import org.teskatl.app.data.core.openCore
@@ -92,11 +93,9 @@ open class TeskatlApplication : Application() {
         return GoTeskatlRepository(
             scope, store, BuildConfig.VERSION_NAME, defaultDeviceName(),
             networkState(this), foreground, filesDir = filesDir,
+            extraReach = { coreOptions().let { Reach(it.rendezvous.orEmpty(), it.relays.orEmpty()) } },
         ) { name, reach, listener ->
-            val o = coreOptions()
-            val servers = (o.rendezvous.orEmpty() + reach.rendezvous).distinct()
-            val relays = (o.relays.orEmpty() + reach.relays).distinct()
-            openCore(File(filesDir, "core").absolutePath, name, o.copy(rendezvous = servers.ifEmpty { null }, relays = relays.ifEmpty { null }), listener)
+            openCore(File(filesDir, "core").absolutePath, name, coreOptions().copy(rendezvous = reach.rendezvous.ifEmpty { null }, relays = reach.relays.ifEmpty { null }), listener)
         }.also { it.start() }
     }
 

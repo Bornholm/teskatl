@@ -646,4 +646,10 @@
     <string name="failure_busy">The machine already has too many requests. Try again in a moment.</string>
     <string name="question_absent">The machine no longer lists this question</string>
     <string name="question_absent_help">It may have been answered. What you entered is kept, and you can go on if the question comes back.</string>
+    <string name="failure_relay_bad_address">This is not a relay address. It starts with https://, like a website\'s. For a relay without HTTPS, give its multiaddr.</string>
+    <string name="failure_relay_name_not_found">This site name does not exist. Check the address.</string>
+    <string name="failure_relay_no_answer">The relay\'s site does not answer. Check the phone\'s connection, then that the relay is running.</string>
+    <string name="failure_relay_certificate">This site\'s HTTPS certificate was refused. Check the phone\'s date, then the certificate with the person who runs the relay.</string>
+    <string name="failure_relay_no_document">This site answers, but it is not a Teskatl relay. Check the address, or update the relay.</string>
+    <string name="failure_relay_invalid_document">This relay announces addresses that cannot be used. Tell the person who runs it.</string>
 </resources>

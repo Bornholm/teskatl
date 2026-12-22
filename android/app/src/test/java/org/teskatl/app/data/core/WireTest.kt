@@ -85,10 +85,12 @@ class WireTest {
     @Test
     fun everyExampleDecodes() {
         val all = javaClass.classLoader!!.getResource("facade")!!.let { java.io.File(it.toURI()).list()!!.sorted() }
-        assertEquals(34, all.size)
+        assertEquals(36, all.size)
         val decoders: Map<String, (String) -> Any> = mapOf(
             "approval_applied.json" to { s -> WireJson.decodeFromString(WireApprovalResult.serializer(), s) },
             "approval_rejected.json" to { s -> WireJson.decodeFromString(WireApprovalResult.serializer(), s) },
+            "relay_resolved.json" to { s -> WireJson.decodeFromString(WireRelay.serializer(), s) },
+            "relay_failed.json" to { s -> WireJson.decodeFromString(WireRelay.serializer(), s) },
             "command_deleted.json" to { s -> WireJson.decodeFromString(WireCommand.serializer(), s) },
             "command_queued.json" to { s -> WireJson.decodeFromString(WireCommand.serializer(), s) },
             "command_rejected.json" to { s -> WireJson.decodeFromString(WireCommand.serializer(), s) },

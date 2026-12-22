@@ -26,6 +26,7 @@ import org.teskatl.app.model.PairingInput
 import org.teskatl.app.model.PairingProgress
 import org.teskatl.app.model.QuestionAnswer
 import org.teskatl.app.model.QuestionReplyResult
+import org.teskatl.app.model.RelayAddress
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
@@ -303,6 +304,15 @@ interface TeskatlRepository {
 
     /** Place occupée par l'historique local et les fichiers reçus (F17-06). */
     val storage: Flow<StorageUsage>
+
+    /**
+     * Dit ce que donne une adresse de relais saisie : site https, lu
+     * maintenant (10 s au plus), ou multiaddr. Ne change aucun réglage.
+     */
+    suspend fun resolveRelay(address: String): RelayAddress
+
+    /** Adresses de relais réglées, avec leur dernière réponse. Sans réseau. */
+    suspend fun relays(): List<RelayAddress>
 
     /**
      * Efface l'historique local, les fichiers reçus, les brouillons et les

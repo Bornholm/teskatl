@@ -496,6 +496,14 @@ enum class FailureCode(val wire: String) {
     MACHINE_NOT_FOUND("machine_not_found"),
     PAIRING_REFUSED("pairing_refused"),
     PAIRING_FAILED("pairing_failed"),
+
+    // Lecture d'une adresse de relais.
+    RELAY_BAD_ADDRESS("relay_bad_address"),
+    RELAY_NAME_NOT_FOUND("relay_name_not_found"),
+    RELAY_NO_ANSWER("relay_no_answer"),
+    RELAY_CERTIFICATE("relay_certificate"),
+    RELAY_NO_DOCUMENT("relay_no_document"),
+    RELAY_INVALID_DOCUMENT("relay_invalid_document"),
     ;
 
     companion object {
@@ -654,6 +662,25 @@ data class NotificationSettings(
     val questions: Boolean = true,
 )
 
+// Ce que donne une adresse de relais réglée ou saisie.
+data class RelayAddress(
+    // Forme à garder dans les réglages ; la saisie telle quelle si elle est
+    // mal formée.
+    val address: String,
+    // Site https, à lire pour connaître les adresses du relais ; sinon
+    // l'adresse est une multiaddr.
+    val site: Boolean,
+    // Multiaddrs trouvées. Avec [failure], celles de la dernière bonne
+    // réponse, qui servent encore.
+    val relays: List<String> = emptyList(),
+    val rendezvous: List<String> = emptyList(),
+    val fetchedAt: Instant? = null,
+    val checkedAt: Instant? = null,
+    val failure: Failure? = null,
+) {
+    val malformed get() = (failure as? Failure.Known)?.kind == FailureCode.RELAY_BAD_ADDRESS
+}
+
 data class Settings(
     val theme: ThemeChoice = ThemeChoice.DARK,
     val notifications: NotificationSettings = NotificationSettings(),
@@ -665,12 +692,13 @@ data class Settings(
     // Nom de ce téléphone, proposé aux machines à l'appairage ; vide : le
     // modèle du téléphone.
     val deviceName: String = "",
-    // Serveurs de rendez-vous (multiadresses libp2p) interrogés en plus de
-    // ceux des machines : nécessaires pour un appairage par code hors du
-    // réseau local.
+    // Serveurs de rendez-vous interrogés en plus de ceux des machines :
+    // nécessaires pour un appairage par code hors du réseau local. Adresses
+    // de site (https://) ou multiaddrs, comme [relays].
     val rendezvous: List<String> = emptyList(),
-    // Relais connus d'avance (multiadresses libp2p), pour joindre une machine
-    // appairée par code hors du réseau local.
+    // Relais connus d'avance, pour joindre une machine appairée par code hors
+    // du réseau local. Une adresse ajoutée dans l'application est dans les
+    // deux listes ; un réglage plus ancien peut n'en servir qu'une.
     val relays: List<String> = emptyList(),
     // Maintien du lien en arrière-plan par un service au premier plan
     // (F16-12), et son démarrage avec le téléphone.

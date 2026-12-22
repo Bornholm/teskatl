@@ -57,6 +57,7 @@ import org.teskatl.app.data.core.WirePendingApproval
 import org.teskatl.app.data.core.WireQuestionAnswer
 import org.teskatl.app.data.core.WireQuestionResult
 import org.teskatl.app.data.core.WireRecord
+import org.teskatl.app.data.core.WireRelay
 import org.teskatl.app.data.core.WireSession
 import org.teskatl.app.data.core.WireStatus
 import org.teskatl.app.data.core.WireStorage
@@ -72,6 +73,7 @@ import org.teskatl.app.data.core.toFailure
 import org.teskatl.app.data.core.toMachine
 import org.teskatl.app.data.core.toModel
 import org.teskatl.app.data.core.toProgress
+import org.teskatl.app.data.core.toRelay
 import org.teskatl.app.data.core.toReply
 import org.teskatl.app.data.core.toRequest
 import org.teskatl.app.data.core.toResult
@@ -104,6 +106,7 @@ import org.teskatl.app.model.PairingProgress
 import org.teskatl.app.model.PairingStep
 import org.teskatl.app.model.QuestionAnswer
 import org.teskatl.app.model.QuestionReplyResult
+import org.teskatl.app.model.RelayAddress
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
@@ -128,8 +131,11 @@ fun openRetryDelay(failures: Int): Long = (2_000L shl (failures - 1).coerceIn(0,
 private const val MAX_OWN_DECISIONS = 200
 
 // Moyens de joindre les machines réglés dans l'application, en plus de
-// ceux qu'elles donnent : serveurs de rendez-vous et relais (multiadresses).
-data class Reach(val rendezvous: List<String> = emptyList(), val relays: List<String> = emptyList())
+// ceux qu'elles donnent : serveurs de rendez-vous et relais, chacun une
+// adresse de site ou une multiaddr.
+data class Reach(val rendezvous: List<String> = emptyList(), val relays: List<String> = emptyList()) {
+    operator fun plus(o: Reach) = Reach((rendezvous + o.rendezvous).distinct(), (relays + o.relays).distinct())
+}
 
 // Code d'appairage saisi, mis sous la forme canonique : minuscules, un
 // tiret entre le numéro et chaque mot. La façade accepte aussi les points
@@ -173,6 +179,8 @@ class GoTeskatlRepository(
     private val networkSource: Flow<NetworkState>,
     private val foreground: Flow<Boolean>,
     private val filesDir: File? = null,
+    // Relais des options d'essai, en plus de ceux des réglages.
+    private val extraReach: () -> Reach = { Reach() },
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Instant = Instant::now,
     private val open: (deviceName: String, reach: Reach, listener: CoreListener) -> CoreApi,
@@ -265,10 +273,11 @@ class GoTeskatlRepository(
                 call { it.setForeground(fg) }
             }
         }
-        // Les serveurs de rendez-vous et les relais ne se règlent qu'à
-        // l'ouverture.
+        // Les relais changent à chaud : les connexions ouvertes restent.
         scope.launch {
-            store.settings.map { Reach(it.rendezvous, it.relays) }.distinctUntilChanged().drop(1).collect { reopen(null) }
+            store.settings.map { Reach(it.rendezvous, it.relays) }.distinctUntilChanged().drop(1).collect { r ->
+                call { it.setReach(extraReach() + r) }.onFailure { warn("relais", it) }
+            }
         }
         // Le nom du téléphone change à chaud : chaque machine le reçoit à sa
         // prochaine connexion.
@@ -286,7 +295,7 @@ class GoTeskatlRepository(
         val name = settings?.deviceName.orEmpty().ifBlank { defaultDeviceName }
         val c = withContext(io) {
             try {
-                open(name, Reach(settings?.rendezvous.orEmpty(), settings?.relays.orEmpty()), this@GoTeskatlRepository)
+                openWith(name, extraReach() + Reach(settings?.rendezvous.orEmpty(), settings?.relays.orEmpty()))
             } catch (e: Throwable) {
                 warn("ouverture du cœur impossible", e)
                 null
@@ -316,6 +325,27 @@ class GoTeskatlRepository(
         // Les suivis ouverts avant une réouverture reprennent.
         val open = followLock.withLock { follows.keys.toList() }
         open.forEach { ref -> call { it.follow(ref.machineId, ref.sessionId) } }
+    }
+
+    // Une adresse de relais que le cœur refuse, gardée d'une version qui la
+    // vérifiait moins, n'empêche pas l'application de s'ouvrir : les autres
+    // servent, et les réglages disent laquelle ne va pas.
+    private fun openWith(name: String, reach: Reach): CoreApi = try {
+        open(name, reach, this)
+    } catch (e: CoreException) {
+        if (e.code != FailureCode.BAD_REQUEST.wire || reach == Reach()) throw e
+        warn("adresse de relais refusée", e)
+        val c = open(name, Reach(), this)
+        var kept = Reach()
+        for (one in reach.relays.map { Reach(relays = listOf(it)) } + reach.rendezvous.map { Reach(listOf(it)) }) {
+            runCatching { c.setReach(kept + one) }.onSuccess { kept += one }
+        }
+        c
+    }
+
+    private fun CoreApi.setReach(r: Reach) {
+        val list = ListSerializer(String.serializer())
+        setRelays(WireJson.encodeToString(list, r.relays), WireJson.encodeToString(list, r.rendezvous))
     }
 
     // Ferme le cœur et le rouvre. [failed] : cœur qui a signalé un
@@ -1030,6 +1060,14 @@ class GoTeskatlRepository(
     override val settings: Flow<Settings> = store.settings
 
     override suspend fun updateSettings(transform: (Settings) -> Settings) = store.updateSettings(transform)
+
+    override suspend fun resolveRelay(address: String): RelayAddress =
+        call { decode(it.resolveRelay(address), WireRelay.serializer()).toRelay() }
+            .getOrElse { RelayAddress(address, site = false, failure = failureOf(it)) }
+
+    override suspend fun relays(): List<RelayAddress> =
+        call { decode(it.relays(), ListSerializer(WireRelay.serializer())).map { r -> r.toRelay() } }
+            .onFailure { warn("relais", it) }.getOrDefault(emptyList())
 
     override val storage: Flow<StorageUsage> = storageTick.flatMapLatest {
         flow {

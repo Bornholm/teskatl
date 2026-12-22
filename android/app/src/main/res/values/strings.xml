@@ -656,4 +656,10 @@
     <string name="failure_busy">La machine traite déjà trop de demandes. Réessayez dans un instant.</string>
     <string name="question_absent">La machine n\'annonce plus cette question</string>
     <string name="question_absent_help">Elle a peut-être reçu une réponse. Votre saisie est gardée, et reprend si la question revient.</string>
+    <string name="failure_relay_bad_address">Ce n\'est pas une adresse de relais. Elle commence par https://, comme celle d\'un site web. Pour un relais sans HTTPS, donnez sa multiaddr.</string>
+    <string name="failure_relay_name_not_found">Ce nom de site n\'existe pas. Vérifiez l\'adresse.</string>
+    <string name="failure_relay_no_answer">Le site du relais ne répond pas. Vérifiez la connexion du téléphone, puis que le relais est en marche.</string>
+    <string name="failure_relay_certificate">Le certificat HTTPS de ce site est refusé. Vérifiez la date du téléphone, puis le certificat auprès de la personne qui gère le relais.</string>
+    <string name="failure_relay_no_document">Ce site répond, mais ce n\'est pas un relais Teskatl. Vérifiez l\'adresse, ou mettez le relais à jour.</string>
+    <string name="failure_relay_invalid_document">Ce relais annonce des adresses inutilisables. Prévenez la personne qui le gère.</string>
 </resources>

@@ -123,6 +123,16 @@ class FakeCore : CoreApi {
         }
         return sessionsJson
     }
+    override fun resolveRelay(address: String): String {
+        calls += "resolve:$address"
+        return relayJson
+    }
+    var relayJson = "{}"
+    override fun setRelays(relaysJson: String, rendezvousJson: String) {
+        if ("mauvaise" in relaysJson + rendezvousJson) throw CoreException("bad_request", "adresse")
+        calls += "setRelays:$relaysJson:$rendezvousJson"
+    }
+    override fun relays() = "[$relayJson]"
     override fun refreshSessions(machineId: String) { calls += "refresh:$machineId" }
     override fun pendingApprovals() = pendingJson
     override fun follow(machineId: String, sessionId: String) {
@@ -237,6 +247,7 @@ class GoRepositoryTest {
                 core.calls += "open-failed"
                 throw CoreException("storage", "historique illisible")
             }
+            if ("mauvaise" in reach.toString()) throw CoreException("bad_request", "adresse")
             core.calls += "open:$name"
             if (reach.rendezvous.isNotEmpty()) core.calls += "rendezvous:" + reach.rendezvous.joinToString(",")
             if (reach.relays.isNotEmpty()) core.calls += "relays:" + reach.relays.joinToString(",")
@@ -925,15 +936,45 @@ class GoRepositoryTest {
         j2.cancel()
     }
 
-    // Les serveurs de rendez-vous ne se règlent qu'à l'ouverture : les
-    // changer rouvre le cœur avec eux.
+    // Les relais changent à chaud, sans rouvrir le cœur ni couper le lien.
     @Test
-    fun relaysChangeReopensTheCore() = runTest(dispatcher) {
+    fun relaysChangeWithoutReopening() = runTest(dispatcher) {
         val s = setup()
-        s.repo.updateSettings { it.copy(relays = listOf(" /ip4/203.0.113.5/tcp/4001/p2p/12D3KooWrel ")) }
+        s.repo.updateSettings { it.copy(relays = listOf(" https://relay.example.org "), rendezvous = listOf("https://relay.example.org", "/ip4/10.0.2.2/tcp/4801/p2p/12D3KooWrdv")) }
         runCurrent()
-        assertTrue("close" in s.core.calls)
-        assertTrue("relays:/ip4/203.0.113.5/tcp/4001/p2p/12D3KooWrel" in s.core.calls)
+        assertFalse("close" in s.core.calls)
+        assertTrue(s.core.calls.toString(), "setRelays:[\"https://relay.example.org\"]:[\"https://relay.example.org\",\"/ip4/10.0.2.2/tcp/4801/p2p/12D3KooWrdv\"]" in s.core.calls)
+    }
+
+    // Une adresse gardée que le cœur refuse n'empêche pas l'ouverture : les
+    // autres servent.
+    @Test
+    fun refusedStoredRelayDoesNotLockTheApp() = runTest(dispatcher) {
+        val good = "/ip4/203.0.113.5/tcp/4001/p2p/12D3KooWrel"
+        val s = setup(data = AppData(settings = StoredSettings(rendezvous = listOf("/mauvaise/p2p/12D3KooWrdv", good), relays = listOf(good))))
+        assertEquals(org.teskatl.app.model.CoreHealth.Ready, s.repo.coreHealth.value)
+        assertEquals("setRelays:[\"$good\"]:[\"$good\"]", s.core.calls.last { it.startsWith("setRelays") })
+        assertEquals(2, s.repo.settings.first().rendezvous.size)
+    }
+
+    @Test
+    fun relayAddressSaysWhatItGives() = runTest(dispatcher) {
+        fun golden(name: String) = javaClass.classLoader!!.getResource("facade/$name")!!.readText()
+        val s = setup()
+        s.core.relayJson = golden("relay_resolved.json")
+        val r = s.repo.resolveRelay("relay.example.org")
+        assertTrue("resolve:relay.example.org" in s.core.calls)
+        assertEquals("https://relay.example.org", r.address)
+        assertTrue(r.site)
+        assertEquals(2 to 1, r.relays.size to r.rendezvous.size)
+        assertEquals(Instant.parse("2026-12-21T09:30:00Z"), r.fetchedAt)
+        assertEquals(null, r.failure)
+        assertEquals(listOf(r), s.repo.relays())
+        s.core.relayJson = golden("relay_failed.json")
+        val failed = s.repo.resolveRelay("https://relay.example.org")
+        assertEquals(org.teskatl.app.model.FailureCode.RELAY_CERTIFICATE, (failed.failure as org.teskatl.app.model.Failure.Known).kind)
+        assertEquals(null, failed.fetchedAt)
+        assertFalse(failed.malformed)
     }
 
     // Le nom du téléphone change à chaud, sans rouvrir le cœur.
@@ -953,15 +994,6 @@ class GoRepositoryTest {
         core.pendingJson = core.pendingJson.replace("\"cwd\"", "\"created_at\":\"2026-12-21T09:30:00Z\",\"cwd\"")
         val s = setup(core)
         assertEquals(Instant.parse("2026-12-21T09:30:00Z"), s.repo.pendingApprovals.first().single().requestedAt)
-    }
-
-    @Test
-    fun rendezvousChangeReopensTheCore() = runTest(dispatcher) {
-        val s = setup()
-        s.repo.updateSettings { it.copy(rendezvous = listOf("/ip4/10.0.2.2/tcp/4801/p2p/12D3KooWrdv")) }
-        runCurrent()
-        assertTrue("close" in s.core.calls)
-        assertTrue("rendezvous:/ip4/10.0.2.2/tcp/4801/p2p/12D3KooWrdv" in s.core.calls)
     }
 
     // Suivi arrêté par la machine : l'état le dit, et le suivi reprend seul

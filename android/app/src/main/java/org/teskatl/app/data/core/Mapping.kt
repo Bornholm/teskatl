@@ -39,6 +39,7 @@ import org.teskatl.app.model.QuestionReplyResult
 import org.teskatl.app.model.QuestionResolution
 import org.teskatl.app.model.Questionnaire
 import org.teskatl.app.model.Reasoning
+import org.teskatl.app.model.RelayAddress
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionLink
@@ -70,6 +71,16 @@ fun instantOf(s: String?): Instant? {
 }
 
 fun WireFailure.toFailure(): Failure = Failure.of(code.ifBlank { "internal" }, message?.takeIf { it.isNotBlank() })
+
+fun WireRelay.toRelay() = RelayAddress(
+    address = address,
+    site = kind == "url",
+    relays = relays,
+    rendezvous = rendezvous,
+    fetchedAt = instantOf(fetchedAt),
+    checkedAt = instantOf(checkedAt),
+    failure = failure?.toFailure(),
+)
 
 fun CoreException.toFailure(): Failure = Failure.of(code, message?.takeIf { it.isNotBlank() })
 

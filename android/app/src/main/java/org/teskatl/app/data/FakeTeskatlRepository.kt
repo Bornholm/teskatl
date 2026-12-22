@@ -50,6 +50,7 @@ import org.teskatl.app.model.QuestionReplyResult
 import org.teskatl.app.model.QuestionResolution
 import org.teskatl.app.model.Questionnaire
 import org.teskatl.app.model.Reasoning
+import org.teskatl.app.model.RelayAddress
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
@@ -814,6 +815,19 @@ class FakeTeskatlRepository(
     // --- Réglages ---------------------------------------------------------
 
     override val settings: Flow<Settings> = settingsState
+
+    // Un site de démonstration répond toujours comme un relais.
+    override suspend fun resolveRelay(address: String): RelayAddress {
+        val a = address.trim().trimEnd('/')
+        if (a.startsWith("/")) return RelayAddress(a, site = false, relays = listOf(a), rendezvous = listOf(a))
+        val host = a.removePrefix("https://")
+        if (host.isEmpty() || host.any { it.isWhitespace() || it == '/' }) return RelayAddress(address, site = false, failure = Failure.Known(FailureCode.RELAY_BAD_ADDRESS))
+        delay(600)
+        val found = listOf("/dns4/$host/udp/4002/quic-v1", "/dns4/$host/tcp/4002")
+        return RelayAddress("https://$host", site = true, relays = found, rendezvous = found, fetchedAt = Instant.now(), checkedAt = Instant.now())
+    }
+
+    override suspend fun relays(): List<RelayAddress> = emptyList()
 
     override suspend fun updateSettings(transform: (Settings) -> Settings) = settingsState.update(transform)
 
