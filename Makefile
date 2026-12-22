@@ -1,4 +1,4 @@
-.PHONY: all build test test-race lint neutral adapter-pi adapter-pi-deps
+.PHONY: all build test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check
 
 all: lint test
 
@@ -15,9 +15,9 @@ lint: neutral
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && echo "fichiers à formater avec gofmt" && exit 1)
 	go vet ./...
 
-# Le démon, le contrat et le CLI ne connaissent aucun agent (PF-09) : aucun
+# Le démon, le contrat, le CLI et la façade mobile ne connaissent aucun agent (PF-09) : aucun
 # nom d'agent ni de mécanisme propre à un agent dans leur code.
-NEUTRAL_DIRS := cmd internal proto
+NEUTRAL_DIRS := cmd internal proto mobile
 NEUTRAL_PATTERN := \b[Pp]i\b|pi-coding-agent|earendil|sendUserMessage|deliverAs|agent_settled|agent_end|session_shutdown|session_start|message_update|tool_execution
 
 neutral:
@@ -34,3 +34,31 @@ adapter-pi-deps:
 adapter-pi: adapter-pi-deps
 	cd $(ADAPTER_PI) && npx tsc --noEmit -p .
 	cd $(ADAPTER_PI) && node --test --test-timeout=20000 'test/*.test.ts'
+
+# Android : archive de la façade mobile (mobile/), pour l'application.
+# gomobile et gobind sont construits dans build/bin (ignoré par git), aux
+# versions fixées par go.mod (directive tool) ; rien n'est installé
+# globalement.
+ANDROID_HOME ?= $(HOME)/Android/Sdk
+ANDROID_NDK_HOME ?= $(ANDROID_HOME)/ndk/27.2.12479018
+export ANDROID_HOME ANDROID_NDK_HOME
+
+# -checklinkname=0 : github.com/wlynxg/anet (interfaces réseau sous Android)
+# utilise go:linkname vers net.zoneCache, refusé par défaut depuis Go 1.23.
+# max-page-size : Android 15+ exige des segments alignés sur 16 Kio.
+MOBILE_LDFLAGS := -s -w -checklinkname=0 '-extldflags=-Wl,-z,max-page-size=16384'
+AAR := build/android/teskatl.aar
+
+build/bin/gomobile build/bin/gobind: go.mod go.sum
+	go build -o build/bin/ golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+
+aar: build/bin/gomobile build/bin/gobind
+	mkdir -p $(dir $(AAR))
+	PATH=$(CURDIR)/build/bin:$$PATH gomobile bind -target=android/arm64,android/amd64 -androidapi 26 -javapkg org.teskatl.core -trimpath -ldflags="$(MOBILE_LDFLAGS)" -o $(AAR) ./mobile
+	@$(MAKE) --no-print-directory aar-check
+	@ls -l $(AAR)
+
+# Vérifie l'archive : classes Java attendues, bibliothèques des deux ABI
+# alignées sur 16 Kio.
+aar-check:
+	sh mobile/check-aar.sh $(AAR)
