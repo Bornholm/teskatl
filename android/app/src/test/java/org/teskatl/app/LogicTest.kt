@@ -194,6 +194,14 @@ class LogicTest {
     }
 
     @Test
+    fun markdownIgnoresLeadingSpacesOfParagraphs() {
+        // Réponse réelle d'un modèle : un espace avant le texte.
+        val blocks = Markdown.parse(" Fait :\n  suite\n\n- `a.txt` créé")
+        val para = blocks.first() as Block.Paragraph
+        assertEquals(Markdown.inlines("Fait :\nsuite"), para.inlines)
+    }
+
+    @Test
     fun markdownParsesListsAndHeadings() {
         val blocks = Markdown.parse("# Titre\n\n- un\n- deux\n\n> cité")
         assertTrue(blocks[0] is Block.Heading)

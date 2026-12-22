@@ -105,7 +105,9 @@ object Markdown {
                     blocks += Block.Quote(inlines(quoted.joinToString("\n")))
                     continue
                 }
-                else -> para += line
+                // Les espaces en tête de ligne d'un paragraphe ne comptent pas
+                // (CommonMark) : certains modèles commencent leur réponse par un.
+                else -> para += line.trimStart()
             }
             i++
         }
