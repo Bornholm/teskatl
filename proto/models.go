@@ -13,7 +13,8 @@ type ModelInfo struct {
 	Provider string `json:"provider,omitempty"`
 	// Images : le modèle lit les images.
 	Images bool `json:"images,omitempty"`
-	// Reasoning : le modèle a un niveau de raisonnement réglable.
+	// Reasoning : le modèle a un niveau de raisonnement réglable, donc au
+	// moins deux niveaux.
 	Reasoning bool `json:"reasoning,omitempty"`
 	// Context est la taille de son contexte, en jetons ; 0 si inconnue.
 	Context int64 `json:"context,omitempty"`

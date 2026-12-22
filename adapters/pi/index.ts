@@ -424,7 +424,7 @@ class Runtime {
 	private listModels(m: ListModels): void {
 		let models: ModelInfo[] = [];
 		try {
-			models = listModels(this.ctx.modelRegistry.getAvailable(), this.ctx.scopedModels.map((s) => s.model), this.ctx.model);
+			models = listModels(this.ctx.modelRegistry.getAvailable(), this.ctx.scopedModels.map((s) => s.model), this.ctx.model, getSupportedThinkingLevels);
 		} catch (err) {
 			log(`modèles illisibles : ${String(err)}`);
 		}

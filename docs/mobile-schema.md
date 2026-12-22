@@ -366,7 +366,7 @@ Examples: `mobile/testdata/pair_*.json`.
 | `id` | Opaque. Pass it to `setModel`. |
 | `name`, `provider` | To display and group. `name` can be missing; show `id` then. |
 | `images` | The model reads images. |
-| `reasoning` | The model has reasoning levels. |
+| `reasoning` | The reasoning level can be changed: the model has at least two. |
 | `context` | Context size in tokens, missing if unknown. |
 | `current` | The session uses it. |
 | `favorite` | The user picked it in the agent's own settings. |
