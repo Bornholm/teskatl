@@ -146,6 +146,15 @@ func TestParseSize(t *testing.T) {
 	if _, err := parseSize("beaucoup"); err == nil {
 		t.Error("taille illisible acceptée")
 	}
+	// Un dépassement de capacité est refusé, pas lu comme « sans limite ».
+	for _, in := range []string{"9223372036854775807GiB", "8589934592GiB", "99999999999999999999"} {
+		if got, err := parseSize(in); err == nil {
+			t.Errorf("%s : %d accepté", in, got)
+		}
+	}
+	if got, err := parseSize("8589934591GiB"); err != nil || got != 8589934591<<30 {
+		t.Errorf("plus grande taille en Gio : %d %v", got, err)
+	}
 }
 
 // records relit la sortie JSONL d'attach et rend les événements.
