@@ -149,6 +149,13 @@ type RemoteStatus struct {
 	Addrs      []string      `json:"addrs,omitempty"`
 	Relays     []RelayStatus `json:"relays,omitempty"`
 	Rendezvous []string      `json:"rendezvous,omitempty"`
+	// ConfiguredRelays et ConfiguredRendezvous : ce que la configuration
+	// donne, multiaddrs et sites (https://). Relays et Rendezvous en sont
+	// les multiaddrs, sites résolus.
+	ConfiguredRelays     []string `json:"configured_relays,omitempty"`
+	ConfiguredRendezvous []string `json:"configured_rendezvous,omitempty"`
+	// RelaySites : ce que chaque site configuré a donné.
+	RelaySites []RelaySite `json:"relay_sites,omitempty"`
 	// RendezvousStatus : inscription de la machine à chaque serveur de
 	// rendez-vous configuré.
 	RendezvousStatus []RendezvousStatus `json:"rendezvous_status,omitempty"`
@@ -168,6 +175,25 @@ type RendezvousStatus struct {
 	// At : date de la dernière tentative ; absente avant la première.
 	At *time.Time `json:"at,omitempty"`
 	// Error : échec de la dernière tentative.
+	Error string `json:"error,omitempty"`
+}
+
+// RelaySite décrit un site de relais : le document
+// /.well-known/teskatl.json qu'il sert.
+type RelaySite struct {
+	URL string `json:"url"`
+	// Relays et Rendezvous : dernière bonne réponse.
+	Relays     []string `json:"relays,omitempty"`
+	Rendezvous []string `json:"rendezvous,omitempty"`
+	// Retired : adresses que le site ne donne plus, encore utilisées
+	// quelques jours pour les appareils qui ne connaissent qu'elles.
+	Retired []string `json:"retired,omitempty"`
+	// FetchedAt : date de la dernière bonne réponse ; CheckedAt, du dernier
+	// essai.
+	FetchedAt *time.Time `json:"fetched_at,omitempty"`
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+	// Code et Error : échec du dernier essai.
+	Code  string `json:"code,omitempty"`
 	Error string `json:"error,omitempty"`
 }
 

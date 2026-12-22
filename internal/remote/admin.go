@@ -119,7 +119,11 @@ func (n *Node) RenameDevice(ref, name string) (proto.DeviceInfo, error) {
 
 // RemoteStatus implémente local.Admin.
 func (n *Node) RemoteStatus() *proto.RemoteStatus {
-	st := &proto.RemoteStatus{Name: n.opts.Name, Rendezvous: n.opts.Rendezvous}
+	relays, servers := n.currentRelays()
+	st := &proto.RemoteStatus{
+		Name: n.opts.Name, Rendezvous: servers,
+		ConfiguredRelays: n.opts.Relays, ConfiguredRendezvous: n.opts.Rendezvous, RelaySites: n.siteStatus(),
+	}
 	for _, d := range n.opts.Devices.List() {
 		if d.Authorized() {
 			st.Devices++
@@ -131,7 +135,7 @@ func (n *Node) RemoteStatus() *proto.RemoteStatus {
 		} else {
 			st.Error = "accès distant arrêté"
 		}
-		for _, r := range n.opts.Relays {
+		for _, r := range relays {
 			st.Relays = append(st.Relays, proto.RelayStatus{Addr: r})
 		}
 		return st
@@ -142,7 +146,7 @@ func (n *Node) RemoteStatus() *proto.RemoteStatus {
 		st.Listen = append(st.Listen, a.String())
 	}
 	st.Addrs = n.tr.Addrs()
-	for _, r := range n.opts.Relays {
+	for _, r := range relays {
 		rs := proto.RelayStatus{Addr: r}
 		if infos, err := libp2p.PeerInfos([]string{r}); err == nil && len(infos) == 1 {
 			if id, err := peer.Decode(string(infos[0].ID)); err == nil {
@@ -162,7 +166,7 @@ func (n *Node) RemoteStatus() *proto.RemoteStatus {
 	if n.rdv != nil {
 		regs = n.rdv.Registrations()
 	}
-	for _, r := range n.opts.Rendezvous {
+	for _, r := range servers {
 		rs := proto.RendezvousStatus{Addr: r}
 		if infos, err := libp2p.PeerInfos([]string{r}); err == nil && len(infos) == 1 {
 			if reg, ok := regs[infos[0].ID]; ok {
@@ -212,11 +216,12 @@ func (n *Node) StartPairing(ttl time.Duration, attempts int) (local.Pairing, err
 		// Hôte démarré, service d'appairage non enregistré.
 		return nil, errorf(proto.CodeRemoteUnavailable, "service d'appairage indisponible")
 	}
+	relays, rendezvous := n.currentRelays()
 	desc := pairing.Descriptor{
 		PeerID: string(n.tr.LocalPeer()), Name: n.opts.Name,
 		Addrs:      n.sharedAddrs(),
-		Relays:     phoneAddrs(n.opts.Relays, n.opts.ShareLocalAddrs),
-		Rendezvous: phoneAddrs(n.opts.Rendezvous, n.opts.ShareLocalAddrs),
+		Relays:     phoneAddrs(relays, n.opts.ShareLocalAddrs),
+		Rendezvous: phoneAddrs(rendezvous, n.opts.ShareLocalAddrs),
 	}
 	payload, err := pairing.MarshalDescriptor(desc)
 	if err != nil {

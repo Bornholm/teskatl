@@ -1,6 +1,7 @@
 // Copié de github.com/bornholm/tianguis/adapters/discovery/rendezvous
 // (v0.6.2, 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs,
-// échange requête-réponse (internal/protocol/rpc) réécrit sur place. Le
+// échange requête-réponse (internal/protocol/rpc) réécrit sur place,
+// SetServers ajouté. Le
 // protocole et son identifiant ne changent pas : le client parle au
 // rendez-vous d'un relais Tianguis.
 
@@ -241,6 +242,15 @@ func (c *Client) AddServers(servers ...transport.PeerInfo) {
 	}
 }
 
+// SetServers remplace les serveurs de rendez-vous. Advertise s'inscrit
+// aussitôt auprès des nouveaux ; l'inscription chez un serveur retiré
+// expire d'elle-même.
+func (c *Client) SetServers(servers ...transport.PeerInfo) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Servers, c.extra = slices.Clone(servers), nil
+}
+
 func (c *Client) servers() []transport.PeerInfo {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -283,7 +293,7 @@ func (c *Client) Advertise(ctx context.Context, ns discovery.Namespace) error {
 	for _, s := range c.servers() {
 		c.Transport.AddPeer(s)
 	}
-	last := c.addrs()
+	last, lastServers := c.addrs(), c.servers()
 	err := c.registerAll(ctx, ns, last)
 	refresh := c.Refresh
 	if refresh <= 0 {
@@ -301,14 +311,19 @@ func (c *Client) Advertise(ctx context.Context, ns discovery.Namespace) error {
 			case <-t.C:
 			}
 			current := c.addrs()
-			if !failed && slices.Equal(current, last) && time.Since(registered) < refresh {
+			servers := c.servers()
+			if !failed && slices.Equal(current, last) && slices.EqualFunc(servers, lastServers, samePeerInfo) && time.Since(registered) < refresh {
 				continue
 			}
 			failed = c.registerAll(ctx, ns, current) != nil
-			last, registered = current, time.Now()
+			last, lastServers, registered = current, servers, time.Now()
 		}
 	}()
 	return err
+}
+
+func samePeerInfo(a, b transport.PeerInfo) bool {
+	return a.ID == b.ID && slices.Equal(a.Addrs, b.Addrs)
 }
 
 // addrCheckInterval sépare deux vérifications des adresses annoncées.

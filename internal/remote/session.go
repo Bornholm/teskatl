@@ -179,10 +179,11 @@ func (n *Node) clientStatus(id string, version int) *proto.Status {
 	sessions, active, adapters := n.opts.Registry.Counts()
 	st := &proto.Status{ID: id, Version: n.opts.Version, ProtocolVersion: version, Sessions: sessions, ActiveSessions: active, Adapters: adapters}
 	if n.tr != nil {
+		relays, rendezvous := n.currentRelays()
 		st.Reach = &proto.MachineReach{
 			Addrs:      n.sharedAddrs(),
-			Relays:     phoneAddrs(n.opts.Relays, n.opts.ShareLocalAddrs),
-			Rendezvous: phoneAddrs(n.opts.Rendezvous, n.opts.ShareLocalAddrs),
+			Relays:     phoneAddrs(relays, n.opts.ShareLocalAddrs),
+			Rendezvous: phoneAddrs(rendezvous, n.opts.ShareLocalAddrs),
 		}
 	}
 	return st

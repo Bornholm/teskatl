@@ -1,0 +1,266 @@
+package remote
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/network"
+	"github.com/libp2p/go-libp2p/core/peer"
+
+	"github.com/bornholm/teskatl/internal/p2p/libp2p"
+	"github.com/bornholm/teskatl/internal/relayurl"
+	"github.com/bornholm/teskatl/proto"
+)
+
+// Suivi des sites de relais. La configuration garde l'adresse du site ; la
+// machine relit son document et suit le relais qu'il désigne, sans
+// intervention ni redémarrage.
+//
+// Un relais nouveau est utilisé dès qu'il est connu. Un relais que le
+// document ne donne plus reste utilisé relayurl.Retention, sans être donné
+// aux appareils : un téléphone qui ne connaît que lui y trouve encore la
+// machine et y apprend le nouveau. Puis la connexion est fermée.
+
+// watchTiming règle le suivi ; les valeurs nulles prennent celles de
+// defaultWatch.
+type watchTiming struct {
+	// tick sépare deux examens.
+	tick time.Duration
+	// refresh sépare deux lectures réussies.
+	refresh time.Duration
+	// retry est le délai après un échec, doublé jusqu'à maxRetry.
+	retry, maxRetry time.Duration
+	// down est la durée sans connexion au relais après laquelle le site est
+	// relu, puis le délai entre deux lectures, doublé jusqu'à maxRetry.
+	down time.Duration
+}
+
+var defaultWatch = watchTiming{tick: 10 * time.Second, refresh: 6 * time.Hour, retry: time.Minute, maxRetry: time.Hour, down: 2 * time.Minute}
+
+// relayLists est l'ensemble des relais et rendez-vous utilisés.
+type relayLists struct{ relays, rendezvous []string }
+
+func (n *Node) openSites() (err error) {
+	if n.opts.Relays, err = relayurl.ParseList(n.opts.Relays); err != nil {
+		return fmt.Errorf("relais : %w", err)
+	}
+	if n.opts.Rendezvous, err = relayurl.ParseList(n.opts.Rendezvous); err != nil {
+		return fmt.Errorf("rendez-vous : %w", err)
+	}
+	if n.opts.watch == (watchTiming{}) {
+		n.opts.watch = defaultWatch
+	}
+	n.sites = relayurl.NewDirectory(n.opts.RelayCache, n.opts.Resolver)
+	if err := n.sites.Keep(n.siteURLs()...); err != nil {
+		n.opts.Logger.Warn("réponses des sites de relais non gardées", "err", err)
+	}
+	return nil
+}
+
+// siteURLs rend les sites configurés, sans doublon.
+func (n *Node) siteURLs() []string {
+	var out []string
+	for _, a := range slices.Concat(n.opts.Relays, n.opts.Rendezvous) {
+		if relayurl.IsURL(a) && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// currentRelays rend les multiaddrs actuelles des relais et des rendez-vous
+// configurés : ce qui est donné aux appareils.
+func (n *Node) currentRelays() (relays, rendezvous []string) {
+	if n.sites == nil {
+		return n.opts.Relays, n.opts.Rendezvous
+	}
+	return n.sites.Expand(n.opts.Relays, n.opts.Rendezvous)
+}
+
+// wantedRelays ajoute aux adresses actuelles celles retirées depuis peu.
+func (n *Node) wantedRelays() relayLists {
+	var l relayLists
+	l.relays, l.rendezvous = n.currentRelays()
+	now := time.Now()
+	add := func(list *[]string, retired []relayurl.Retired) {
+		for _, r := range retired {
+			if now.Before(r.Until) && !slices.Contains(*list, r.Addr) {
+				*list = append(*list, r.Addr)
+			}
+		}
+	}
+	for _, u := range n.siteURLs() {
+		e := n.sites.Get(u)
+		if slices.Contains(n.opts.Relays, u) {
+			add(&l.relays, e.RetiredRelays)
+		}
+		if slices.Contains(n.opts.Rendezvous, u) {
+			add(&l.rendezvous, e.RetiredRendezvous)
+		}
+	}
+	return l
+}
+
+// lastingAddrs ôte de addrs les circuits par un relais retiré.
+func (n *Node) lastingAddrs(addrs []string) []string {
+	current, _ := n.currentRelays()
+	keep, retired := peerSet(current), map[string]bool{}
+	for id := range peerSet(n.wantedRelays().relays) {
+		if !keep[id] {
+			retired[id] = true
+		}
+	}
+	if len(retired) == 0 {
+		return addrs
+	}
+	return slices.DeleteFunc(slices.Clone(addrs), func(a string) bool {
+		before, _, circuit := strings.Cut(a, "/p2p-circuit")
+		return circuit && retired[before[strings.LastIndexByte(before, '/')+1:]]
+	})
+}
+
+func peerSet(addrs []string) map[string]bool {
+	out := map[string]bool{}
+	infos, _ := libp2p.PeerInfos(addrs)
+	for _, i := range infos {
+		out[string(i.ID)] = true
+	}
+	return out
+}
+
+// applyRelays donne à l'hôte les listes voulues, si elles ont changé.
+func (n *Node) applyRelays() {
+	l := n.wantedRelays()
+	if slices.Equal(l.relays, n.applied.relays) && slices.Equal(l.rendezvous, n.applied.rendezvous) {
+		return
+	}
+	if err := n.tr.SetRelays(l.relays); err != nil {
+		n.opts.Logger.Error("relais non appliqués", "err", err)
+		return
+	}
+	if n.rdv != nil {
+		servers, err := libp2p.PeerInfos(l.rendezvous)
+		if err != nil {
+			n.opts.Logger.Error("rendez-vous non appliqués", "err", err)
+			return
+		}
+		n.rdv.SetServers(servers...)
+	}
+	n.applied = l
+	n.opts.Logger.Info("relais mis à jour", "relays", l.relays, "rendezvous", l.rendezvous)
+}
+
+// siteWatch est l'échéancier d'un site.
+type siteWatch struct {
+	next      time.Time
+	fails     int
+	downSince time.Time
+	downWait  time.Duration
+}
+
+// watchSites relit chaque site au démarrage, à intervalle, après un échec
+// et quand ses relais ne répondent plus.
+func (n *Node) watchSites() {
+	w := n.opts.watch
+	state := map[string]*siteWatch{}
+	for _, u := range n.siteURLs() {
+		state[u] = &siteWatch{downWait: w.down}
+	}
+	tick := time.NewTicker(w.tick)
+	defer tick.Stop()
+	for {
+		for _, u := range n.siteURLs() {
+			s := state[u]
+			now := time.Now()
+			due := !now.Before(s.next)
+			switch {
+			case !n.siteDown(u):
+				s.downSince, s.downWait = time.Time{}, w.down
+			case s.downSince.IsZero():
+				s.downSince = now
+			case now.Sub(s.downSince) >= s.downWait:
+				due = true
+				s.downSince, s.downWait = now, min(2*s.downWait, max(w.down, w.maxRetry))
+			}
+			if !due {
+				continue
+			}
+			before := n.sites.Get(u)
+			_, err := n.sites.Refresh(n.ctx, u)
+			if n.ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				wait := min(w.retry<<min(s.fails, 16), w.maxRetry)
+				s.fails++
+				s.next = time.Now().Add(wait)
+				n.opts.Logger.Warn("site de relais non résolu, dernière réponse gardée", "site", u, "known", !before.FetchedAt.IsZero(), "retry", wait, "err", err)
+				continue
+			}
+			s.fails = 0
+			// Un peu de hasard : les machines d'un même relais ne
+			// reviennent pas toutes ensemble.
+			s.next = time.Now().Add(w.refresh - rand.N(w.refresh/5+1))
+		}
+		n.applyRelays()
+		select {
+		case <-n.ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// siteDown dit si la machine n'est reliée à aucun relais ni rendez-vous du
+// site.
+func (n *Node) siteDown(site string) bool {
+	e := n.sites.Get(site)
+	ids := peerSet(slices.Concat(e.Relays, e.Rendezvous))
+	if len(ids) == 0 || n.opts.PublicReachable {
+		return false
+	}
+	for id := range ids {
+		if n.connectedTo(id) {
+			return false
+		}
+	}
+	return true
+}
+
+func (n *Node) connectedTo(id string) bool {
+	p, err := peer.Decode(id)
+	return err == nil && n.tr.Host().Network().Connectedness(p) == network.Connected
+}
+
+// siteStatus décrit les sites configurés.
+func (n *Node) siteStatus() []proto.RelaySite {
+	if n.sites == nil {
+		return nil
+	}
+	var out []proto.RelaySite
+	for _, u := range n.siteURLs() {
+		out = append(out, SiteStatus(n.sites.Get(u)))
+	}
+	return out
+}
+
+// SiteStatus décrit ce qu'on sait d'un site, sous la forme du contrat.
+func SiteStatus(e relayurl.Entry) proto.RelaySite {
+	s := proto.RelaySite{URL: e.URL, Relays: e.Relays, Rendezvous: e.Rendezvous, Code: e.Code, Error: e.Error}
+	if !e.FetchedAt.IsZero() {
+		s.FetchedAt = &e.FetchedAt
+	}
+	if !e.CheckedAt.IsZero() {
+		s.CheckedAt = &e.CheckedAt
+	}
+	now := time.Now()
+	for _, r := range slices.Concat(e.RetiredRelays, e.RetiredRendezvous) {
+		if now.Before(r.Until) && !slices.Contains(s.Retired, r.Addr) {
+			s.Retired = append(s.Retired, r.Addr)
+		}
+	}
+	return s
+}

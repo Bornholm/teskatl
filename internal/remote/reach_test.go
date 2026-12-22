@@ -23,12 +23,17 @@ import (
 // (Circuit v2 et rendez-vous) ; il rend son adresse.
 func startRelay(t *testing.T) []string {
 	t.Helper()
+	return startRelayServer(t).Addrs()[:1]
+}
+
+func startRelayServer(t *testing.T) *relayserver.Server {
+	t.Helper()
 	srv, err := relayserver.Start(relayserver.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, Limits: relayserver.DefaultLimits()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { srv.Close() })
-	return srv.Addrs()[:1]
+	return srv
 }
 
 func freeTCP(t *testing.T) string {

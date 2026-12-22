@@ -1,0 +1,193 @@
+package remote
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/bornholm/teskatl/internal/relayurl"
+	"github.com/bornholm/teskatl/internal/remote/client"
+	"github.com/bornholm/teskatl/proto"
+)
+
+// relaySite est un site de relais dont le document change ; vide : 503.
+type relaySite struct {
+	*httptest.Server
+	body atomic.Value
+	hits atomic.Int32
+}
+
+func newRelaySite(t *testing.T, addrs []string) *relaySite {
+	t.Helper()
+	s := &relaySite{}
+	s.publish(addrs)
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		s.hits.Add(1)
+		b := s.body.Load().([]byte)
+		if len(b) == 0 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Write(b)
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func (s *relaySite) publish(addrs []string) {
+	b, _ := json.Marshal(relayurl.Document{Version: relayurl.Version, Relays: addrs, Rendezvous: addrs})
+	s.body.Store(b)
+}
+
+var fastWatch = watchTiming{tick: 50 * time.Millisecond, refresh: time.Hour, retry: 100 * time.Millisecond, maxRetry: 200 * time.Millisecond, down: 200 * time.Millisecond}
+
+func waitStatus(t *testing.T, n *Node, what string, ok func(*proto.RemoteStatus) bool) *proto.RemoteStatus {
+	t.Helper()
+	for deadline := time.Now().Add(40 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		st := n.RemoteStatus()
+		if ok(st) {
+			return st
+		}
+		if time.Now().After(deadline) {
+			b, _ := json.MarshalIndent(st, "", " ")
+			t.Fatalf("%s :\n%s", what, b)
+		}
+	}
+}
+
+func using(addr string) func(*proto.RemoteStatus) bool {
+	return func(st *proto.RemoteStatus) bool {
+		return len(st.Relays) == 1 && st.Relays[0].Addr == addr && st.Relays[0].Connected &&
+			len(st.RendezvousStatus) == 1 && st.RendezvousStatus[0].Addr == addr && st.RendezvousStatus[0].Registered
+	}
+}
+
+// Le site change de relais pendant que la machine tourne. Un appareil qui ne
+// connaît que l'ancien joint encore la machine, et apprend le nouveau.
+func TestRelaySiteChanges(t *testing.T) {
+	oldRelay, newRelay := startRelay(t), startRelay(t)
+	site := newRelaySite(t, oldRelay)
+	timing := fastWatch
+	timing.refresh = 300 * time.Millisecond
+	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, Relays: []string{site.URL}, Rendezvous: []string{site.URL}, ShareLocalAddrs: true,
+		RelayCache: filepath.Join(t.TempDir(), "relays.json"), watch: timing})
+	waitStatus(t, f.node, "relais du site non utilisé", using(oldRelay[0]))
+	c := newClient(t, "Pixel", client.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, ForceRelay: true})
+	// AutoRelay ne réserve chez un relais arrivé après le démarrage qu'à sa
+	// recherche suivante (10 s).
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(300 * time.Millisecond) {
+		p, err := f.node.StartPairing(time.Minute, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Pair(t.Context(), p.Offer().Invite)
+		p.Cancel()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+	}
+
+	site.publish(newRelay)
+	st := waitStatus(t, f.node, "nouveau relais non suivi", using(newRelay[0]))
+	if s := st.RelaySites; len(s) != 1 || !slices.Equal(s[0].Retired, oldRelay) || s[0].FetchedAt == nil {
+		t.Fatalf("%+v", s)
+	}
+	if !slices.Equal(st.ConfiguredRelays, []string{site.URL}) {
+		t.Fatalf("%v", st.ConfiguredRelays)
+	}
+	if m, _ := c.Machine("poste"); !slices.Equal(m.Relays, oldRelay) {
+		t.Fatalf("l'appareil connaît déjà %v : le test ne prouve rien", m.Relays)
+	}
+	dial(t, c, "poste").Close()
+	if m, _ := c.Machine("poste"); !slices.Equal(m.Relays, newRelay) || !slices.Equal(m.Rendezvous, newRelay) {
+		t.Fatalf("nouveau relais non appris : %+v", m)
+	}
+	// Un document vide ne remplace pas la bonne réponse.
+	site.publish(nil)
+	st = waitStatus(t, f.node, "échec non signalé", func(st *proto.RemoteStatus) bool { return st.RelaySites[0].Code != "" })
+	if st.RelaySites[0].Code != relayurl.CodeInvalidDocument || !using(newRelay[0])(st) {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// Démarrage sans le site : la dernière réponse sert. Puis le relais disparaît
+// et le site, revenu, en désigne un autre : relu sans attendre l'intervalle.
+func TestRelaySiteDownThenBack(t *testing.T) {
+	first, second := startRelayServer(t), startRelay(t)
+	addr := first.Addrs()[:1]
+	site := newRelaySite(t, addr)
+	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, Relays: []string{site.URL}, Rendezvous: []string{site.URL}, ShareLocalAddrs: true,
+		RelayCache: filepath.Join(t.TempDir(), "relays.json"), watch: fastWatch})
+	waitStatus(t, f.node, "relais du site non utilisé", using(addr[0]))
+
+	site.body.Store([]byte{})
+	f.restart(t, func(*Options) {})
+	st := waitStatus(t, f.node, "dernière réponse non reprise", using(addr[0]))
+	if s := st.RelaySites[0]; s.FetchedAt == nil {
+		t.Fatalf("%+v", s)
+	}
+	waitStatus(t, f.node, "panne non signalée", func(st *proto.RemoteStatus) bool { return st.RelaySites[0].Code == relayurl.CodeNoAnswer })
+
+	site.publish(addr)
+	waitStatus(t, f.node, "retour du site non vu", func(st *proto.RemoteStatus) bool { return st.RelaySites[0].Code == "" })
+	first.Close()
+	site.publish(second)
+	waitStatus(t, f.node, "relais mort non remplacé", using(second[0]))
+}
+
+// Sans réponse connue, la machine démarre et prend le relais dès que le site
+// répond.
+func TestRelaySiteFirstStartOffline(t *testing.T) {
+	relay := startRelay(t)
+	site := newRelaySite(t, relay)
+	site.body.Store([]byte{})
+	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, Relays: []string{site.URL}, Rendezvous: []string{site.URL}, ShareLocalAddrs: true, watch: fastWatch})
+	waitStatus(t, f.node, "échec non signalé", func(st *proto.RemoteStatus) bool {
+		return len(st.Relays) == 0 && len(st.RelaySites) == 1 && st.RelaySites[0].Code == relayurl.CodeNoAnswer
+	})
+	site.publish(relay)
+	waitStatus(t, f.node, "relais non pris", using(relay[0]))
+}
+
+func TestBadRelayAddress(t *testing.T) {
+	n := New(Options{ListenAddrs: loopback, Relays: []string{"http://relay.example.org"}})
+	defer n.Close()
+	if err := n.Start(); err == nil || !strings.Contains(err.Error(), "https obligatoire") {
+		t.Fatalf("%v", err)
+	}
+	if st := n.RemoteStatus(); st.Error == "" {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// Les circuits par un relais retiré ne sont pas donnés aux appareils.
+func TestLastingAddrs(t *testing.T) {
+	const idA, idB = "12D3KooWBysjcDyzknsx8AxBhxnngJCk5hPvSCMxnx7BKNbyevrK", "12D3KooWKWp3TjCyKGvTTvPCoFeuzK2zNe5n1d31c8CU4hMkCB9F"
+	a, b := []string{"/dns4/r.example.org/tcp/1/p2p/" + idA}, []string{"/dns4/r.example.org/tcp/1/p2p/" + idB}
+	site := newRelaySite(t, a)
+	n := New(Options{Relays: []string{site.URL}})
+	defer n.Close()
+	if err := n.openSites(); err != nil {
+		t.Fatal(err)
+	}
+	for _, addrs := range [][]string{a, b} {
+		site.publish(addrs)
+		if _, err := n.sites.Refresh(context.Background(), site.URL); err != nil {
+			t.Fatal(err)
+		}
+	}
+	direct := "/ip4/192.168.1.5/tcp/1"
+	if got := n.lastingAddrs([]string{direct, a[0] + "/p2p-circuit", b[0] + "/p2p-circuit"}); !slices.Equal(got, []string{direct, b[0] + "/p2p-circuit"}) {
+		t.Fatalf("%v", got)
+	}
+}

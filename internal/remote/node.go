@@ -27,6 +27,7 @@ import (
 	"github.com/bornholm/teskatl/internal/p2p/mdns"
 	"github.com/bornholm/teskatl/internal/p2p/rendezvous"
 	"github.com/bornholm/teskatl/internal/pairing"
+	"github.com/bornholm/teskatl/internal/relayurl"
 	"github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -40,11 +41,16 @@ type Options struct {
 	// ListenAddrs : adresses d'écoute (QUIC et TCP, ports libres, par
 	// défaut).
 	ListenAddrs []string
-	// Relays : relais Circuit v2 (multiaddrs terminées par /p2p/<id>).
+	// Relays : relais Circuit v2, multiaddrs terminées par /p2p/<id> ou
+	// sites (https://) qui les donnent.
 	Relays []string
-	// Rendezvous : serveurs de rendez-vous (multiaddrs terminées par
-	// /p2p/<id>).
+	// Rendezvous : serveurs de rendez-vous, mêmes formes.
 	Rendezvous []string
+	// RelayCache garde la dernière bonne réponse des sites (vide : en
+	// mémoire seulement).
+	RelayCache string
+	// Resolver lit les sites (défaut : celui de relayurl).
+	Resolver *relayurl.Resolver
 	// MDNS annonce la machine sur le réseau local.
 	MDNS bool
 	// PublicReachable déclare la machine joignable directement : pas de
@@ -68,6 +74,9 @@ type Options struct {
 	WriteTimeout time.Duration
 	// HelloTimeout borne l'attente du client_hello (10 s par défaut).
 	HelloTimeout time.Duration
+
+	// watch règle le suivi des sites (tests).
+	watch watchTiming
 }
 
 // Node est l'accès distant du démon.
@@ -78,6 +87,10 @@ type Node struct {
 	rdv  *rendezvous.Client
 	md   *mdns.Discovery
 	err  error
+	// sites résout les adresses de site ; applied sont les listes données
+	// à l'hôte, que seul watchSites change après le démarrage.
+	sites   *relayurl.Directory
+	applied relayLists
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -126,14 +139,20 @@ func (n *Node) Start() error {
 }
 
 func (n *Node) start() error {
-	servers, err := libp2p.PeerInfos(n.opts.Rendezvous)
+	if err := n.openSites(); err != nil {
+		return err
+	}
+	// Les adresses connues au dernier arrêt servent tout de suite : pas
+	// besoin de réseau ni des sites pour démarrer.
+	n.applied = n.wantedRelays()
+	servers, err := libp2p.PeerInfos(n.applied.rendezvous)
 	if err != nil {
 		return fmt.Errorf("rendez-vous : %w", err)
 	}
 	tr, err := libp2p.New(libp2p.Options{
 		KeyFile:                  n.opts.KeyFile,
 		ListenAddrs:              n.opts.ListenAddrs,
-		Relays:                   n.opts.Relays,
+		Relays:                   n.applied.relays,
 		PublicReachable:          n.opts.PublicReachable,
 		MaxInboundStreamDuration: 24 * time.Hour,
 	})
@@ -150,7 +169,7 @@ func (n *Node) start() error {
 	if err := tr.RegisterHandler(proto.ProtocolFile, n.handleFile); err != nil {
 		return err
 	}
-	if len(servers) > 0 {
+	if len(n.opts.Rendezvous) > 0 {
 		n.rdv = &rendezvous.Client{Transport: tr, Addrs: tr, Servers: servers}
 		go func() {
 			if err := n.rdv.Advertise(n.ctx, pairing.MachineNamespace(string(tr.LocalPeer()))); err != nil {
@@ -163,6 +182,9 @@ func (n *Node) start() error {
 		if err := n.md.Advertise(n.ctx, pairing.LocalNamespace); err != nil {
 			n.opts.Logger.Warn("annonce mDNS impossible", "err", err)
 		}
+	}
+	if len(n.siteURLs()) > 0 {
+		go n.watchSites()
 	}
 	return nil
 }
@@ -203,7 +225,7 @@ const maxSharedAddrs = 6
 // QR code reste petit.
 func (n *Node) sharedAddrs() []string {
 	suffix := "/p2p/" + string(n.tr.LocalPeer())
-	out := rankAddrs(machineAddrs(n.tr.Addrs(), n.opts.ShareLocalAddrs), outboundIPs(), maxSharedAddrs)
+	out := rankAddrs(machineAddrs(n.lastingAddrs(n.tr.Addrs()), n.opts.ShareLocalAddrs), outboundIPs(), maxSharedAddrs)
 	for i, a := range out {
 		out[i] = strings.TrimSuffix(a, suffix)
 	}

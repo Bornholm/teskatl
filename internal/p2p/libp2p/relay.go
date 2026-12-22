@@ -1,7 +1,7 @@
 // Copié de github.com/bornholm/tianguis/adapters/libp2p/relay.go (v0.6.2,
 // 96cb22f). Adapté : chemins d'import, erreurs sans sdk/errs ; hole
 // punching désactivable (NoHolePunching), métriques Prometheus retirées,
-// limite non donnée réellement sans effet (relayLimit).
+// limite non donnée réellement sans effet (relayLimit), SetRelays ajouté.
 
 package libp2p
 
@@ -68,6 +68,23 @@ func (r *relaySet) add(addrs []string) error {
 	return nil
 }
 
+// set remplace les relais et rend ceux qui n'y sont plus.
+func (r *relaySet) set(addrs []string) (removed []peer.ID, err error) {
+	next := &relaySet{}
+	if err := next.add(addrs); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range r.infos {
+		if !slices.ContainsFunc(next.infos, func(q peer.AddrInfo) bool { return q.ID == p.ID }) {
+			removed = append(removed, p.ID)
+		}
+	}
+	r.infos = next.infos
+	return removed, nil
+}
+
 // source est la source de candidats d'AutoRelay, relue à chaque recherche.
 func (r *relaySet) source(ctx context.Context, num int) <-chan peer.AddrInfo {
 	r.mu.Lock()
@@ -99,13 +116,29 @@ func relayOptions(opts Options, set *relaySet) ([]libp2p.Option, error) {
 	}
 	out = append(out,
 		libp2p.EnableAutoRelayWithPeerSource(set.source,
-			autorelay.WithNumRelays(2),
+			autorelay.WithNumRelays(maxReservations),
 			autorelay.WithBootDelay(0),
 			autorelay.WithMinInterval(10*time.Second),
 		),
 		libp2p.ForceReachabilityPrivate(),
 	)
 	return out, nil
+}
+
+// maxReservations borne les relais où l'hôte réserve un circuit à la fois :
+// assez pour garder l'ancien le temps que les appareils apprennent le
+// nouveau.
+const maxReservations = 4
+
+// SetRelays remplace les relais, sans redémarrer l'hôte. AutoRelay essaie
+// les nouveaux à sa prochaine recherche (10 s). La connexion à un relais
+// retiré est fermée, avec sa réservation et les circuits qui y passent.
+func (t *Transport) SetRelays(addrs []string) error {
+	removed, err := t.relays.set(addrs)
+	for _, id := range removed {
+		t.h.Network().ClosePeer(id)
+	}
+	return err
 }
 
 // AddRelays ajoute des relais (groupe rejoint après le démarrage) : AutoRelay
