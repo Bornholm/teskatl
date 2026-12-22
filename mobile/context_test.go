@@ -59,6 +59,18 @@ func cutJournal() []storedEvent {
 	}})
 	call(proto.EventToolCallUpdated, "t2", "c1", "", "1 2")
 	call(proto.EventToolCallEnded, "t2", "c1", proto.ToolCompleted, "1 2 3")
+	// Un questionnaire répondu, puis un autre qui attend.
+	ask := func(id, tool string) *proto.Questionnaire {
+		return &proto.Questionnaire{ID: id, TurnID: "t2", ToolCallID: tool, Questions: []proto.Question{{Text: "Quelle base ?", Options: []proto.QuestionOption{{Label: "SQLite"}, {Label: "bbolt"}}}}}
+	}
+	call(proto.EventToolCallStarted, "t2", "c3", proto.ToolInProgress, "")
+	add(proto.Event{Kind: proto.EventQuestionAsked, TurnID: "t2", Questionnaire: ask("q1", "c3")})
+	answered := ask("q1", "c3")
+	answered.Resolution = &proto.QuestionResolution{Outcome: proto.QuestionAnswered, Answers: []proto.QuestionAnswer{{Options: []int{1}}}, DecidedBy: proto.Decider{Kind: proto.DeciderLocalUI}}
+	add(proto.Event{Kind: proto.EventQuestionClosed, TurnID: "t2", Questionnaire: answered})
+	call(proto.EventToolCallEnded, "t2", "c3", proto.ToolCompleted, "bbolt")
+	call(proto.EventToolCallStarted, "t2", "c4", proto.ToolInProgress, "")
+	add(proto.Event{Kind: proto.EventQuestionAsked, TurnID: "t2", Questionnaire: ask("q2", "c4")})
 	add(proto.Event{Kind: proto.EventMessageStarted, TurnID: "t2", MessageID: "m2", Role: proto.RoleAgent})
 	for i := range 3 {
 		add(proto.Event{Kind: proto.EventMessageDelta, TurnID: "t2", MessageID: "m2", Part: proto.PartText, Text: fmt.Sprintf("part%d ", i)})
@@ -125,7 +137,7 @@ func TestOpenBeforeEveryCut(t *testing.T) {
 	}
 	// Au dernier événement : tour, appel en attente, demande, message en
 	// flux avec un seul fragment ; l'appel terminé n'y est plus.
-	want := []string{proto.EventTurnStarted, proto.EventToolCallStarted, proto.EventApprovalRequested, proto.EventMessageStarted, proto.EventMessageDelta}
+	want := []string{proto.EventTurnStarted, proto.EventToolCallStarted, proto.EventApprovalRequested, proto.EventToolCallStarted, proto.EventQuestionAsked, proto.EventMessageStarted, proto.EventMessageDelta}
 	if got := kinds(uint64(len(journal))); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("contexte final : %v", got)
 	}

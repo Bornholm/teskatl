@@ -295,7 +295,8 @@ func kindOf(v []byte) string {
 const contextScan = 500
 
 // openBefore rend ce qui est ouvert juste avant l'événement before : le
-// début du tour en cours, les demandes d'approbation sans issue, les appels
+// début du tour en cours, les demandes d'approbation sans issue, les
+// questionnaires sans réponse, les appels
 // d'outils sans fin et les messages sans fin, avec leurs mises à jour. Une
 // page lue à partir de before se replie alors comme le journal entier.
 // Les fragments d'un message ouvert sont réunis en un seul par partie, au
@@ -352,6 +353,7 @@ var contextKinds = map[string]bool{
 	proto.EventTurnStarted: true, proto.EventApprovalRequested: true, proto.EventApprovalResolved: true,
 	proto.EventToolCallStarted: true, proto.EventToolCallUpdated: true, proto.EventToolCallEnded: true,
 	proto.EventMessageStarted: true, proto.EventMessageDelta: true, proto.EventMessageEnded: true,
+	proto.EventQuestionAsked: true, proto.EventQuestionClosed: true,
 }
 
 // openScan retient, en remontant le journal, ce qu'aucun événement plus
@@ -381,6 +383,12 @@ func (o *openScan) visit(ev eventView) {
 		keep = true
 	case proto.EventApprovalRequested, proto.EventApprovalResolved:
 		keep = e.Approval != nil && o.first("a:", e.Approval.ID) && e.Kind == proto.EventApprovalRequested
+	case proto.EventQuestionAsked, proto.EventQuestionClosed:
+		// Clos, il compte encore tant que l'appel qui l'a posé est ouvert :
+		// un lecteur montre l'un à la place de l'autre.
+		if q := e.Questionnaire; q != nil && o.first("q:", q.ID) {
+			keep = e.Kind == proto.EventQuestionAsked || (q.ToolCallID != "" && !o.closed["t:"+q.ToolCallID])
+		}
 	case proto.EventToolCallStarted, proto.EventToolCallEnded:
 		keep = e.ToolCall != nil && o.first("t:", e.ToolCall.ID) && e.Kind == proto.EventToolCallStarted
 	case proto.EventToolCallUpdated:

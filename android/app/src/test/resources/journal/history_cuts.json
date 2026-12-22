@@ -405,6 +405,155 @@
       "seq": 27,
       "time": "2026-12-21T10:00:27Z",
       "event": {
+        "kind": "tool_call_started",
+        "turn_id": "t2",
+        "tool_call": {
+          "id": "c3",
+          "name": "bash",
+          "arguments": {
+            "command": "ls"
+          },
+          "status": "in_progress"
+        }
+      }
+    },
+    {
+      "machine_id": "m",
+      "session_id": "s",
+      "seq": 28,
+      "time": "2026-12-21T10:00:28Z",
+      "event": {
+        "kind": "question_asked",
+        "turn_id": "t2",
+        "questionnaire": {
+          "id": "q1",
+          "turn_id": "t2",
+          "tool_call_id": "c3",
+          "questions": [
+            {
+              "text": "Quelle base ?",
+              "options": [
+                {
+                  "label": "SQLite"
+                },
+                {
+                  "label": "bbolt"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "machine_id": "m",
+      "session_id": "s",
+      "seq": 29,
+      "time": "2026-12-21T10:00:29Z",
+      "event": {
+        "kind": "question_closed",
+        "turn_id": "t2",
+        "questionnaire": {
+          "id": "q1",
+          "turn_id": "t2",
+          "tool_call_id": "c3",
+          "questions": [
+            {
+              "text": "Quelle base ?",
+              "options": [
+                {
+                  "label": "SQLite"
+                },
+                {
+                  "label": "bbolt"
+                }
+              ]
+            }
+          ],
+          "resolution": {
+            "outcome": "answered",
+            "answers": [
+              {
+                "question": 0,
+                "options": [
+                  1
+                ]
+              }
+            ],
+            "decided_by": {
+              "kind": "local_ui"
+            }
+          }
+        }
+      }
+    },
+    {
+      "machine_id": "m",
+      "session_id": "s",
+      "seq": 30,
+      "time": "2026-12-21T10:00:30Z",
+      "event": {
+        "kind": "tool_call_ended",
+        "turn_id": "t2",
+        "tool_call": {
+          "id": "c3",
+          "status": "completed",
+          "output": "bbolt"
+        }
+      }
+    },
+    {
+      "machine_id": "m",
+      "session_id": "s",
+      "seq": 31,
+      "time": "2026-12-21T10:00:31Z",
+      "event": {
+        "kind": "tool_call_started",
+        "turn_id": "t2",
+        "tool_call": {
+          "id": "c4",
+          "name": "bash",
+          "arguments": {
+            "command": "ls"
+          },
+          "status": "in_progress"
+        }
+      }
+    },
+    {
+      "machine_id": "m",
+      "session_id": "s",
+      "seq": 32,
+      "time": "2026-12-21T10:00:32Z",
+      "event": {
+        "kind": "question_asked",
+        "turn_id": "t2",
+        "questionnaire": {
+          "id": "q2",
+          "turn_id": "t2",
+          "tool_call_id": "c4",
+          "questions": [
+            {
+              "text": "Quelle base ?",
+              "options": [
+                {
+                  "label": "SQLite"
+                },
+                {
+                  "label": "bbolt"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "machine_id": "m",
+      "session_id": "s",
+      "seq": 33,
+      "time": "2026-12-21T10:00:33Z",
+      "event": {
         "kind": "message_started",
         "turn_id": "t2",
         "message_id": "m2",
@@ -414,8 +563,8 @@
     {
       "machine_id": "m",
       "session_id": "s",
-      "seq": 28,
-      "time": "2026-12-21T10:00:28Z",
+      "seq": 34,
+      "time": "2026-12-21T10:00:34Z",
       "event": {
         "kind": "message_delta",
         "turn_id": "t2",
@@ -427,8 +576,8 @@
     {
       "machine_id": "m",
       "session_id": "s",
-      "seq": 29,
-      "time": "2026-12-21T10:00:29Z",
+      "seq": 35,
+      "time": "2026-12-21T10:00:35Z",
       "event": {
         "kind": "message_delta",
         "turn_id": "t2",
@@ -440,8 +589,8 @@
     {
       "machine_id": "m",
       "session_id": "s",
-      "seq": 30,
-      "time": "2026-12-21T10:00:30Z",
+      "seq": 36,
+      "time": "2026-12-21T10:00:36Z",
       "event": {
         "kind": "message_delta",
         "turn_id": "t2",
@@ -1426,10 +1575,16 @@
           "seq": 27,
           "time": "2026-12-21T10:00:27Z",
           "event": {
-            "kind": "message_started",
+            "kind": "tool_call_started",
             "turn_id": "t2",
-            "message_id": "m2",
-            "role": "agent"
+            "tool_call": {
+              "id": "c3",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "in_progress"
+            }
           }
         }
       ]
@@ -1493,10 +1648,16 @@
           "seq": 27,
           "time": "2026-12-21T10:00:27Z",
           "event": {
-            "kind": "message_started",
+            "kind": "tool_call_started",
             "turn_id": "t2",
-            "message_id": "m2",
-            "role": "agent"
+            "tool_call": {
+              "id": "c3",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "in_progress"
+            }
           }
         },
         {
@@ -1505,11 +1666,26 @@
           "seq": 28,
           "time": "2026-12-21T10:00:28Z",
           "event": {
-            "kind": "message_delta",
+            "kind": "question_asked",
             "turn_id": "t2",
-            "message_id": "m2",
-            "part": "text",
-            "text": "part0 "
+            "questionnaire": {
+              "id": "q1",
+              "turn_id": "t2",
+              "tool_call_id": "c3",
+              "questions": [
+                {
+                  "text": "Quelle base ?",
+                  "options": [
+                    {
+                      "label": "SQLite"
+                    },
+                    {
+                      "label": "bbolt"
+                    }
+                  ]
+                }
+              ]
+            }
           }
         }
       ]
@@ -1573,6 +1749,509 @@
           "seq": 27,
           "time": "2026-12-21T10:00:27Z",
           "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c3",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "in_progress"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 29,
+          "time": "2026-12-21T10:00:29Z",
+          "event": {
+            "kind": "question_closed",
+            "turn_id": "t2",
+            "questionnaire": {
+              "id": "q1",
+              "turn_id": "t2",
+              "tool_call_id": "c3",
+              "questions": [
+                {
+                  "text": "Quelle base ?",
+                  "options": [
+                    {
+                      "label": "SQLite"
+                    },
+                    {
+                      "label": "bbolt"
+                    }
+                  ]
+                }
+              ],
+              "resolution": {
+                "outcome": "answered",
+                "answers": [
+                  {
+                    "question": 0,
+                    "options": [
+                      1
+                    ]
+                  }
+                ],
+                "decided_by": {
+                  "kind": "local_ui"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "before": 31,
+      "context": [
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 18,
+          "time": "2026-12-21T10:00:18Z",
+          "event": {
+            "kind": "turn_started",
+            "turn_id": "t2"
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 23,
+          "time": "2026-12-21T10:00:23Z",
+          "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c2",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "pending"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 24,
+          "time": "2026-12-21T10:00:24Z",
+          "event": {
+            "kind": "approval_requested",
+            "turn_id": "t2",
+            "approval": {
+              "id": "ap1",
+              "turn_id": "t2",
+              "tool_call": {
+                "id": "c2",
+                "name": "bash",
+                "arguments": {
+                  "command": "rm x"
+                }
+              },
+              "source": "policy"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "before": 32,
+      "context": [
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 18,
+          "time": "2026-12-21T10:00:18Z",
+          "event": {
+            "kind": "turn_started",
+            "turn_id": "t2"
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 23,
+          "time": "2026-12-21T10:00:23Z",
+          "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c2",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "pending"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 24,
+          "time": "2026-12-21T10:00:24Z",
+          "event": {
+            "kind": "approval_requested",
+            "turn_id": "t2",
+            "approval": {
+              "id": "ap1",
+              "turn_id": "t2",
+              "tool_call": {
+                "id": "c2",
+                "name": "bash",
+                "arguments": {
+                  "command": "rm x"
+                }
+              },
+              "source": "policy"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 31,
+          "time": "2026-12-21T10:00:31Z",
+          "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c4",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "in_progress"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "before": 33,
+      "context": [
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 18,
+          "time": "2026-12-21T10:00:18Z",
+          "event": {
+            "kind": "turn_started",
+            "turn_id": "t2"
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 23,
+          "time": "2026-12-21T10:00:23Z",
+          "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c2",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "pending"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 24,
+          "time": "2026-12-21T10:00:24Z",
+          "event": {
+            "kind": "approval_requested",
+            "turn_id": "t2",
+            "approval": {
+              "id": "ap1",
+              "turn_id": "t2",
+              "tool_call": {
+                "id": "c2",
+                "name": "bash",
+                "arguments": {
+                  "command": "rm x"
+                }
+              },
+              "source": "policy"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 31,
+          "time": "2026-12-21T10:00:31Z",
+          "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c4",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "in_progress"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 32,
+          "time": "2026-12-21T10:00:32Z",
+          "event": {
+            "kind": "question_asked",
+            "turn_id": "t2",
+            "questionnaire": {
+              "id": "q2",
+              "turn_id": "t2",
+              "tool_call_id": "c4",
+              "questions": [
+                {
+                  "text": "Quelle base ?",
+                  "options": [
+                    {
+                      "label": "SQLite"
+                    },
+                    {
+                      "label": "bbolt"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "before": 34,
+      "context": [
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 18,
+          "time": "2026-12-21T10:00:18Z",
+          "event": {
+            "kind": "turn_started",
+            "turn_id": "t2"
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 23,
+          "time": "2026-12-21T10:00:23Z",
+          "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c2",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "pending"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 24,
+          "time": "2026-12-21T10:00:24Z",
+          "event": {
+            "kind": "approval_requested",
+            "turn_id": "t2",
+            "approval": {
+              "id": "ap1",
+              "turn_id": "t2",
+              "tool_call": {
+                "id": "c2",
+                "name": "bash",
+                "arguments": {
+                  "command": "rm x"
+                }
+              },
+              "source": "policy"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 31,
+          "time": "2026-12-21T10:00:31Z",
+          "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c4",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "in_progress"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 32,
+          "time": "2026-12-21T10:00:32Z",
+          "event": {
+            "kind": "question_asked",
+            "turn_id": "t2",
+            "questionnaire": {
+              "id": "q2",
+              "turn_id": "t2",
+              "tool_call_id": "c4",
+              "questions": [
+                {
+                  "text": "Quelle base ?",
+                  "options": [
+                    {
+                      "label": "SQLite"
+                    },
+                    {
+                      "label": "bbolt"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 33,
+          "time": "2026-12-21T10:00:33Z",
+          "event": {
+            "kind": "message_started",
+            "turn_id": "t2",
+            "message_id": "m2",
+            "role": "agent"
+          }
+        }
+      ]
+    },
+    {
+      "before": 35,
+      "context": [
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 18,
+          "time": "2026-12-21T10:00:18Z",
+          "event": {
+            "kind": "turn_started",
+            "turn_id": "t2"
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 23,
+          "time": "2026-12-21T10:00:23Z",
+          "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c2",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "pending"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 24,
+          "time": "2026-12-21T10:00:24Z",
+          "event": {
+            "kind": "approval_requested",
+            "turn_id": "t2",
+            "approval": {
+              "id": "ap1",
+              "turn_id": "t2",
+              "tool_call": {
+                "id": "c2",
+                "name": "bash",
+                "arguments": {
+                  "command": "rm x"
+                }
+              },
+              "source": "policy"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 31,
+          "time": "2026-12-21T10:00:31Z",
+          "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c4",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "in_progress"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 32,
+          "time": "2026-12-21T10:00:32Z",
+          "event": {
+            "kind": "question_asked",
+            "turn_id": "t2",
+            "questionnaire": {
+              "id": "q2",
+              "turn_id": "t2",
+              "tool_call_id": "c4",
+              "questions": [
+                {
+                  "text": "Quelle base ?",
+                  "options": [
+                    {
+                      "label": "SQLite"
+                    },
+                    {
+                      "label": "bbolt"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 33,
+          "time": "2026-12-21T10:00:33Z",
+          "event": {
             "kind": "message_started",
             "turn_id": "t2",
             "message_id": "m2",
@@ -1582,8 +2261,134 @@
         {
           "machine_id": "m",
           "session_id": "s",
-          "seq": 29,
-          "time": "2026-12-21T10:00:29Z",
+          "seq": 34,
+          "time": "2026-12-21T10:00:34Z",
+          "event": {
+            "kind": "message_delta",
+            "turn_id": "t2",
+            "message_id": "m2",
+            "part": "text",
+            "text": "part0 "
+          }
+        }
+      ]
+    },
+    {
+      "before": 36,
+      "context": [
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 18,
+          "time": "2026-12-21T10:00:18Z",
+          "event": {
+            "kind": "turn_started",
+            "turn_id": "t2"
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 23,
+          "time": "2026-12-21T10:00:23Z",
+          "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c2",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "pending"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 24,
+          "time": "2026-12-21T10:00:24Z",
+          "event": {
+            "kind": "approval_requested",
+            "turn_id": "t2",
+            "approval": {
+              "id": "ap1",
+              "turn_id": "t2",
+              "tool_call": {
+                "id": "c2",
+                "name": "bash",
+                "arguments": {
+                  "command": "rm x"
+                }
+              },
+              "source": "policy"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 31,
+          "time": "2026-12-21T10:00:31Z",
+          "event": {
+            "kind": "tool_call_started",
+            "turn_id": "t2",
+            "tool_call": {
+              "id": "c4",
+              "name": "bash",
+              "arguments": {
+                "command": "ls"
+              },
+              "status": "in_progress"
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 32,
+          "time": "2026-12-21T10:00:32Z",
+          "event": {
+            "kind": "question_asked",
+            "turn_id": "t2",
+            "questionnaire": {
+              "id": "q2",
+              "turn_id": "t2",
+              "tool_call_id": "c4",
+              "questions": [
+                {
+                  "text": "Quelle base ?",
+                  "options": [
+                    {
+                      "label": "SQLite"
+                    },
+                    {
+                      "label": "bbolt"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 33,
+          "time": "2026-12-21T10:00:33Z",
+          "event": {
+            "kind": "message_started",
+            "turn_id": "t2",
+            "message_id": "m2",
+            "role": "agent"
+          }
+        },
+        {
+          "machine_id": "m",
+          "session_id": "s",
+          "seq": 35,
+          "time": "2026-12-21T10:00:35Z",
           "event": {
             "kind": "message_delta",
             "turn_id": "t2",
