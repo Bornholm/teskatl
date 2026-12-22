@@ -19,7 +19,8 @@
 //   TESKATL_DESTRUCTIVE_TOOLS  outils toujours soumis à approbation (liste séparée par des virgules)
 //   TESKATL_SAFE_TOOLS         outils jamais soumis à approbation en politique destructive
 //   TESKATL_SEND_MAX_SIZE      taille maximale d'un fichier envoyé par send_to_phone, en octets (défaut : 64 Mio)
-//   TESKATL_SEND_ANYWHERE      send_to_phone accepte un fichier hors du répertoire de travail (1)
+//   TESKATL_SEND_ANYWHERE      send_to_phone accepte un fichier hors du répertoire de travail (1) ;
+//                              un tel envoi demande alors toujours une décision, sauf TESKATL_APPROVALS=never
 //
 // Fichiers. Un fichier joint par un client est déposé, vérifié, dans
 // .teskatl/inbox/ du répertoire de travail (.teskatl reçoit un .gitignore
@@ -27,7 +28,9 @@
 // Une image est en outre passée en ligne si le modèle lit les images.
 // L'outil send_to_phone offre un fichier du répertoire de travail aux
 // clients : l'extension le contrôle (chemin résolu, fichier ordinaire,
-// taille), le démon le copie, le vérifie et l'annonce.
+// taille), le démon le copie, le vérifie et l'annonce. L'outil est sûr par
+// défaut pour la politique (destinataires : les appareils appairés de la
+// personne ; chemin confiné au répertoire de travail), voir src/policy.ts.
 //
 // Approbations. Pi n'a pas de mécanisme d'approbation : l'extension en
 // ajoute un selon la politique (voir src/policy.ts). Dans le gestionnaire
@@ -50,15 +53,14 @@ import { VERSION, type ExtensionAPI, type ExtensionContext, type ToolCallEvent, 
 import { ApprovalManager } from "./src/approvals.ts";
 import { DeltaCoalescer } from "./src/coalesce.ts";
 import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "./src/connection.ts";
-import { DEFAULT_MAX_OFFER, FileError, placeInInbox } from "./src/files.ts";
+import { DEFAULT_MAX_OFFER, escapesDir, FileError, placeInInbox } from "./src/files.ts";
 import { OfferManager, offeredText } from "./src/offers.ts";
 import { PromptHandler } from "./src/prompts.ts";
-import { loadPolicy, needsApproval, type ApprovalPolicy, type ToolHints } from "./src/policy.ts";
+import { loadPolicy, needsApproval, SEND_TOOL, type ApprovalPolicy, type CallFacts, type ToolHints } from "./src/policy.ts";
 import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type Resolution } from "./src/protocol.ts";
 import { EXTRA_KEY, Translator, historyEvents, toolArguments, type PiEntry, type PiMessage, type PiStreamEvent, type PiToolEvent } from "./src/translate.ts";
 
 const AGENT_NAME = "pi";
-const SEND_TOOL = "send_to_phone";
 
 /** Taille maximale d'un fichier offert, d'après TESKATL_SEND_MAX_SIZE. */
 function maxOfferSize(): number {
@@ -131,6 +133,8 @@ class Runtime {
 	private readonly policy: ApprovalPolicy;
 	/** Décision de la politique prise au début de chaque appel. */
 	private readonly gatedCalls = new Map<string, boolean>();
+	/** Envois hors du répertoire de travail approuvés, par appel. */
+	private readonly outsideApproved = new Set<string>();
 	private readonly link: DaemonLink;
 	private readonly deltas: DeltaCoalescer;
 	private readonly pi: ExtensionAPI;
@@ -242,6 +246,23 @@ class Runtime {
 		for (const ev of events) this.deltas.push(ev);
 	}
 
+	/** Ce que les arguments d'un appel changent à la décision. */
+	private facts(toolName: string, args: unknown): CallFacts {
+		if (toolName !== SEND_TOOL || !this.offers.allowOutside) return {};
+		const path = (args as { path?: unknown } | undefined)?.path;
+		return { escapesCwd: typeof path === "string" && escapesDir(this.ctx.cwd, path) };
+	}
+
+	/**
+	 * Dit si un envoi peut sortir du répertoire de travail : sous la
+	 * politique never, ou si l'appel a été approuvé. Consommé à l'appel.
+	 */
+	outsideAllowed(toolCallId: string): boolean {
+		const ok = this.policy.mode === "never" || this.outsideApproved.has(toolCallId);
+		this.outsideApproved.delete(toolCallId);
+		return ok;
+	}
+
 	/** Indications que l'outil donne sur lui-même (annotations). */
 	private hints(toolName: string): ToolHints | undefined {
 		try {
@@ -257,7 +278,7 @@ class Runtime {
 	 * s'annonce en attente d'approbation.
 	 */
 	toolStart(e: PiToolEvent & { toolName: string }): void {
-		const gated = needsApproval(this.policy, e.toolName, this.hints(e.toolName));
+		const gated = needsApproval(this.policy, e.toolName, this.hints(e.toolName), this.facts(e.toolName, e.args));
 		this.gatedCalls.set(e.toolCallId, gated);
 		if (this.gatedCalls.size > 1000) this.gatedCalls.delete(this.gatedCalls.keys().next().value as string);
 		this.emit(this.translator.toolStart(e, gated));
@@ -267,7 +288,10 @@ class Runtime {
 	async gate(event: ToolCallEvent, ctx: ExtensionContext): Promise<ToolCallEventResult | undefined> {
 		let gated = this.gatedCalls.get(event.toolCallId);
 		this.gatedCalls.delete(event.toolCallId);
-		if (gated === undefined) gated = needsApproval(this.policy, event.toolName, this.hints(event.toolName));
+		const facts = this.facts(event.toolName, event.input);
+		// Un envoi hors du répertoire de travail est toujours soumis (sauf
+		// politique never), même si le début de l'appel ne l'a pas vu.
+		if (gated === undefined || facts.escapesCwd) gated = needsApproval(this.policy, event.toolName, this.hints(event.toolName), facts);
 		if (!gated) return undefined;
 		const local = ctx.mode === "tui" && ctx.hasUI;
 		const res = await this.approvals.request(
@@ -282,6 +306,10 @@ class Runtime {
 			},
 		);
 		if (res.outcome === "accepted") {
+			if (facts.escapesCwd) {
+				this.outsideApproved.add(event.toolCallId);
+				if (this.outsideApproved.size > 1000) this.outsideApproved.delete(this.outsideApproved.values().next().value as string);
+			}
 			this.emit(this.translator.toolApproved(event.toolCallId));
 			return undefined;
 		}
@@ -434,13 +462,16 @@ export default function teskatl(pi: ExtensionAPI): void {
 			path: Type.String({ description: "Chemin du fichier, relatif au répertoire de travail" }),
 			note: Type.Optional(Type.String({ description: "Courte légende montrée avec le fichier" })),
 		}),
-		// Envoyer un fichier à la personne ne modifie pas l'environnement.
-		annotations: { readOnlyHint: true, openWorldHint: true },
-		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+		// Pas d'annotation readOnlyHint : l'outil fait sortir un fichier de
+		// la machine. Il est sûr par défaut par la liste de la politique
+		// (src/policy.ts, qui en donne les raisons), et un chemin hors du
+		// répertoire de travail demande une décision.
+		annotations: { openWorldHint: true },
+		async execute(toolCallId, params, signal, _onUpdate, ctx) {
 			const rt = runtime;
 			if (!rt) throw new Error("Teskatl inactif dans cette session : fichier non envoyé");
 			try {
-				const offered = await rt.offers.offer(ctx.cwd, params.path, params.note, signal);
+				const offered = await rt.offers.offer(ctx.cwd, params.path, params.note, signal, rt.outsideAllowed(toolCallId));
 				return { content: [{ type: "text", text: offeredText(offered) }], details: { file: offered.file } };
 			} catch (err) {
 				const reason = err instanceof FileError ? `${err.message} (${err.code})` : err instanceof Error ? err.message : String(err);

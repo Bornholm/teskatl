@@ -16,11 +16,23 @@
 //      seule (readOnlyHint) ou explicitement non destructeur
 //      (destructiveHint: false), destructeur sinon, comme le veut la valeur
 //      par défaut de destructiveHint ;
-//   4. l'outil est dans la liste par défaut des outils de Pi en lecture
-//      seule (read, grep, find, ls) : non destructeur ;
+//   4. l'outil est dans la liste par défaut des outils sûrs (read, grep,
+//      find, ls, et send_to_phone, voir plus bas) : non destructeur ;
 //   5. sinon, destructeur. Un outil inconnu sans annotation (bash,
 //      powershell, edit, write, outils d'extensions) demande une décision :
 //      dans le doute, la sécurité l'emporte (PF-08).
+//
+// send_to_phone, l'outil de l'adaptateur qui offre un fichier aux clients,
+// n'est pas en lecture seule au sens des annotations : il fait sortir un
+// fichier de la machine. Il est pourtant sûr par défaut, pour deux
+// raisons : ses destinataires sont les clients de la session, c'est-à-dire
+// les appareils que la personne a elle-même appairés ou ses terminaux
+// locaux, et le chemin est confiné au répertoire de travail, que l'agent
+// lit déjà. Ce raisonnement ne vaut plus hors du répertoire de travail :
+// avec TESKATL_SEND_ANYWHERE=1, un chemin qui en sort demande toujours une
+// décision, sauf sous la politique never (rule escapesCwd ci-dessous). Il
+// reste réglable comme les autres par TESKATL_SAFE_TOOLS et
+// TESKATL_DESTRUCTIVE_TOOLS.
 //
 // Ce module ne dépend pas de Pi à l'exécution : il est testé seul.
 
@@ -45,8 +57,24 @@ export interface ApprovalPolicy {
 /** Politique par défaut : les outils destructeurs. */
 export const DEFAULT_MODE: ApprovalMode = "destructive";
 
-/** Outils de Pi en lecture seule, quand l'outil ne dit rien de lui-même. */
-export const DEFAULT_SAFE_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
+/** Outil de l'adaptateur qui offre un fichier aux clients de la session. */
+export const SEND_TOOL = "send_to_phone";
+
+/**
+ * Outils sûrs quand l'outil ne dit rien de lui-même : ceux de Pi en lecture
+ * seule, et l'envoi d'un fichier du répertoire de travail aux appareils de
+ * la personne (voir l'en-tête).
+ */
+export const DEFAULT_SAFE_TOOLS: readonly string[] = ["read", "grep", "find", "ls", SEND_TOOL];
+
+/** Ce que l'appel lui-même change à la décision. */
+export interface CallFacts {
+	/**
+	 * L'appel envoie un fichier hors du répertoire de travail : il demande
+	 * une décision sous toute politique autre que never.
+	 */
+	escapesCwd?: boolean;
+}
 
 function list(value: string | undefined): Set<string> {
 	return new Set(
@@ -108,13 +136,14 @@ export function isDestructive(policy: ApprovalPolicy, toolName: string, hints?: 
 }
 
 /** Dit si un appel de cet outil attend une décision. */
-export function needsApproval(policy: ApprovalPolicy, toolName: string, hints?: ToolHints): boolean {
+export function needsApproval(policy: ApprovalPolicy, toolName: string, hints?: ToolHints, call?: CallFacts): boolean {
 	switch (policy.mode) {
 		case "never":
 			return false;
 		case "always":
 			return true;
 		default:
+			if (call?.escapesCwd) return true;
 			return isDestructive(policy, toolName, hints);
 	}
 }

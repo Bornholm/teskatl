@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MAX_TIMEOUT_MS, isDestructive, loadPolicy, needsApproval } from "../src/policy.ts";
+import { MAX_TIMEOUT_MS, isDestructive, loadPolicy, needsApproval, SEND_TOOL } from "../src/policy.ts";
 
 describe("politique d'approbation", () => {
 	it("vaut destructive par défaut, sans échéance", () => {
@@ -57,5 +57,21 @@ describe("politique d'approbation", () => {
 		assert.equal(needsApproval(loadPolicy({ TESKATL_APPROVALS: "always" }), "read"), true);
 		assert.equal(needsApproval(loadPolicy({}), "read"), false);
 		assert.equal(needsApproval(loadPolicy({}), "bash"), true);
+	});
+
+	it("tient l'envoi au téléphone pour sûr dans le répertoire de travail seulement", () => {
+		const d = loadPolicy({});
+		// Sans annotation : la liste par défaut le classe sûr.
+		assert.equal(isDestructive(d, SEND_TOOL), false);
+		assert.equal(needsApproval(d, SEND_TOOL, { destructiveHint: undefined }), false);
+		assert.equal(needsApproval(d, SEND_TOOL, undefined, { escapesCwd: false }), false);
+		// Hors du répertoire de travail (TESKATL_SEND_ANYWHERE=1) : toujours
+		// une décision, sauf politique never.
+		assert.equal(needsApproval(d, SEND_TOOL, undefined, { escapesCwd: true }), true);
+		assert.equal(needsApproval(loadPolicy({ TESKATL_SAFE_TOOLS: SEND_TOOL }), SEND_TOOL, undefined, { escapesCwd: true }), true);
+		assert.equal(needsApproval(loadPolicy({ TESKATL_APPROVALS: "always" }), SEND_TOOL, undefined, { escapesCwd: false }), true);
+		assert.equal(needsApproval(loadPolicy({ TESKATL_APPROVALS: "never" }), SEND_TOOL, undefined, { escapesCwd: true }), false);
+		// Réglable comme les autres.
+		assert.equal(isDestructive(loadPolicy({ TESKATL_DESTRUCTIVE_TOOLS: SEND_TOOL }), SEND_TOOL), true);
 	});
 });

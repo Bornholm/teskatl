@@ -36,12 +36,19 @@ export class OfferManager {
 		this.opts = opts;
 	}
 
+	/** Dit si les offres peuvent sortir du répertoire de travail. */
+	get allowOutside(): boolean {
+		return this.opts.allowOutside === true;
+	}
+
 	/**
 	 * Offre le fichier path (relatif à cwd ou absolu) aux clients. Lève une
 	 * FileError avec le motif si le fichier est refusé, ici ou par le démon.
+	 * outside, s'il est faux, refuse un chemin hors du répertoire de
+	 * travail même quand l'option le permet (appel non approuvé).
 	 */
-	async offer(cwd: string, path: string, caption?: string, signal?: AbortSignal): Promise<Offered> {
-		const checked = await checkOffer(cwd, path, { allowOutside: this.opts.allowOutside, maxSize: this.opts.maxSize });
+	async offer(cwd: string, path: string, caption?: string, signal?: AbortSignal, outside = true): Promise<Offered> {
+		const checked = await checkOffer(cwd, path, { allowOutside: this.opts.allowOutside === true && outside, maxSize: this.opts.maxSize });
 		if (!this.opts.connected()) throw new FileError("daemon_unavailable", "démon Teskatl injoignable : fichier non envoyé");
 		const offerId = this.opts.newId?.() ?? `offer-${Date.now().toString(36)}-${++this.n}`;
 		const result = new Promise<FileOfferResult>((resolve) => {

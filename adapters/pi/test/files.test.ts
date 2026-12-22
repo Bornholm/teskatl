@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { checkOffer, FileError, numberedName, placeInInbox, sanitizeName } from "../src/files.ts";
+import { checkOffer, escapesDir, FileError, numberedName, placeInInbox, sanitizeName } from "../src/files.ts";
 import { OfferManager } from "../src/offers.ts";
 import { PromptHandler, type PiUserContent } from "../src/prompts.ts";
 import type { CommandAck, Event, FileInfo, FileOffer } from "../src/protocol.ts";
@@ -96,6 +96,20 @@ describe("checkOffer", () => {
 		assert.equal(await code("gros.bin", { maxSize: 99 }), "file_too_large");
 		assert.equal(await code(""), "bad_request");
 	});
+
+	it("voit qu'un chemin sort du répertoire de travail, liens compris", () => {
+		const cwd = tmp("tk-cwd-");
+		const outside = tmp("tk-out-");
+		writeFileSync(join(outside, "secret"), "s");
+		writeFileSync(join(cwd, "ok.txt"), "x");
+		symlinkSync(join(outside, "secret"), join(cwd, "lien"));
+		assert.equal(escapesDir(cwd, "ok.txt"), false);
+		assert.equal(escapesDir(cwd, "absent.txt"), false);
+		assert.equal(escapesDir(cwd, join(cwd, "ok.txt")), false);
+		assert.equal(escapesDir(cwd, "lien"), true);
+		assert.equal(escapesDir(cwd, join(outside, "secret")), true);
+		assert.equal(escapesDir(cwd, "../x"), true);
+	});
 });
 
 describe("OfferManager", () => {
@@ -111,6 +125,23 @@ describe("OfferManager", () => {
 		assert.equal(sent[0].sha256, sha("# R"));
 		m.onResult({ type: "file_offer_result", offer_id: "o1", status: "accepted", file: { id: "f-1", name: "r.md", size: 3 } });
 		assert.equal((await p).file.id, "f-1");
+	});
+
+	it("ne sort du répertoire de travail qu'avec l'option et l'accord de l'appel", async () => {
+		const cwd = tmp("tk-cwd-");
+		const outside = tmp("tk-out-");
+		writeFileSync(join(outside, "secret"), "s");
+		const sent: FileOffer[] = [];
+		const m = new OfferManager({ send: (o) => (sent.push(o), true), connected: () => true, allowOutside: true, newId: () => "o3" });
+		await assert.rejects(m.offer(cwd, join(outside, "secret"), undefined, undefined, false), (e: FileError) => e.code === "path_refused");
+		assert.equal(sent.length, 0);
+		const p = m.offer(cwd, join(outside, "secret"), undefined, undefined, true);
+		await new Promise((r) => setTimeout(r, 20));
+		assert.equal(sent.length, 1);
+		m.onResult({ type: "file_offer_result", offer_id: "o3", status: "accepted", file: { id: "f-3", name: "secret", size: 1 } });
+		await p;
+		const strict = new OfferManager({ send: () => true, connected: () => true });
+		await assert.rejects(strict.offer(cwd, join(outside, "secret"), undefined, undefined, true), (e: FileError) => e.code === "path_refused");
 	});
 
 	it("rend le motif d'un refus du démon, et refuse sans démon", async () => {
