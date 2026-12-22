@@ -294,11 +294,34 @@ func kindOf(v []byte) string {
 // là. Dans un tour, la remontée va jusqu'à son début.
 const contextScan = 500
 
+// importedScan est le nombre de messages et d'appels de suite sans tour qui
+// suffit à conclure qu'on est dans un historique importé. Il ne contient
+// aucune limite de tour : la chercher relirait tout le journal à chaque
+// page. Quelques entrées importées au milieu d'un tour (reprises après une
+// coupure) ne trompent pas la remontée.
+const importedScan = 200
+
+// countImported compte les entrées d'historique de suite, en remontant :
+// messages et appels qui ne nomment pas leur tour. Son identifiant suit le
+// type dans la forme gardée.
+func countImported(n int, v []byte, kind string) int {
+	switch kind {
+	case proto.EventMessageStarted, proto.EventMessageEnded, proto.EventToolCallStarted, proto.EventToolCallEnded:
+		if bytes.Contains(v, []byte(`"kind":"`+kind+`","turn_id":"`)) {
+			return 0
+		}
+		return n + 1
+	case proto.EventMessageDelta, proto.EventToolCallUpdated:
+		// Un historique n'en a pas : c'est du direct.
+		return 0
+	}
+	return n
+}
+
 // openBefore rend ce qui est ouvert juste avant l'événement before : le
 // début du tour en cours, les demandes d'approbation sans issue, les
-// questionnaires sans réponse, les appels
-// d'outils sans fin et les messages sans fin, avec leurs mises à jour. Une
-// page lue à partir de before se replie alors comme le journal entier.
+// questionnaires sans réponse, les appels d'outils sans fin et les messages
+// sans fin, avec leurs mises à jour. Une page lue à partir de before se replie alors comme le journal entier.
 // Les fragments d'un message ouvert sont réunis en un seul par partie, au
 // numéro du dernier ; seules les dernières mises à jour d'un appel sont
 // rendues. Les numéros sont croissants et inférieurs à before.
@@ -322,11 +345,14 @@ func (s *store) openBefore(machine, session string, before uint64) (historyPage,
 		// D'abord la limite du tour, sans rien décoder.
 		var from []byte
 		inTurn := false
-		for k, v := previous(); k != nil; k, v = c.Prev() {
-			if kind := kindOf(v); kind == proto.EventTurnStarted || kind == proto.EventTurnEnded {
+		imported := 0
+		for k, v := previous(); k != nil && imported < importedScan; k, v = c.Prev() {
+			kind := kindOf(v)
+			if kind == proto.EventTurnStarted || kind == proto.EventTurnEnded {
 				from, inTurn = slices.Clone(k), kind == proto.EventTurnStarted
 				break
 			}
+			imported = countImported(imported, v, kind)
 		}
 		o := openScan{closed: map[string]bool{}, fragments: map[string]*fragment{}}
 		n := 0
@@ -395,7 +421,8 @@ func (o *openScan) visit(ev eventView) {
 		if e.ToolCall == nil || o.closed["t:"+e.ToolCall.ID] {
 			return
 		}
-		// La dernière sortie et le dernier état suffisent.
+		// La dernière sortie (et sa marque de troncature, qui voyage avec
+		// elle) et le dernier état suffisent.
 		output := e.ToolCall.Output != "" && o.first("o:", e.ToolCall.ID)
 		status := e.ToolCall.Status != "" && o.first("s:", e.ToolCall.ID)
 		keep = output || status
