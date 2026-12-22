@@ -72,7 +72,16 @@ const (
 	MaxAttempts = 10
 	// DefaultTTL est la durée de validité d'une offre.
 	DefaultTTL = 5 * time.Minute
+	// maxStrikes échanges sans suite (hello invalide, échange abandonné)
+	// d'un même pair en strikeWindow le tiennent à l'écart de l'offre
+	// jusqu'à ce que le plus ancien sorte de la fenêtre.
+	maxStrikes   = 3
+	strikeWindow = time.Minute
 )
+
+// errInvalidHello : le hello ne permet pas l'échange ; aucun essai n'est
+// compté, le pair n'a rien reçu.
+var errInvalidHello = errors.New("hello d'appairage invalide")
 
 var (
 	// ErrWrongCode : les deux côtés n'ont pas le même code. Une
@@ -336,10 +345,51 @@ func (o *Offer) finish(r Result) bool {
 }
 
 // Service sert l'offre d'appairage d'une machine.
+//
+// Compte des essais. CPace ne donne à un pair qui ignore le code qu'une
+// hypothèse par échange : son message A est lié au code qu'il suppose, et
+// il ne peut vérifier cette hypothèse qu'avec la réponse de la machine
+// (message B et étiquette de la machine), hors ligne s'il le veut. Un
+// essai est donc compté au moment où la machine envoie cette réponse, que
+// le pair confirme ensuite, échoue la confirmation ou disparaisse : il ne
+// peut jamais vérifier plus d'hypothèses qu'il n'y a d'essais. Un hello
+// invalide (message A ou clé ML-KEM illisibles) est refusé avant toute
+// réponse : il ne coûte pas d'essai. Les échanges sans suite d'un pair
+// (hello invalide, échange abandonné) sont bornés : au-delà de maxStrikes
+// en strikeWindow, ce pair est écarté un moment, pour qu'il ne puisse ni
+// occuper l'offre (un seul échange à la fois) ni brûler les essais à la
+// chaîne.
 type Service struct {
-	tr    transport.Transport
-	mu    sync.Mutex
-	offer *Offer
+	tr      transport.Transport
+	mu      sync.Mutex
+	offer   *Offer
+	strikes map[transport.PeerID][]time.Time
+}
+
+// struckOut dit si peer a épuisé ses échanges sans suite, sous s.mu.
+func (s *Service) struckOut(peer transport.PeerID, now time.Time) bool {
+	recent := s.strikes[peer][:0]
+	for _, at := range s.strikes[peer] {
+		if now.Sub(at) < strikeWindow {
+			recent = append(recent, at)
+		}
+	}
+	if len(recent) == 0 {
+		delete(s.strikes, peer)
+		return false
+	}
+	s.strikes[peer] = recent
+	return len(recent) >= maxStrikes
+}
+
+// strike note un échange sans suite de peer.
+func (s *Service) strike(peer transport.PeerID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.strikes == nil {
+		s.strikes = map[transport.PeerID][]time.Time{}
+	}
+	s.strikes[peer] = append(s.strikes[peer], time.Now())
 }
 
 // NewService enregistre le protocole sur tr.
@@ -393,20 +443,28 @@ func (s *Service) Offer(opts OfferOptions) (*Offer, error) {
 	return o, nil
 }
 
-// begin réserve un essai sur l'offre du canal.
-func (s *Service) begin(channel int) (*Offer, uint8) {
+// begin réserve l'offre du canal pour un échange ; l'essai n'est compté
+// qu'à la réponse (consume).
+func (s *Service) begin(channel int, peer transport.PeerID) (*Offer, uint8) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	o := s.offer
 	switch {
 	case o == nil || o.Code.Channel != channel || o.finished || o.remaining <= 0:
 		return nil, statusNoOffer
-	case o.busy:
+	case o.busy || s.struckOut(peer, time.Now()):
 		return nil, statusBusy
 	}
 	o.busy = true
-	o.remaining--
 	return o, statusOK
+}
+
+// consume compte un essai : la machine va donner au pair de quoi vérifier
+// une hypothèse sur le code.
+func (o *Offer) consume() {
+	o.s.mu.Lock()
+	o.remaining--
+	o.s.mu.Unlock()
 }
 
 func (s *Service) handle(ctx context.Context, st transport.Stream) {
@@ -418,22 +476,29 @@ func (s *Service) handle(ctx context.Context, st transport.Stream) {
 		st.Reset()
 		return
 	}
-	o, status := s.begin(h.Channel)
+	peer := st.RemotePeer()
+	o, status := s.begin(h.Channel, peer)
 	if o == nil {
 		_ = write(st, reply{Status: status})
 		return
 	}
-	peer := st.RemotePeer()
 	o.emit(Event{Kind: EventAttempt, Peer: peer})
 	info, err := o.serve(st, r, h)
 	if err == nil {
 		o.finish(Result{Peer: peer, Info: info})
 		return
 	}
+	if errors.Is(err, errInvalidHello) || errors.Is(err, ErrAborted) {
+		s.strike(peer)
+	}
 	s.mu.Lock()
 	o.busy = false
 	remaining := o.remaining
 	s.mu.Unlock()
+	if errors.Is(err, errInvalidHello) {
+		// Rien n'a été donné au pair : ni essai compté, ni échec annoncé.
+		return
+	}
 	if remaining <= 0 {
 		o.finish(Result{Peer: peer, Err: ErrExhausted})
 		return
@@ -451,12 +516,12 @@ func (o *Offer) serve(st transport.Stream, r *bufio.Reader, h hello) ([]byte, er
 	msgB, pake, err := cpace.Exchange(o.Code.String(), contextInfo(o.Code.Channel, joiner, inviter), h.MsgA)
 	if err != nil {
 		st.Reset()
-		return nil, ErrWrongCode
+		return nil, errInvalidHello
 	}
 	ek, err := mlkem.NewEncapsulationKey768(h.EK)
 	if err != nil {
 		st.Reset()
-		return nil, ErrWrongCode
+		return nil, errInvalidHello
 	}
 	kem, ct := ek.Encapsulate()
 	rep := reply{MsgB: msgB, CT: ct}
@@ -467,6 +532,10 @@ func (o *Offer) serve(st transport.Stream, r *bufio.Reader, h hello) ([]byte, er
 		return nil, err
 	}
 	rep.Tag = tag(k.inviterTag, th, "inviter")
+	// La réponse permet au pair de vérifier son hypothèse : l'essai est
+	// compté avant qu'elle parte, même si l'écriture échoue (elle a pu
+	// passer en partie).
+	o.consume()
 	if err := write(st, rep); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrAborted, err)
 	}

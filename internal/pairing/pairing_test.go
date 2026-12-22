@@ -1,6 +1,7 @@
 package pairing
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"strings"
@@ -255,5 +256,55 @@ func TestDevices(t *testing.T) {
 	}
 	if r, _ := d2.Rename(b.ID, "  tablette\n"); r.Name != "tablette" {
 		t.Fatalf("%q", r.Name)
+	}
+}
+
+// rawHello ouvre un échange et envoie un hello sans valeur : le pair ne
+// connaît pas le code. Il rend la réponse lue, s'il y en a une.
+func rawHello(t *testing.T, device *libp2p.Transport, machine transport.PeerID, channel int) (reply, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, err := device.OpenStream(ctx, machine, Protocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := write(st, hello{Channel: channel, MsgA: []byte("pas un point"), EK: []byte("pas une clé")}); err != nil {
+		t.Fatal(err)
+	}
+	var rep reply
+	err = read(bufio.NewReader(st), &rep)
+	return rep, err
+}
+
+// Un hello invalide ne donne au pair rien qui vérifie une hypothèse sur le
+// code : il ne coûte pas d'essai. Répétés, ces échanges sont bornés par
+// pair : le pair est tenu à l'écart un moment, sans toucher aux essais.
+func TestInvalidHellosCostNoAttempt(t *testing.T) {
+	machine, device, s := pair(t)
+	o, err := s.Offer(OfferOptions{Payload: []byte("machine"), Attempts: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxStrikes; i++ {
+		rawHello(t, device, machine.LocalPeer(), o.Code.Channel)
+	}
+	if n := o.Remaining(); n != 2 {
+		t.Fatalf("%d essais restants après des hello invalides, 2 attendus", n)
+	}
+	// Le pair fautif est écarté, même avec le bon code.
+	if _, err := Claim(context.Background(), device, machine.LocalPeer(), o.Code, info("x")); !errors.Is(err, ErrBusy) {
+		t.Fatalf("pair écarté : %v", err)
+	}
+	if n := o.Remaining(); n != 2 {
+		t.Fatalf("%d essais restants après le refus, 2 attendus", n)
+	}
+	// Un autre appareil, avec le bon code, réussit.
+	_, other, _ := pair(t)
+	other.AddPeer(transport.PeerInfo{ID: machine.LocalPeer(), Addrs: machine.Addrs()})
+	if _, err := Claim(context.Background(), other, machine.LocalPeer(), o.Code, info("y")); err != nil {
+		t.Fatal(err)
 	}
 }
