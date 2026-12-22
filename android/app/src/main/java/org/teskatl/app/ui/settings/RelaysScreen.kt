@@ -73,6 +73,8 @@ data class RelayRow(
     val rendezvous: Boolean = true,
     val info: RelayAddress? = null,
     val checking: Boolean = false,
+    // Réglée, mais refusée par le cœur, qui s'en passe.
+    val unused: Boolean = false,
 )
 
 data class RelaysUiState(
@@ -108,9 +110,9 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
     // Un site muet occupe un appel plusieurs secondes : peu à la fois.
     private val reads = Semaphore(MAX_READS)
 
-    val state: StateFlow<RelaysUiState> = combine(repo.settings, local, repo.coreHealth) { s, l, health ->
+    val state: StateFlow<RelaysUiState> = combine(repo.settings, local, repo.coreHealth, repo.unusedRelays) { s, l, health, unused ->
         RelaysUiState(
-            s.relayAddresses.map { RelayRow(it, it in s.relays, it in s.rendezvous, l.infos[it] ?: if (health == CoreHealth.Ready) null else unchecked(it), it in l.checking) },
+            s.relayAddresses.map { RelayRow(it, it in s.relays, it in s.rendezvous, l.infos[it] ?: if (health == CoreHealth.Ready) null else unchecked(it), it in l.checking, it in unused) },
             l.input, l.adding, l.refused, true,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, RelaysUiState())
@@ -279,8 +281,7 @@ private fun Relay(row: RelayRow, actions: RelaysActions, onRemove: () -> Unit) {
                 failure != null -> {
                     val kept = info.fetchedAt != null
                     Status(TkIcons.Warning, failureText(failure), if (kept) c.attention else c.error)
-                    val more = if (kept) R.string.relays_kept else if (info.malformed) R.string.relays_ignored else null
-                    if (more != null) Text(stringResource(more), style = Teskatl.type.label, color = c.onSurfaceVariant)
+                    if (kept && !row.unused) Text(stringResource(R.string.relays_kept), style = Teskatl.type.label, color = c.onSurfaceVariant)
                 }
                 info.site -> {
                     Status(TkIcons.Check, stringResource(if (info.relays.isEmpty()) R.string.relays_found_rendezvous else R.string.relays_found), c.primary)
@@ -293,6 +294,7 @@ private fun Relay(row: RelayRow, actions: RelaysActions, onRemove: () -> Unit) {
                     style = Teskatl.type.label, color = c.onSurfaceVariant,
                 )
             }
+            if (row.unused) Status(TkIcons.Warning, stringResource(R.string.relays_ignored), c.error)
         }
         if (info != null && !row.checking && (!info.checked || info.site && info.failure != null)) {
             IconBtn(TkIcons.Retry, stringResource(R.string.relays_check, row.address), { actions.check(row.address) }, tint = c.onSurfaceVariant)

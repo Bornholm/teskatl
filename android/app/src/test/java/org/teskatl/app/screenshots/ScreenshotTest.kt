@@ -672,7 +672,7 @@ class ScreenshotTest {
                 org.teskatl.app.ui.settings.RelayRow("https://relais.example.net", info = relay("https://relais.example.net", FailureCode.RELAY_NO_ANSWER, known = true)),
                 org.teskatl.app.ui.settings.RelayRow("https://autre.example.net", info = relay("https://autre.example.net", FailureCode.RELAY_CERTIFICATE)),
                 org.teskatl.app.ui.settings.RelayRow("https://pret.example.net", info = org.teskatl.app.model.RelayAddress("https://pret.example.net", site = true, checked = false)),
-                org.teskatl.app.ui.settings.RelayRow("/dns4/r3.example.org/tcp/4002/p2p/xyz", relay = false, info = org.teskatl.app.model.RelayAddress("", site = false, failure = Failure.Known(FailureCode.RELAY_BAD_ADDRESS))),
+                org.teskatl.app.ui.settings.RelayRow("/dns4/r3.example.org/tcp/4002/p2p/xyz", relay = false, unused = true, info = org.teskatl.app.model.RelayAddress("/dns4/r3.example.org/tcp/4002/p2p/xyz", site = false, failure = Failure.Known(FailureCode.RELAY_BAD_ADDRESS))),
                 org.teskatl.app.ui.settings.RelayRow(relayDirect, relay = false, info = relay(relayDirect)),
             ),
         ),

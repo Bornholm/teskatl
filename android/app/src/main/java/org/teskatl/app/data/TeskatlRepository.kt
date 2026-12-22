@@ -314,6 +314,9 @@ interface TeskatlRepository {
     /** Adresses de relais réglées, avec leur dernière réponse. Sans réseau. */
     suspend fun relays(): List<RelayAddress>
 
+    /** Adresses de relais réglées dont le cœur ne se sert pas : il les refuse. */
+    val unusedRelays: StateFlow<Set<String>> get() = NO_RELAYS
+
     /**
      * Efface l'historique local, les fichiers reçus, les brouillons et les
      * copies des pièces jointes (les envois en cours sont retirés). Les
@@ -354,6 +357,7 @@ interface TeskatlRepository {
 /** Page d'historique ; [more] : il reste des événements plus anciens. */
 data class EventPage(val events: List<SessionEvent>, val more: Boolean)
 
+private val NO_RELAYS: StateFlow<Set<String>> = MutableStateFlow(emptySet())
 private val READY: StateFlow<CoreHealth> = MutableStateFlow(CoreHealth.Ready)
 
 sealed interface RevocationResult {

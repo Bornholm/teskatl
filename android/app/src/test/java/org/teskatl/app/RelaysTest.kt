@@ -50,6 +50,7 @@ class RelaysTest {
         val health = MutableStateFlow<CoreHealth>(CoreHealth.Ready)
         override val coreHealth = health
         var saving: CompletableDeferred<Unit>? = null
+        override val unusedRelays = MutableStateFlow(emptySet<String>())
         var running = 0
         var most = 0
         val asked = mutableListOf<String>()
@@ -206,6 +207,17 @@ class RelaysTest {
         settle()
         assertEquals(listOf(site), r.settings.value.relays)
         assertEquals("", vm.state.value.input)
+    }
+
+    // Le site répond, mais le cœur n'en veut pas : la ligne le dit.
+    @Test
+    fun unusedAddressIsMarked() = runTest(main) {
+        val r = repo()
+        r.settings.value = Settings(rendezvous = listOf(site), relays = listOf(site))
+        r.unusedRelays.value = setOf(site)
+        val vm = RelaysViewModel(r)
+        settle()
+        assertTrue(vm.state.value.rows.single().unused)
     }
 
     @Test

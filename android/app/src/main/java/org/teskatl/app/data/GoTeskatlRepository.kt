@@ -279,9 +279,7 @@ class GoTeskatlRepository(
         }
         // Les relais changent à chaud : les connexions ouvertes restent.
         scope.launch {
-            store.settings.map { Reach(it.rendezvous, it.relays) }.distinctUntilChanged().drop(1).collect { r ->
-                call { applyReach(it, extraReach() + r) }.onFailure { warn("relais", it) }
-            }
+            store.settings.map { Reach(it.rendezvous, it.relays) }.distinctUntilChanged().drop(1).collect { applyReach() }
         }
         // Le nom du téléphone change à chaud : chaque machine le reçoit à sa
         // prochaine connexion.
@@ -297,9 +295,11 @@ class GoTeskatlRepository(
         runCatching { store.data.first().ownDecisions }.onSuccess { ownDecisions += it }
         val settings = runCatching { store.settings.first() }.getOrNull()
         val name = settings?.deviceName.orEmpty().ifBlank { defaultDeviceName }
+        var reach = Reach()
         val c = withContext(io) {
             try {
-                openWith(name, extraReach() + Reach(settings?.rendezvous.orEmpty(), settings?.relays.orEmpty()))
+                reach = extraReach() + Reach(settings?.rendezvous.orEmpty(), settings?.relays.orEmpty())
+                openWith(name, reach)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -328,57 +328,62 @@ class GoTeskatlRepository(
         }
         slot.value = Slot.Ready(c)
         withContext(io) { reload(c) }
+        if (applied != reach) applyReach()
         // Les suivis ouverts avant une réouverture reprennent.
         val open = followLock.withLock { follows.keys.toList() }
         open.forEach { ref -> call { it.follow(ref.machineId, ref.sessionId) } }
     }
 
-    // Une adresse de relais que le cœur refuse, gardée d'une version qui la
-    // vérifiait moins, n'empêche pas l'application de s'ouvrir : les autres
-    // servent, et l'écran des relais dit laquelle ne va pas. Les refus connus
-    // évitent d'ouvrir sans relais : le cœur oublierait ce que chaque site a
-    // répondu, qui sert hors ligne.
-    private suspend fun openWith(name: String, reach: Reach): CoreApi {
-        val known = runCatching { store.data.first().refusedRelays }.getOrDefault(emptySet())
-        for (r in listOf(reach, reach - known)) {
-            try {
-                return open(name, r, this)
-            } catch (e: CoreException) {
-                if (e.code != FailureCode.BAD_REQUEST.wire || reach == Reach()) throw e
-            }
+    // Relais dont le cœur se sert, adresses qu'il a refusées une à une, et
+    // celles des réglages dont il ne se sert pas, pour quelque raison que ce
+    // soit.
+    @Volatile private var applied = Reach()
+    @Volatile private var refused = emptySet<String>()
+    private val unused = MutableStateFlow<Set<String>>(emptySet())
+    override val unusedRelays: StateFlow<Set<String>> = unused
+    private val reachLock = Mutex()
+
+    // Un relais refusé n'empêche pas l'application de s'ouvrir : le cœur
+    // démarre sans aucun, et [applyReach] lui donne ensuite les autres.
+    private fun openWith(name: String, reach: Reach): CoreApi {
+        val c = try {
+            open(name, reach, this).also { applied = reach }
+        } catch (e: CoreException) {
+            if (e.code != FailureCode.BAD_REQUEST.wire || reach == Reach()) throw e
+            warn("relais refusés", e)
+            open(name, Reach(), this).also { applied = Reach() }
         }
-        val c = open(name, Reach(), this)
-        try {
-            applyReach(c, reach)
-        } catch (e: Throwable) {
-            runCatching { c.close() }
-            throw e
-        }
+        unused.value = reach.addresses.toSet() - applied.addresses.toSet()
         return c
     }
 
-    // Donne au cœur les relais [reach], sans ceux qu'il refuse. Son refus
-    // vaut pour toute la liste et ne dit pas laquelle est en cause : il est
-    // interrogé sur chacune, les multiaddrs d'abord, qui ne demandent pas de
-    // réseau. Aucune liste partielle ne lui est donnée en route.
-    private suspend fun applyReach(c: CoreApi, reach: Reach) {
-        val refused = mutableSetOf<String>()
-        for (suspects in listOf(emptyList<String>()) + reach.addresses.partition { it.startsWith("/") }.toList()) {
-            suspects.filterTo(refused) {
-                currentCoroutineContext().ensureActive()
-                decode(c.resolveRelay(it), WireRelay.serializer()).toRelay().malformed
-            }
-            try {
-                c.setReach(reach - refused)
+    // Donne au cœur les relais des réglages. Il refuse une liste entière sans
+    // dire quelle adresse est en cause : la liste est réessayée sans celles
+    // déjà refusées, puis construite adresse par adresse. Tout est local, le
+    // cœur lit les sites de son côté. Une panne laisse les relais d'avant.
+    private suspend fun applyReach() = reachLock.withLock {
+        val reach = extraReach() + store.settings.first().let { Reach(it.rendezvous, it.relays) }
+        call { c ->
+            fun accepts(r: Reach): Boolean = try {
+                c.setReach(r)
+                applied = r
+                true
             } catch (e: CoreException) {
                 if (e.code != FailureCode.BAD_REQUEST.wire) throw e
-                warn("adresse de relais refusée", e)
-                continue
+                false
             }
-            if (refused != store.data.first().refusedRelays) store.setRefusedRelays(refused.toSet())
-            return
-        }
-        throw CoreException(FailureCode.BAD_REQUEST.wire, "relais refusés")
+            val known = reach - refused
+            if (accepts(reach) || known != reach && known != Reach() && accepts(known)) return@call
+            var kept = Reach()
+            for (a in reach.addresses) {
+                currentCoroutineContext().ensureActive()
+                val more = kept + Reach(reach.rendezvous.filter { it == a }, reach.relays.filter { it == a })
+                if (accepts(more)) kept = more
+            }
+            if (kept == Reach()) accepts(kept)
+            refused = reach.addresses.toSet() - kept.addresses.toSet()
+        }.onFailure { warn("relais", it) }
+        unused.value = reach.addresses.toSet() - applied.addresses.toSet()
     }
 
     private fun CoreApi.setReach(r: Reach) {
