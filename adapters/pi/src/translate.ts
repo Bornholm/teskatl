@@ -170,7 +170,8 @@ export function historyEvents(entries: PiEntry[]): Event[] {
 	const out: Event[] = [];
 	for (const entry of entries) {
 		if (entry.type === "custom_message") {
-			out.push(...noteEvents(entry, `h.${entry.id}`, toContent(entry.content)));
+			const at = dateOf(entry.timestamp);
+			out.push(...noteEvents(entry, `h.${entry.id}`, toContent(entry.content)).map((e) => (at ? { ...e, at } : e)));
 			continue;
 		}
 		if (entry.type !== "message" || !entry.message) continue;

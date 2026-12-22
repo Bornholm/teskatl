@@ -190,13 +190,14 @@ describe("messages d'extension", () => {
 	it("montre ceux que Pi affiche, avec la même clé en direct et dans l'historique", () => {
 		const live = noteEvents({ customType: "subagent", display: true }, "x1", [{ type: "text", text: "fini" }], "t1");
 		const past = historyEvents([
-			{ type: "custom_message", id: "e1", customType: "subagent", display: true, content: "fini" },
+			{ type: "custom_message", id: "e1", timestamp: "2026-12-20T08:00:00.000Z", customType: "subagent", display: true, content: "fini" },
 			{ type: "custom_message", id: "e2", customType: "subagent", display: false, content: "caché" },
 			{ type: "custom_message", id: "e3", customType: "subagent", display: true, content: "" },
 		]);
 		assert.deepEqual(past.map((e) => e.kind), ["message_started", "message_ended", "message_started", "message_ended"].slice(0, 2));
 		assert.equal(past[1].key, live[1].key);
 		assert.deepEqual(past[1].origin, { kind: "extension", name: "subagent" });
+		assert.deepEqual(past.map((e) => e.at), ["2026-12-20T08:00:00.000Z", "2026-12-20T08:00:00.000Z"]);
 	});
 
 	it("retrouve ceux que Pi n'a pas annoncés, une seule fois", () => {
