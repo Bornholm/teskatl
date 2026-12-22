@@ -107,4 +107,28 @@
 // conservé, "subscribed" porte gap et les bornes du journal ; si la purge
 // rattrape un rejeu en cours, l'abonnement se termine par une "error" de code
 // cursor_expired et le client se réabonne.
+//
+// # Administration locale
+//
+// Sur le socket local seulement, un client ouvre une procédure
+// d'appairage ("pair_start", réponse "pair_offer" avec le code, le contenu
+// du QR code et l'échéance, puis des "pair_update" jusqu'à un état final),
+// liste les appareils ("list_devices", réponse "devices"), en révoque ou en
+// renomme un ("revoke_device", "rename_device", réponse "device"). Une
+// seule procédure est ouverte à la fois (pairing_busy) ; fermer la
+// connexion qui l'a ouverte l'annule. "status" porte "remote" : identité,
+// adresses, état des relais et appareils connectés.
+//
+// # Accès distant
+//
+// Une machine s'appaire avec un appareil sur ProtocolPair (CPace sur le
+// code court, qui lie les deux identités libp2p). Un appareil appairé ouvre
+// des flux ProtocolSession : mêmes messages qu'un client du socket, en
+// trames CBOR préfixées par leur longueur (FrameWriter, FrameReader),
+// MaxFrame au plus. Le premier message est "client_hello". Un pair non
+// appairé ou révoqué reçoit "refused" (code unauthorized) avant toute
+// lecture ; la révocation coupe ses flux ouverts. Les messages
+// d'administration n'y sont pas servis. Les instructions et décisions d'un
+// appareil portent son nom dans "origin" ou "decider". ProtocolFile est
+// réservé au transfert de fichiers.
 package proto
