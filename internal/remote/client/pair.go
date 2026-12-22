@@ -53,6 +53,27 @@ const findTimeout = 5 * time.Second
 // code affiché. Avec le seul code, la machine est cherchée sur le réseau
 // local (mDNS) et aux rendez-vous configurés.
 func (c *Client) Pair(ctx context.Context, input string) (*PairResult, error) {
+	return c.PairProgress(ctx, input, nil)
+}
+
+// Étapes d'un appairage, signalées à mesure (SPEC 10.7).
+const (
+	// PairStepCodeRead : le code ou le QR code est lu et bien formé.
+	PairStepCodeRead = "code_read"
+	// PairStepMachineFound : une machine candidate est trouvée.
+	PairStepMachineFound = "machine_found"
+	// PairStepSecureExchange : l'échange chiffré avec la machine commence.
+	PairStepSecureExchange = "secure_exchange"
+	// PairStepRegistration : la machine a accepté ; l'appareil l'enregistre.
+	PairStepRegistration = "registration"
+)
+
+// PairProgress est Pair, avec step appelé au début de chaque étape (nil
+// accepté).
+func (c *Client) PairProgress(ctx context.Context, input string, step func(string)) (*PairResult, error) {
+	if step == nil {
+		step = func(string) {}
+	}
 	var (
 		code       pairing.Code
 		candidates []transport.PeerInfo
@@ -67,17 +88,20 @@ func (c *Client) Pair(ctx context.Context, input string) (*PairResult, error) {
 		id := transport.PeerID(inv.Machine.PeerID)
 		candidates = []transport.PeerInfo{{ID: id, Addrs: inv.Machine.Addrs}}
 		relays[id] = inv.Machine.Relays
+		step(PairStepCodeRead)
 	} else {
 		cd, err := pairing.ParseCode(input)
 		if err != nil {
 			return nil, err
 		}
 		code = cd
+		step(PairStepCodeRead)
 		candidates, err = c.find(ctx, code.Namespace())
 		if err != nil {
 			return nil, err
 		}
 	}
+	step(PairStepMachineFound)
 	info, err := pairing.MarshalDeviceInfo(pairing.DeviceInfo{Name: c.opts.DeviceName})
 	if err != nil {
 		return nil, err
@@ -85,6 +109,7 @@ func (c *Client) Pair(ctx context.Context, input string) (*PairResult, error) {
 	var lastErr error = ErrNotFound
 	for _, cand := range candidates {
 		c.addPeer(string(cand.ID), cand.Addrs, relays[cand.ID])
+		step(PairStepSecureExchange)
 		payload, err := pairing.Claim(ctx, c.tr, cand.ID, code, info)
 		if err != nil {
 			// Avec le seul code, une autre machine peut s'annoncer sous le
@@ -105,6 +130,7 @@ func (c *Client) Pair(ctx context.Context, input string) (*PairResult, error) {
 			// authentifiée.
 			return nil, fmt.Errorf("la machine annonce l'identité %s mais répond sous %s", desc.PeerID, cand.ID)
 		}
+		step(PairStepRegistration)
 		m, known, err := c.remember(desc)
 		if err != nil {
 			return nil, err

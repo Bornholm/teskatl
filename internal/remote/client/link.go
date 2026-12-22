@@ -98,6 +98,18 @@ func (l *Link) Reconnect() {
 	}
 }
 
+// Drop coupe la connexion établie, s'il y en a une : le lien se reconnecte
+// aussitôt et réabonne ses suivis. Sert après un changement de réseau, où
+// la connexion en place passe par une interface disparue.
+func (l *Link) Drop() {
+	l.mu.Lock()
+	conn := l.conn
+	l.mu.Unlock()
+	if conn != nil {
+		conn.Close()
+	}
+}
+
 // Close ferme le lien et met fin aux suivis.
 func (l *Link) Close() {
 	l.cancel()
@@ -279,6 +291,12 @@ func finalAck(ctx context.Context, ch <-chan proto.CommandAck) (proto.CommandAck
 
 // Prompt envoie une instruction et rend son accusé final.
 func (l *Link) Prompt(ctx context.Context, p proto.Prompt) (proto.CommandAck, error) {
+	return l.PromptAcks(ctx, p, nil)
+}
+
+// PromptAcks envoie une instruction et rend son accusé final ; onAck, s'il
+// est fourni, reçoit aussi l'accusé intermédiaire (reçue par le démon).
+func (l *Link) PromptAcks(ctx context.Context, p proto.Prompt, onAck func(proto.CommandAck)) (proto.CommandAck, error) {
 	conn, err := l.current()
 	if err != nil {
 		return proto.CommandAck{}, err
@@ -287,7 +305,20 @@ func (l *Link) Prompt(ctx context.Context, p proto.Prompt) (proto.CommandAck, er
 	if err != nil {
 		return proto.CommandAck{}, err
 	}
-	return finalAck(ctx, ch)
+	if onAck == nil {
+		return finalAck(ctx, ch)
+	}
+	relay := make(chan proto.CommandAck, 4)
+	go func() {
+		defer close(relay)
+		for a := range ch {
+			if a.Status == proto.AckReceived {
+				onAck(a)
+			}
+			relay <- a
+		}
+	}()
+	return finalAck(ctx, relay)
 }
 
 // Reply envoie une décision d'approbation et rend son accusé final, qui
