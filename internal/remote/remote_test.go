@@ -362,9 +362,9 @@ func TestUnpairedPeerRefused(t *testing.T) {
 	}
 
 	// Par le client : une machine connue mais qui ne connaît pas l'appareil.
-	a := newClient(t, "A", client.Options{})
+	a := newClient(t, "tel-A", client.Options{})
 	f.pairClient(t, a)
-	f.node.RevokeDevice("A")
+	f.node.RevokeDevice("tel-A")
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel2()
 	_, err = a.Dial(ctx2, "poste")
@@ -381,8 +381,8 @@ func TestUnpairedPeerRefused(t *testing.T) {
 // suivants et laisse les autres appareils connectés.
 func TestRevokeDuringStream(t *testing.T) {
 	f := newFixture(t, Options{})
-	a := newClient(t, "A", client.Options{})
-	b := newClient(t, "B", client.Options{})
+	a := newClient(t, "tel-A", client.Options{})
+	b := newClient(t, "tel-B", client.Options{})
 	f.pairClient(t, a)
 	f.pairClient(t, b)
 	ca, cb := dial(t, a, "poste"), dial(t, b, "poste")
@@ -399,7 +399,7 @@ func TestRevokeDuringStream(t *testing.T) {
 	if st := f.node.RemoteStatus(); len(st.Connected) != 2 {
 		t.Fatalf("connectés : %+v", st.Connected)
 	}
-	if _, err := f.node.RevokeDevice("A"); err != nil {
+	if _, err := f.node.RevokeDevice("tel-A"); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -567,8 +567,8 @@ func TestLinkResumesWithoutLossOrDuplicate(t *testing.T) {
 // l'emporte, l'autre reçoit l'issue effective, qui nomme le premier.
 func TestTwoDevicesDecideSameApproval(t *testing.T) {
 	f := newFixture(t, Options{})
-	a := newClient(t, "A", client.Options{})
-	b := newClient(t, "B", client.Options{})
+	a := newClient(t, "tel-A", client.Options{})
+	b := newClient(t, "tel-B", client.Options{})
 	f.pairClient(t, a)
 	f.pairClient(t, b)
 	ca, cb := dial(t, a, "poste"), dial(t, b, "poste")
@@ -614,9 +614,9 @@ func TestTwoDevicesDecideSameApproval(t *testing.T) {
 		if won == nil || lost == nil || lost.Code != proto.CodeApprovalResolved || lost.Resolution == nil {
 			t.Fatalf("accusés : %+v", acks)
 		}
-		winner := "A"
+		winner := "tel-A"
 		if won == &acks[1] {
-			winner = "B"
+			winner = "tel-B"
 		}
 		if lost.Resolution.DecidedBy.Client != winner {
 			t.Fatalf("issue effective : %+v, gagnant %s", lost.Resolution, winner)

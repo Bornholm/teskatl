@@ -16,8 +16,8 @@ import (
 // sont pas touchés.
 func TestRevokeSelf(t *testing.T) {
 	f := newFixture(t, Options{})
-	a := newClient(t, "A", client.Options{})
-	b := newClient(t, "B", client.Options{})
+	a := newClient(t, "tel-A", client.Options{})
+	b := newClient(t, "tel-B", client.Options{})
 	f.pairClient(t, a)
 	f.pairClient(t, b)
 	ca, cb := dial(t, a, "poste"), dial(t, b, "poste")
@@ -60,15 +60,15 @@ func TestRevokeSelf(t *testing.T) {
 // Les autres requêtes d'administration restent refusées à un appareil.
 func TestDeviceAdminRefused(t *testing.T) {
 	f := newFixture(t, Options{})
-	a := newClient(t, "A", client.Options{})
+	a := newClient(t, "tel-A", client.Options{})
 	f.pairClient(t, a)
 	ca := dial(t, a, "poste")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for _, m := range []func(string) proto.Message{
 		func(id string) proto.Message { return &proto.ListDevices{ID: id} },
-		func(id string) proto.Message { return &proto.RevokeDevice{ID: id, Device: "A"} },
-		func(id string) proto.Message { return &proto.RenameDevice{ID: id, Device: "A", Name: "x"} },
+		func(id string) proto.Message { return &proto.RevokeDevice{ID: id, Device: "tel-A"} },
+		func(id string) proto.Message { return &proto.RenameDevice{ID: id, Device: "tel-A", Name: "x"} },
 		func(id string) proto.Message { return &proto.PairStart{ID: id} },
 	} {
 		rctx, rcancel := context.WithTimeout(ctx, time.Second)
@@ -79,7 +79,7 @@ func TestDeviceAdminRefused(t *testing.T) {
 			t.Fatalf("requête d'administration acceptée : %v", err)
 		}
 	}
-	if devs := f.node.Devices(); len(devs) != 1 || devs[0].RevokedAt != nil || devs[0].Name != "A" {
+	if devs := f.node.Devices(); len(devs) != 1 || devs[0].RevokedAt != nil || devs[0].Name != "tel-A" {
 		t.Fatalf("appareils : %+v", devs)
 	}
 }
