@@ -56,7 +56,15 @@ Three libp2p protocols, CBOR-encoded:
 
 The daemon refuses any stream from a peer that is not a paired device. Files have their own protocol so a large transfer does not delay events or instruction acknowledgements.
 
-Each session event carries an increasing sequence number. A phone subscribes with the last number it has, and the daemon replays what follows. An instruction carries an ID chosen by the phone. If the connection drops before the final acknowledgement, the phone resends it with the same ID and the daemon applies it once.
+Each session event carries an increasing sequence number. A phone subscribes with the last number it has, and the daemon replays what follows. Numbers can skip: the daemon drops events that a later one replaces, such as the fragments of a finished message. A phone that already has some of them ends in the same state, because the event that replaces them carries the full value. Only the `gap` flag of `subscribed` says that history is missing. An instruction carries an ID chosen by the phone. If the connection drops before the final acknowledgement, the phone resends it with the same ID and the daemon applies it once.
+
+## Stored history
+
+The daemon and the mobile core store logs the same way, with `internal/journal`. Each session has recent events, one bbolt key per event, and blocks of about 64 KiB of older events compressed with deflate. A block's key is the first sequence number it covers and its header holds the last one, so a number missing inside a block is a dropped event and never a purged one.
+
+One transaction writes the blocks and deletes the events they replace. Subscribers can replay a log while this happens. `journal.Superseded` decides what to drop, and the tests compare the folded state before and after, from every possible cursor.
+
+[configuration.md](configuration.md#size-of-the-history) describes the limits and what happens to files from older versions.
 
 ## Approvals
 

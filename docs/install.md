@@ -38,7 +38,7 @@ pi install /usr/share/teskatl/pi
 
 The Pi extension comes with the package. It recognizes the packaged service like the one from `make install-service`.
 
-After an upgrade, the daemon that is running keeps the old version until you restart it. Then run `/reload` in each open Pi session.
+After an upgrade, the daemon that is running keeps the old version until you restart it. Then run `/reload` in each open Pi session. The first start of a new version may convert the state file; see [upgrading an older file](configuration.md#upgrading-an-older-file).
 
 ```sh
 systemctl --user daemon-reload

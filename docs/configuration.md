@@ -65,7 +65,8 @@ These are `teskatl daemon` options. Add them to `ExecStart` in the systemd unit 
 | `--file-quota` | `1GiB` | total space for exchanged files |
 | `--file-retention` | `168h` | how long an exchanged file is kept |
 | `--files-dir` | `files/` next to the state file | where exchanged files are stored |
-| `--retention-size` | `32MiB` | largest log of one session |
+| `--retention-size` | `32MiB` | largest log of one session, see [size of the history](#size-of-the-history) |
+| `--retention-total` | `512MiB` | largest total of all session logs (0 or less: no limit) |
 | `--retention-age` | `720h` | age after which a log event is purged |
 | `--retention-keys` | `50000` | history keys kept per session so history is not imported twice |
 | `--ended-retention` | `336h` | delay before an ended session is deleted (negative: never) |
@@ -73,6 +74,26 @@ These are `teskatl daemon` options. Add them to `ExecStart` in the systemd unit 
 | `--log-level` | `info` | `debug`, `info`, `warn` or `error` |
 
 `teskatl daemon --help` lists them all.
+
+## Size of the history
+
+The daemon rewrites older events into compressed blocks at the end of each turn, and every 500 events during a long one. On the way it drops what a later event repeats: the fragments of a finished message, whose end carries the full text, and the output updates of a tool call that a later one replaces. If a message was interrupted and its end carries no text, its fragments stay.
+
+`--retention-size` and `--retention-total` count encoded events without the dropped ones and before compression. This is close to what a phone downloads the first time it opens the session. The file takes less than half of that.
+
+Every 10 minutes the daemon applies the limits:
+
+- A log over `--retention-size` or with events older than `--retention-age` loses its beginning.
+- An ended session goes after `--ended-retention`. If the logs together exceed `--retention-total`, the oldest ended sessions go before that delay.
+- If the remaining sessions still exceed the total, each one is cut to an equal share of it. A session that has not ended is never deleted.
+
+The phone has its own limits, which are not configurable: 32 MiB per session and 128 MiB in all, counted the same way. Over the total, it erases the history of the sessions that have been inactive the longest, except the ones on screen. Opening such a session downloads it again if the machine still has it. A session the machine no longer lists disappears from the phone 30 days after its last activity.
+
+### Upgrading an older file
+
+The daemon converts an existing `state.db` when it starts, then copies it into a smaller file if at least half of it is empty. This took 0.7 seconds for a 100 MB file. The copy needs free disk space for the new file, about a tenth of the old size. If the daemon is killed during the conversion, the next start continues it. If the disk is full, the daemon logs a warning, keeps using the original file and tries again at the next start. The phone converts its history the same way, in the background, when the app opens.
+
+You can go back to an older daemon. It keeps the pairings, the sessions and the numbering, but shows only the events that were not in blocks yet, as if the rest had been purged. The full history is back when you return to the newer version.
 
 ## Environment variables
 

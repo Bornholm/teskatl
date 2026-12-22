@@ -66,6 +66,7 @@ The Pi conformance test does not run in CI.
 | `proto` | local contract (JSONL), golden files |
 | `internal/local` | Unix socket server |
 | `internal/session` | session registry, logs, cursors |
+| `internal/journal` | compressed log storage shared by the daemon and the mobile core |
 | `internal/remote` | libp2p protocols for sessions and files |
 | `internal/pairing` | short-code pairing |
 | `internal/p2p` | libp2p host, mDNS, relay client and server, rendezvous |

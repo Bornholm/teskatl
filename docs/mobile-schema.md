@@ -164,6 +164,8 @@ The bytes go through the machine's file stream (`/teskatl/file/1`), separate fro
 2. Call `follow(m, s)`. The core subscribes on the machine after the last number kept (`lastSeq`), stores each event received, then delivers it through `onEvent`. After a disconnect it resumes on its own from the last number.
 3. On the Kotlin side, only keep `onEvent` numbers strictly greater than the last one emitted. Reading one more history page after `follow` covers what may have been stored between the two steps.
 
+Sequence numbers increase but can skip. The machine and the core drop events that a later one replaces: the `message_delta` of a message whose `message_ended` carries the content, and a `tool_call_updated` followed by a newer one. Do not treat a skipped number as missing history. Only a `history_gap` event means that. An event already received can also be absent from a later read of the same page; the folded state is the same.
+
 After a purge, a followed session starts again from the beginning of the machine's log. Numbers already seen are filtered by the same rule.
 
 ## Objects
@@ -262,7 +264,7 @@ Event kinds (`event.kind`) are those of the contract: `state_changed`, `session_
 
 These values come from the agent's extensions. The machine removes control characters and cuts long texts: 1,000 characters for titles and labels, 8,000 for questions, descriptions and answers. It refuses a questionnaire with more than 32 questions or 64 options for one question, and keeps at most 500 tasks. An unknown dialog kind becomes `other` and an unknown task status becomes `pending`.
 
-A gap has two sources. The machine can log one itself, with `kind = history_gap` and no `gap`. The phone can notice one when the machine's log was purged past the last number it kept. Then `kind = history_gap`, `event.missing` is the number of lost events, `gap` holds the bounds, and `seq` is `gap.to_seq`, just before the first event kept. Examples: [`event_message.json`](../mobile/testdata/event_message.json), [`event_gap.json`](../mobile/testdata/event_gap.json).
+A gap has two sources. The machine can log one itself, with `kind = history_gap` and no `gap`. The phone can notice one when the machine's log was purged past the last number it kept. Then `kind = history_gap`, `event.missing` is the number of lost events, `gap` holds the bounds, and `seq` is `gap.to_seq`, just before the first event kept. The phone also writes one when it cuts the beginning of a session that exceeds its [size limit](configuration.md#size-of-the-history). `event.missing` counts numbers, so it includes events that were dropped earlier. Examples: [`event_message.json`](../mobile/testdata/event_message.json), [`event_gap.json`](../mobile/testdata/event_gap.json).
 
 `session_updated` carries only what changed: `model`, `reasoning`, `capabilities` (the whole new list) or `title`. An empty `reasoning.levels` means that the new model has no reasoning setting. `origin` says who changed the model or the level: `client` with the device's name, or `local_ui` for the agent's terminal and its extensions. Example: [`event_model_changed.json`](../mobile/testdata/event_model_changed.json).
 
@@ -414,7 +416,7 @@ A change applies to this session only and leaves the user's default model alone.
 
 ### `storage`
 
-`history_bytes` (size of stored events), `events` (their count), `database_bytes` (file size, free pages included) and `files_bytes` (downloaded files still present at their `local_path`, and partial downloads). Example: [`storage.json`](../mobile/testdata/storage.json).
+`history_bytes` (space the stored events take, compressed), `events` (their count, without the dropped ones), `database_bytes` (file size, free pages included) and `files_bytes` (downloaded files still present at their `local_path`, and partial downloads). Example: [`storage.json`](../mobile/testdata/storage.json).
 
 There is no change callback. The app calls `storageUsage()`, for these reasons:
 
