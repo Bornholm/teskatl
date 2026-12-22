@@ -31,9 +31,11 @@ Pi provides the modules the extension imports, so there is no `npm install` step
 
 Every `pi` you open in a terminal becomes a session visible from the phone. A `pi` started by another program in `rpc`, `json` or `print` mode is ignored, unless `TESKATL_HEADLESS=1` is set. The extension connects to the daemon on the default socket. If the daemon does not answer, the extension starts `teskatl daemon` in the background, at most once every 30 seconds.
 
-With the systemd service, two settings keep the extension from starting a daemon outside systemd:
+If the systemd user service `teskatl.service` is enabled, the extension starts nothing. systemd starts that service at login and restarts it after a crash, so a stopped service is one you stopped, often to update it. The extension waits, reconnects on its own once the daemon is back, and shows `systemctl --user start teskatl` in Pi's status bar meanwhile. It also starts nothing while the service is starting or stopping. Without `systemctl`, or if the service is not enabled, it starts the detached daemon as described above.
 
-- `TESKATL_SPAWN=systemd` makes the extension run `systemctl --user start teskatl.service` instead of a detached daemon. The service listens on the default socket. If `TESKATL_SOCKET` points elsewhere, the extension logs a warning and starts a detached daemon anyway.
+Two settings change this:
+
+- `TESKATL_SPAWN=systemd` makes the extension run `systemctl --user start teskatl.service` whenever the daemon does not answer, even if you have just stopped the service. The service listens on the default socket. If `TESKATL_SOCKET` points elsewhere, the extension logs a warning and starts a detached daemon anyway.
 - `TESKATL_NO_SPAWN=1` makes the extension start nothing and wait for the daemon.
 
 ## Checking what the agent runs

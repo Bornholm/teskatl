@@ -52,7 +52,35 @@ journalctl --user -u teskatl       # daemon log
 
 Without systemd, `teskatl daemon` runs the daemon in the foreground. The Pi extension also starts a detached daemon when none answers, so this step is optional.
 
-Only one daemon can hold a given socket and state file. A second one exits with code 4. If the extension started a daemon before the service, the service stops with code 4 and systemd does not restart it. `teskatl status` gives the running daemon's pid; stop it, then `systemctl --user restart teskatl`. Setting `TESKATL_SPAWN=systemd` for Pi avoids this (see [pi-adapter.md](pi-adapter.md)).
+Only one daemon can hold a given socket and state file. A second one exits with code 4, and systemd does not restart it. The Pi extension leaves the daemon to the service once the service is enabled, so enable it before you open Pi. If the extension started a daemon first, `teskatl status` gives its pid; stop it, then `systemctl --user restart teskatl`.
+
+## Updating
+
+1. Replace the binary. Use `install`, as above, or `make install`: it writes a new file, so the running daemon is not disturbed.
+
+   ```sh
+   sha256sum --check --ignore-missing SHA256SUMS
+   tar xzf teskatl_<version>_linux_amd64.tar.gz
+   install -Dm755 teskatl_<version>_linux_amd64/teskatl ~/.local/bin/teskatl
+   ```
+
+2. Restart the service. If the release changed the unit file, copy it and run `systemctl --user daemon-reload` first.
+
+   ```sh
+   systemctl --user restart teskatl
+   teskatl status          # shows the new version
+   ```
+
+3. Update the Pi extension. Extract the new `teskatl-pi_<version>.tar.gz`, remove the old directory from Pi and add the new one. If you installed it from a checkout, update the checkout.
+
+   ```sh
+   pi remove ./teskatl-pi_<old version>
+   pi install ./teskatl-pi_<version>
+   ```
+
+4. Run `/reload` in each open Pi session, or restart Pi. An open session keeps the extension it loaded, and reconnects to the new daemon by itself.
+
+Prefer `restart` to `stop` then `start`. Sessions opened with an extension older than this change start their own daemon as soon as the service stops, and the service then fails with code 4. If that happens, stop the daemon that `teskatl status` shows and restart the service.
 
 ## Default paths
 

@@ -11,7 +11,7 @@ Start with `teskatl doctor`. It checks the configuration, the daemon, listening,
 
 ## The service stopped with code 4
 
-Another daemon already holds the socket or the state file, usually one the Pi extension started before the service. `teskatl status` prints its pid. Stop it, then `systemctl --user restart teskatl`. To avoid it next time, set `TESKATL_SPAWN=systemd` for Pi (see [pi-adapter.md](pi-adapter.md)).
+Another daemon already holds the socket or the state file. The Pi extension started it, either before you enabled the service or because the Pi session still runs an older version of the extension. `teskatl status` prints its pid. Stop it, run `systemctl --user restart teskatl`, then `/reload` in the open Pi sessions.
 
 ## Pi does not see the daemon
 
