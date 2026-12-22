@@ -27,6 +27,7 @@ Nouvelle interface : `TransferListener { OnTransfer(transferJSON string) }`.
 
 JSON :
 
+- `options` : nouveau champ facultatif `relays` (relais connus d'avance, pour l'appairage par code hors du réseau local).
 - Nouvel objet `transfer` (voir plus bas), dans `onTransfer`, `transfers`, `transfer`, `sendFile`, `downloadFile`, `resumeTransfer`.
 - `command` : nouveau champ facultatif `attachments` (tableau d'identifiants de `transfer`).
 - `pending_approval` : nouveau champ facultatif `created_at`, date de la demande sur la machine. La demande du contrat (`approval`, aussi dans `session.approvals` et les événements `approval_requested`) gagne `requested_at`, la même date, fixée par le démon quand il journalise la demande. Absents d'une machine plus ancienne.
@@ -188,11 +189,11 @@ Après une purge, une session suivie repart du début du journal de la machine. 
 ### `options` (entrée d'`open`)
 
 ```json
-{"listen_addrs": [], "rendezvous": ["/dns4/…/p2p/…"], "mdns": true, "force_relay": false,
+{"listen_addrs": [], "rendezvous": ["/dns4/…/p2p/…"], "relays": ["/dns4/…/p2p/…"], "mdns": true, "force_relay": false,
  "session_poll_ms": 5000, "command_timeout_ms": 60000, "app_version": "0.1.0", "log_level": "warn"}
 ```
 
-Tous les champs sont facultatifs, et la chaîne vide vaut `{}`. `mdns` vaut vrai par défaut. Le journal part sur la sortie d'erreur, donc dans logcat.
+Tous les champs sont facultatifs, et la chaîne vide vaut `{}`. `mdns` vaut vrai par défaut. `rendezvous` sert à trouver une machine par le seul code ; `relays` donne les relais par lesquels la joindre ensuite, en plus de ceux qu'elle annonce. Pour un appairage par code hors du réseau local, donner les deux (un relais Tianguis fait souvent les deux, à la même adresse). Une adresse de relais invalide fait échouer `open` (`bad_request`). Le journal part sur la sortie d'erreur, donc dans logcat.
 
 ### `status`
 

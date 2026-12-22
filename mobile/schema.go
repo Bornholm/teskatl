@@ -333,6 +333,10 @@ type options struct {
 	// Rendezvous : serveurs de rendez-vous à interroger en plus de ceux
 	// des machines.
 	Rendezvous []string `json:"rendezvous,omitempty"`
+	// Relays : relais Circuit v2 (multiaddrs terminées par /p2p/<id>) par
+	// lesquels joindre les machines, en plus des leurs. Utile pour un
+	// appairage par le seul code hors du réseau local.
+	Relays []string `json:"relays,omitempty"`
 	// MDNS : chercher les machines sur le réseau local (défaut : vrai).
 	MDNS *bool `json:"mdns,omitempty"`
 	// ForceRelay : ne passer que par les relais (essais).

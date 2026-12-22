@@ -40,6 +40,8 @@ var (
 	// ErrUnauthorized : la machine refuse cet appareil (jamais appairé ou
 	// révoqué). Un nouvel appairage est nécessaire (F04-08, ERR-15).
 	ErrUnauthorized = errors.New("cet appareil n'est pas autorisé sur la machine : un nouvel appairage est nécessaire")
+	// ErrBadOption : une option du client est invalide.
+	ErrBadOption = errors.New("option invalide")
 	// ErrUnknownMachine : aucune machine appairée ne correspond.
 	ErrUnknownMachine = errors.New("machine inconnue")
 )
@@ -63,6 +65,11 @@ type Options struct {
 	// Rendezvous : serveurs de rendez-vous à interroger en plus de ceux des
 	// machines, pour trouver une machine à partir du seul code.
 	Rendezvous []string
+	// Relays : relais Circuit v2 (multiaddrs terminées par /p2p/<id>) par
+	// lesquels joindre une machine, en plus des siens : pour un
+	// appairage par le seul code hors du réseau local, quand le
+	// rendez-vous ne donne pas de chemin joignable.
+	Relays []string
 	// MDNS cherche les machines sur le réseau local.
 	MDNS bool
 	// ForceRelay n'essaie que les circuits des relais des machines (essais
@@ -109,6 +116,9 @@ func New(opts Options) (*Client, error) {
 	}
 	if opts.ClientName == "" {
 		opts.ClientName = "teskatl-remote"
+	}
+	if _, err := libp2p.PeerInfos(opts.Relays); err != nil {
+		return nil, fmt.Errorf("%w : relais : %v", ErrBadOption, err)
 	}
 	if err := os.MkdirAll(opts.StateDir, 0o700); err != nil {
 		return nil, err
@@ -381,6 +391,13 @@ func (c *Client) addPeer(id string, addrs, relays []string) {
 			list = append(list, a)
 		}
 	}
-	list = append(list, circuits(id, relays)...)
+	// Les relais de la machine d'abord, puis ceux du client.
+	seen := map[string]bool{}
+	for _, r := range append(append([]string{}, relays...), c.opts.Relays...) {
+		if !seen[r] {
+			seen[r] = true
+			list = append(list, circuits(id, []string{r})...)
+		}
+	}
 	c.tr.AddPeer(transport.PeerInfo{ID: transport.PeerID(id), Addrs: list})
 }

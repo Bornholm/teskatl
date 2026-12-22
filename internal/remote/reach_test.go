@@ -123,3 +123,41 @@ func TestReachLearnedAndReused(t *testing.T) {
 		t.Fatalf("QR code : %+v", inv.Machine)
 	}
 }
+
+// Avec le seul code, hors du réseau local, l'appareil trouve la machine
+// au rendez-vous et la joint par le relais qu'il connaît d'avance
+// (Options.Relays) : le rendez-vous ne donne que les adresses directes
+// de la machine, injoignables ici (ForceRelay).
+func TestPairByCodeThroughConfiguredRelay(t *testing.T) {
+	hub, err := libp2p.New(libp2p.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, PublicReachable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if _, err := libp2p.StartRelayService(hub, libp2p.RelayLimits{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rendezvous.Serve(hub); err != nil {
+		t.Fatal(err)
+	}
+	hubAddr := hub.Addrs()[:1]
+	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, Relays: hubAddr, Rendezvous: hubAddr})
+	try := func(relays []string) error {
+		c := newClient(t, "Pixel", client.Options{Rendezvous: hubAddr, Relays: relays, ForceRelay: true})
+		p, err := f.node.StartPairing(time.Minute, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Cancel()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, err = c.Pair(ctx, p.Offer().Code)
+		return err
+	}
+	if err := try(nil); err == nil {
+		t.Fatal("appairage sans relais connu : le test ne prouve rien")
+	}
+	if err := try(hubAddr); err != nil {
+		t.Fatalf("appairage par le relais configuré : %v", err)
+	}
+}

@@ -63,3 +63,11 @@ func TestPairUnreachableInvite(t *testing.T) {
 		t.Fatalf("machine éteinte : %s", js)
 	}
 }
+
+// Une adresse de relais invalide est refusée à l'ouverture.
+func TestOpenBadRelay(t *testing.T) {
+	_, err := Open(t.TempDir(), "Pixel", `{"relays":["pas une adresse"],"mdns":false}`, nil)
+	if CodeOf(errText(err)) != CodeBadRequest {
+		t.Fatalf("relais invalide : %v", err)
+	}
+}

@@ -32,6 +32,7 @@ type remoteOptions struct {
 	state      *string
 	name       *string
 	rendezvous listFlag
+	relays     listFlag
 	forceRelay *bool
 	noMDNS     *bool
 	verbose    *bool
@@ -43,11 +44,12 @@ func remoteFlags(fs *flag.FlagSet) *remoteOptions {
 	o := &remoteOptions{
 		state:      fs.String("client-state", clientStateDir(), "répertoire d'état du client distant ($TESKATL_CLIENT_STATE le remplace aussi)"),
 		name:       fs.String("device-name", "", "nom de cet appareil : proposé à l'appairage (défaut : teskatl-cli@"+host+"), et annoncé aux machines appairées s'il est donné"),
-		forceRelay: fs.Bool("force-relay", false, "ne passer que par les relais de la machine (essai du chemin relayé)"),
+		forceRelay: fs.Bool("force-relay", false, "ne passer que par des relais : ceux de la machine et ceux de --relay (essai du chemin relayé)"),
 		noMDNS:     fs.Bool("no-mdns", false, "ne pas chercher les machines sur le réseau local"),
 		verbose:    fs.Bool("verbose", false, "journal du client distant sur la sortie d'erreur"),
 	}
 	fs.Var(&o.rendezvous, "rendezvous", "serveur de rendez-vous à interroger, multiaddr terminée par /p2p/<id> (répétable)")
+	fs.Var(&o.relays, "relay", "relais par lequel joindre les machines, en plus des leurs, multiaddr terminée par /p2p/<id> (répétable)")
 	return o
 }
 
@@ -69,6 +71,7 @@ func (o *remoteOptions) open() (*client.Client, error) {
 		ClientName:   "teskatl-cli",
 		Version:      version,
 		Rendezvous:   o.rendezvous.values,
+		Relays:       o.relays.values,
 		MDNS:         !*o.noMDNS,
 		ForceRelay:   *o.forceRelay,
 		Logger:       slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})),

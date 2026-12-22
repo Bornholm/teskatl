@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/p2p/libp2p"
 	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/internal/remote/client"
 	"github.com/bornholm/teskatl/proto"
@@ -115,6 +116,9 @@ func Open(stateDir, deviceName, optionsJSON string, listener Listener) (*Core, e
 	if stateDir == "" {
 		return nil, errorf(CodeBadRequest, "répertoire d'état manquant")
 	}
+	if _, err := libp2p.PeerInfos(o.Relays); err != nil {
+		return nil, errorf(CodeBadRequest, "options : relais : %v", err)
+	}
 	if strings.TrimSpace(deviceName) == "" {
 		return nil, errorf(CodeBadRequest, "nom d'appareil manquant")
 	}
@@ -144,6 +148,7 @@ func Open(stateDir, deviceName, optionsJSON string, listener Listener) (*Core, e
 		Version:      strings.TrimSpace(Version + " " + o.AppVersion),
 		ListenAddrs:  o.ListenAddrs,
 		Rendezvous:   o.Rendezvous,
+		Relays:       o.Relays,
 		MDNS:         mdns,
 		ForceRelay:   o.ForceRelay,
 		Logger:       log,
