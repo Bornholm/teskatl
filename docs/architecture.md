@@ -60,7 +60,13 @@ Each session event carries an increasing sequence number. A phone subscribes wit
 
 ## Approvals
 
+Teskatl relays the approval requests of agents that have their own mechanism. It creates none, and an adapter must not block or delay a tool call by itself. A session without the `approvals` capability has no requests. That is the case with Pi.
+
 An approval request can be answered from the agent's own terminal or from any client. The adapter arbitrates. It applies the first decision among the local UI, the clients, the deadline and an interrupt, and reports which one won. Only then is the decision final. The daemon accepts the command of the client whose decision was applied and rejects the others with the actual outcome. A disconnect, a deadline or a restart never produces an acceptance.
+
+## Dialogs in the terminal
+
+The agent, or one of its extensions, can open a dialog in its terminal that Teskatl cannot answer. The adapter reports it with `local_prompt_opened` and `local_prompt_closed`. The session state stays `running`, so older clients keep working.
 
 ## Pairing
 

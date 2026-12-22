@@ -5,7 +5,7 @@
 - [Installation](install.md): release archives, building from source, the systemd user service, default paths.
 - [Configuration](configuration.md): `teskatl init`, relays and rendezvous servers, daemon options, environment variables.
 - [Command line](cli.md): every `teskatl` command, and the terminal client that stands in for a phone.
-- [Pi extension](pi-adapter.md): loading the extension, approval policy, files sent to and from the agent.
+- [Pi extension](pi-adapter.md): loading the extension, what it shows of other extensions, files sent to and from the agent.
 - [Android app](android.md): building, signing, background service, notifications, data stored on the phone.
 - [Hosting a relay](relay.md): running `teskatl-relay` on a public server.
 - [Troubleshooting](troubleshooting.md)

@@ -13,7 +13,7 @@ Pi est la première cible, pas la seule. Le démon et l'application doivent pouv
 | 0. Dépôt et outillage | Faite. |
 | 1. Boucle locale de bout en bout | Faite. |
 | 2. Journal, historique et reprise | Faite. |
-| 3. Approbations à deux entrées | Faite. |
+| 3. Approbations à deux entrées | Faite pour le relais des demandes d'un agent. La politique ajoutée par l'extension Pi a été retirée. |
 | 4. Fichiers | Faite, et étendue à l'accès distant (`/teskatl/file/1`). |
 | 5. Réseau et appairage | Faite. Les chemins relayés sont testés en local, à travers `teskatl-relay`. Pas encore de test à travers deux NAT réels. |
 | 6. Maquettes | Faites, voir [design/README.md](design/README.md). |
@@ -30,6 +30,7 @@ Pi est la première cible, pas la seule. Le démon et l'application doivent pouv
 - Protocole de fichiers séparé. Les fichiers passent sur un flux libp2p à part, `/teskatl/file/1`, et non sur le flux de session. Un gros transfert ne retarde ni les événements ni les accusés des instructions. Les messages sont ceux du contrat local, avec des morceaux d'octets bruts dans le CBOR. Le flux de session refuse une requête de fichier en citant ce protocole.
 - Noms du contrat. Les messages locaux portent les noms du modèle commun (`approval_request`, `approval_reply`, `cancel`, `file_offer`, `prompt` avec pièces jointes) plutôt que ceux du tableau plus bas, qui reste l'intention de départ. Le contrat exact est dans `proto/doc.go`.
 - Révocation par le téléphone. Un appareil peut demander la révocation de son propre appairage (`revoke_self`). Les autres opérations d'administration restent réservées au socket local.
+- Pas de contrôle des exécutions. La phase 3 ajoutait des demandes d'approbation dans l'extension Pi. Elles sont retirées : Teskatl transporte les entrées et les sorties, et le contrôle des commandes revient à des extensions spécialisées. Le modèle commun garde les approbations, pour relayer celles d'un agent qui a son propre mécanisme.
 - Relais. Le dépôt contient son propre relais Circuit v2 et serveur de rendez-vous, `teskatl-relay`. Aucun relais n'est configuré par défaut.
 
 ## Architecture

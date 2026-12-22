@@ -36,6 +36,10 @@ The command prints a short code and a QR code. They are valid for 5 minutes (`--
 
 Inside `attach`, `/help` lists the commands: `/steer`, `/followup`, `/accept`, `/deny`, `/abort`, `/file`, `/save`. `/file <path> [text]` sends a file to the agent with an optional instruction.
 
+When a dialog waits for an answer in the agent's own terminal, `attach` and `sessions` say so. You can only answer it there.
+
+`/accept` and `/deny` only apply to agents that have their own approval requests. Pi has none.
+
 ## The terminal client
 
 `teskatl remote` plays the role of the phone from another terminal, over libp2p, with its own state directory. It is how the network path is tested without Android.

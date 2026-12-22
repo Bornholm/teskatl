@@ -2,7 +2,7 @@
 
 Teskatl lets you follow and drive a coding agent running in a terminal from an Android phone. The name means "mirror" in Nahuatl.
 
-The phone shows the agent's messages, tool calls and approval requests as they happen. From the phone you can send an instruction, accept or deny a tool call, interrupt a turn, and exchange files with the agent. The agent keeps running in its terminal, and you can still type there.
+The phone shows the agent's messages and tool calls as they happen. From the phone you can send an instruction, interrupt a turn, and exchange files with the agent. Teskatl does not control what the agent runs. If an agent has its own approval requests, the phone can answer them. Pi has none, so use a Pi extension for that ([details](docs/pi-adapter.md#checking-what-the-agent-runs)). The agent keeps running in its terminal, and you can still type there.
 
 Pi is the first supported agent. The daemon and the app know nothing about Pi. An agent plugs in through an adapter that speaks a small local protocol, so other agents can follow.
 

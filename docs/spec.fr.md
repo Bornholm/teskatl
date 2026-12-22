@@ -238,7 +238,6 @@ Il peut :
 - Consulter les appareils autorisés.
 - Révoquer un appareil.
 - Configurer le stockage et les limites.
-- Configurer la politique d'approbation.
 
 ## 4.4. Acteurs systèmes
 
@@ -1295,32 +1294,17 @@ Cette fonctionnalité constitue l'un des principaux éléments de valeur de Tesk
 
 ### Origine des demandes
 
-Une demande d'approbation a deux origines possibles, que les clients traitent de la même façon :
+Une demande d'approbation vient du mécanisme d'approbation de l'agent. L'adaptateur relaie la demande et rend la décision à l'agent.
 
-- L'agent dispose de son propre mécanisme d'approbation. L'adaptateur relaie alors ses demandes et lui renvoie la décision.
-- L'agent n'en dispose pas. L'adaptateur ajoute alors les demandes selon la politique ci-dessous. C'est le cas de Pi.
+Teskatl ne crée aucune demande et ne contrôle pas les exécutions. Son rôle est de transporter les entrées et les sorties et d'afficher les événements. Un adaptateur ne bloque ni ne retarde un appel d'outil de lui-même. Pour un agent sans mécanisme d'approbation, comme Pi, ce contrôle revient à une extension spécialisée de l'agent.
 
 Une session qui ne déclare pas la capacité d'approbation n'émet aucune demande, et l'application ne propose rien à ce sujet.
-
-### Politiques d'approbation
-
-Ces politiques s'appliquent aux demandes ajoutées par l'adaptateur.
-
-| Politique | Comportement |
-|---|---|
-| Jamais | Teskatl n'ajoute pas de demande d'approbation |
-| Outils destructeurs | Teskatl intercepte les opérations correspondant à une politique de risque configurable |
-| Toujours | Teskatl demande une décision pour chaque appel d'outil concerné |
-
-La politique « Jamais » ne doit pas désactiver les protections indépendantes déjà présentes dans l'agent ou dans son environnement d'exécution.
-
-La définition exacte d'un outil destructeur doit faire l'objet d'une politique explicite, documentée et testable.
 
 ### Exigences fonctionnelles
 
 | ID | Exigence |
 |---|---|
-| F11-01 | L'adaptateur doit déterminer si un appel d'outil nécessite une approbation. |
+| F11-01 | L'adaptateur doit relayer les demandes d'approbation émises par l'agent, sans en ajouter. |
 | F11-02 | Chaque demande doit disposer d'un identifiant unique. |
 | F11-03 | Une demande doit être associée à sa machine, sa session et son appel d'outil. |
 | F11-04 | La demande doit être présentée dans l'interface locale de l'agent lorsqu'elle existe. |
@@ -1335,7 +1319,7 @@ La définition exacte d'un outil destructeur doit faire l'objet d'une politique 
 | F11-13 | Une tentative de décision tardive doit être rejetée sans modifier la décision effective. |
 | F11-14 | Le résultat de la décision doit être visible dans la conversation. |
 | F11-15 | Une demande devenue sans objet doit être annulée. |
-| F11-16 | Une durée d'expiration doit être configurable. |
+| F11-16 | L'échéance fixée par l'agent, s'il y en a une, doit être transmise aux clients. |
 | F11-17 | Une demande expirée ne doit plus pouvoir être acceptée. |
 | F11-18 | Une demande en attente doit être retrouvée après reconnexion si elle demeure valide. |
 | F11-19 | Une notification associée doit être retirée ou actualisée dès la résolution de la demande. |
@@ -1370,10 +1354,8 @@ sequenceDiagram
     participant D as Démon
     participant A as Android
 
-    Pi->>E: Demande d'appel d'outil
-    E->>E: Évaluation de la politique
+    Pi->>E: Demande d'approbation de l'agent
     E->>D: permission_request
-    E->>E: Affichage du dialogue local
     D->>A: Demande d'approbation
     A->>D: Décision utilisateur
     D->>E: permission_reply
@@ -1867,7 +1849,6 @@ Et les demandes d'approbation en attente sont affichées
 | F17-08 | Relais et points de rendez-vous utilisés. |
 | F17-09 | Durée et taille de conservation des journaux. |
 | F17-10 | Taille maximale des fichiers et périmètre de fichiers autorisé. |
-| F17-11 | Politique d'approbation ajoutée par l'adaptateur et délai d'expiration. |
 | F17-12 | Nom de la machine proposé à l'appairage. |
 
 ### Exigences complémentaires
@@ -2431,7 +2412,7 @@ Ce modèle décrit les informations manipulées, sans présumer du stockage.
 |---|---|
 | Identifiant | Unique sur la machine |
 | Session et appel d'outil | |
-| Origine | Mécanisme de l'agent ou politique de l'adaptateur |
+| Origine | Mécanisme de l'agent |
 | État | Voir 10.4 |
 | Décideur | Interface locale, appareil nommé, expiration, annulation |
 | Échéance | Si une expiration est configurée |
@@ -2536,6 +2517,7 @@ Le contrat local n'est accessible qu'au compte utilisateur qui exécute le démo
 | Message | Début, fragment, fin |
 | Outil | Appel demandé, progression, résultat |
 | Approbation | Demandée, résolue avec décision et origine |
+| Dialogue local | Ouvert ou fermé dans l'interface de l'agent, sans réponse possible à distance |
 | Fichier | Fichier offert par l'agent, fichier reçu par l'agent |
 | Journal | Lacune d'historique |
 
@@ -2672,7 +2654,7 @@ Les valeurs chiffrées sont des cibles proposées, à confirmer par la mesure.
 - Tous les appareils autorisés ont les mêmes droits dans le périmètre initial, voir RG-024.
 - Une révocation n'efface pas les données déjà copiées sur l'appareil révoqué.
 - Teskatl ne protège pas contre un agent ou un adaptateur malveillant qui s'exécute sous le compte de l'utilisateur.
-- Les approbations ajoutées par l'adaptateur complètent les protections de l'agent. Elles ne les remplacent pas.
+- Teskatl ne contrôle pas les commandes que l'agent exécute. Sans mécanisme de l'agent ou extension spécialisée, rien ne les arrête.
 
 ---
 
@@ -2785,10 +2767,10 @@ F-20 ne se livre pas en une fois. La phase 1 pose l'annonce de l'agent, les capa
 | DO-02 | Mode appliqué quand l'agent commence un tour entre la saisie et la réception | Demander à l'utilisateur, ou mettre à la suite | Mettre à la suite, qui ne perturbe pas le tour |
 | DO-03 | Pièces jointes dans la file d'envoi hors ligne | Les accepter avec une limite de taille, ou les refuser | Les accepter sous une limite |
 | DO-04 | Service de réveil | FCM, UnifiedPush, ou les deux | À décider en phase 9, après mesure |
-| DO-05 | Définition d'un outil destructeur | Liste par agent dans l'adaptateur, ou indication fournie par l'agent | Indication de l'agent quand elle existe, liste sinon |
+| DO-05 | Définition d'un outil destructeur | Liste par agent dans l'adaptateur, ou indication fournie par l'agent | Sans objet : Teskatl n'ajoute pas de demande d'approbation |
 | DO-06 | Droits par appareil | Droits identiques, ou appareil en lecture seule | Droits identiques pour la première version |
 | DO-07 | Durée et taille de conservation des journaux | Valeurs par défaut à fixer | Proposé en phase 2 : 30 jours et 32 Mio par session, sessions terminées effacées après 14 jours, réglables au démarrage du démon |
-| DO-08 | Délai d'expiration par défaut d'une approbation | Aucun délai, ou délai long | Aucun délai par défaut, réglable |
+| DO-08 | Délai d'expiration par défaut d'une approbation | Aucun délai, ou délai long | Sans objet : l'échéance est celle de l'agent |
 | DO-09 | Taille maximale d'un fichier | Valeur par défaut à fixer | À fixer après mesure sur relais |
 | DO-10 | Lecture de l'historique par l'adaptateur de Pi | À vérifier dans la documentation de Pi et par un essai | Levée : `getBranch()`, vérifié par un essai en phase 2 |
 | DO-11 | Durée autorisée du service en arrière-plan sur les versions récentes d'Android | À vérifier dans la documentation d'Android | Vérification en phase 0 |
@@ -2876,9 +2858,9 @@ L'adaptateur de Pi est une extension TypeScript chargée par Pi en mode interact
 | Instruction | `pi.sendUserMessage` |
 | Réorientation | `pi.sendUserMessage` avec `deliverAs: "steer"` |
 | Mise à la suite | `pi.sendUserMessage` avec `deliverAs: "followUp"` |
-| Demande d'approbation | Ajoutée par l'adaptateur dans le gestionnaire `tool_call`, par `ctx.ui.confirm` |
-| Fermeture du dialogue local après une décision distante | Signal d'abandon passé à `ctx.ui.confirm` |
-| Refus d'un appel | Résultat `{ block: true, terminate: true }` du gestionnaire `tool_call` |
+| Demande d'approbation | Aucune : Pi n'a pas de mécanisme d'approbation |
+| Appel bloqué par une autre extension | Événement `tool_execution_end` en erreur, avec la raison |
+| Dialogue ouvert dans le terminal | Événements `ui_prompt_start` et `ui_prompt_end` |
 | Interruption d'un tour | `ctx.abort()`, si le tour visé est le tour en cours |
 | Envoi d'un fichier par l'agent | Outil `send_to_phone` déclaré par `pi.registerTool` |
 | Image dans l'instruction | Contenu d'image en base64 dans le message |
@@ -2895,28 +2877,27 @@ L'adaptateur de Pi déclare les capacités du tableau de F-20 que la phase en co
 
 ### Approbations
 
-- La politique est lue dans l'environnement : `TESKATL_APPROVALS` vaut `never`, `destructive` (défaut) ou `always`. `TESKATL_DESTRUCTIVE_TOOLS` et `TESKATL_SAFE_TOOLS` ajustent la liste des outils destructeurs. `TESKATL_APPROVAL_TIMEOUT` fixe une échéance en secondes, sans échéance par défaut.
-- En politique `destructive`, un outil est destructeur sauf s'il est nommé sûr, s'il se dit en lecture seule ou non destructeur par ses annotations, ou s'il fait partie des outils sûrs par défaut : `read`, `grep`, `find`, `ls` et `send_to_phone`. Un outil inconnu, `bash` ou `edit` par exemple, demande une décision.
-- Une demande ouvre le dialogue local et part au démon en même temps. La première décision l'emporte. Une décision distante ferme le dialogue local par son signal d'abandon.
-- Un refus, une expiration ou une annulation bloquent l'appel et arrêtent l'agent après le lot d'outils en cours, pour rendre la main à la personne.
-- Sans interface locale (modes `rpc`, `json`, `print`), seul un client Teskatl, l'échéance ou l'interruption tranchent. Si le démon est injoignable au moment de la demande, personne ne peut décider et l'appel est refusé aussitôt.
+- L'adaptateur ne demande aucune approbation, n'écoute pas `tool_call` et ne bloque aucun appel. Ce contrôle revient à une extension spécialisée de Pi.
+- Un appel qu'une autre extension bloque finit en échec, avec la raison qu'elle donne.
+- Un dialogue ouvert par une autre extension est signalé aux clients (`local_prompt`). Il ne se tranche que dans le terminal.
+- Si une variable d'environnement de l'ancienne politique est encore posée, Pi affiche un avertissement au démarrage.
 
 ### Interruption
 
 - Une demande d'interruption vise un tour. L'adaptateur appelle `ctx.abort()` seulement si ce tour est toujours en cours. Sinon il répond `turn_ended`.
-- Les demandes d'approbation en attente du tour interrompu sont annulées.
+- L'interruption ne ferme pas forcément un dialogue ouvert par une autre extension. Le tour ne finit alors qu'à la fermeture de ce dialogue.
 
 ### Fichiers
 
 - Un fichier joint par un client est déposé, après vérification de sa taille et de son empreinte, dans `.teskatl/inbox/` du répertoire de travail. Ce répertoire reçoit un `.gitignore` qui l'exclut du dépôt. L'instruction cite le fichier par son chemin relatif. Une image est en plus passée en ligne si le modèle lit les images.
 - C'est l'adaptateur qui dépose le fichier, pas le démon : il connaît le répertoire de travail de Pi et reste dans le processus de l'utilisateur. Si l'instruction est refusée, les fichiers déjà déposés pour elle sont retirés.
 - L'outil `send_to_phone` prend un chemin et une note. L'adaptateur contrôle le chemin résolu, le type de fichier et la taille (`TESKATL_SEND_MAX_SIZE`, 64 Mio par défaut), puis le démon copie le fichier, le vérifie et l'annonce aux clients.
-- Le chemin doit rester dans le répertoire de travail. Avec `TESKATL_SEND_ANYWHERE=1`, un chemin qui en sort est accepté mais demande toujours une décision, sauf en politique `never`.
+- Le chemin doit rester dans le répertoire de travail. Avec `TESKATL_SEND_ANYWHERE=1`, un chemin qui en sort est accepté, sans rien demander.
 - Une offre en cours quand le démon redémarre est renvoyée à la reconnexion. Le démon rejoue alors le résultat qu'il a déjà donné, sans copier le fichier une seconde fois.
 
 ### Session et démon
 
-- Pi n'a pas de mécanisme d'approbation intégré. Toutes les demandes viennent de la politique de l'adaptateur, voir F-11.
+- Pi n'a pas de mécanisme d'approbation intégré. L'adaptateur ne déclare donc pas cette capacité, voir F-11.
 - Pi exige un mode de livraison pour toute instruction envoyée pendant un tour.
 - L'événement `agent_end` de Pi ne marque pas la fin d'un tour, car une relance ou une instruction en file peut suivre. L'adaptateur se fonde sur `agent_settled`.
 - Le rechargement de l'extension invalide son contexte. L'adaptateur se réenregistre auprès du démon sans créer de session nouvelle.

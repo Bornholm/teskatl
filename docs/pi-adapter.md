@@ -36,35 +36,26 @@ With the systemd service, two settings keep the extension from starting a daemon
 - `TESKATL_SPAWN=systemd` makes the extension run `systemctl --user start teskatl.service` instead of a detached daemon. The service listens on the default socket. If `TESKATL_SOCKET` points elsewhere, the extension logs a warning and starts a detached daemon anyway.
 - `TESKATL_NO_SPAWN=1` makes the extension start nothing and wait for the daemon.
 
-## Approvals
+## Checking what the agent runs
 
-Pi has no approval mechanism of its own, so the extension adds one. `TESKATL_APPROVALS` picks the policy:
+Teskatl does not check, block or delay tool calls. It carries messages and files, and shows what happens. Pi asks for no approval either, so without another extension the agent runs every command it wants.
 
-| Policy | Tool calls that wait for a decision |
-|---|---|
-| `never` | none |
-| `destructive` (default) | destructive calls, by the rule below |
-| `always` | all |
+If you want a check, install a Pi extension made for it. [pi-automode](https://www.npmjs.com/package/@czottmann/pi-automode) is one example: it blocks calls by rules and with a classifier model, and asks you about the ones its `permissions.ask` rules match.
 
-A tool is destructive unless one of these says otherwise, checked in order:
+On the phone and in `teskatl attach`:
 
-1. It is listed in `TESKATL_SAFE_TOOLS`: not destructive.
-2. It is listed in `TESKATL_DESTRUCTIVE_TOOLS`: destructive.
-3. It carries MCP-style annotations: not destructive if it declares `readOnlyHint` or `destructiveHint: false`, destructive otherwise.
-4. It is one of `read`, `grep`, `find`, `ls` or `send_to_phone`: not destructive.
-5. Anything else is destructive. That includes `bash`, `edit`, `write` and tools from other extensions.
+- A call that such an extension blocks shows as failed, with the reason the extension gave.
+- While a dialog is open in Pi's terminal, the session says that it waits for an answer there, with the dialog's title. You have to answer at the terminal. Pi 1.10 announces these dialogs to extensions but has no API to answer one that belongs to another extension.
+- Interrupting the turn from the phone may leave the dialog open. If the other extension did not tie its dialog to Pi's abort signal, the turn only ends once someone closes the dialog.
+- Pi merges overlapping dialogs into one, so you see the title of the first. It also reports custom screens, such as a progress display, which may not need an answer.
 
-When a call needs a decision, the extension opens Pi's confirmation dialog in the terminal and sends the request to the daemon at the same time. The first answer wins, from the keyboard or from a client, and the other side is updated. A denial, an expiry or a cancellation blocks the call and stops the agent after the current batch of tools, so you get control back.
-
-`TESKATL_APPROVAL_TIMEOUT` sets a deadline in seconds. There is none by default.
-
-Without a terminal UI (Pi's `rpc`, `json` or `print` modes) no dialog opens, and only a client, the deadline or an interrupt can settle the request. If the daemon is unreachable when the request comes, nobody can decide, and the call is denied at once.
+Earlier versions asked for approvals themselves. `TESKATL_APPROVALS`, `TESKATL_APPROVAL_TIMEOUT`, `TESKATL_SAFE_TOOLS` and `TESKATL_DESTRUCTIVE_TOOLS` no longer do anything. If one is still set, Pi shows a warning at startup.
 
 ## Files
 
 A file sent by a client to the agent first lands in the daemon, which stores and checks it. The extension then copies it into `.teskatl/inbox/` in the working directory and checks the copy. The instruction cites the file by its relative path. Images are also passed inline when the model reads images. The extension writes a `.gitignore` in `.teskatl` so the inbox stays out of the repository.
 
-In the other direction, the extension registers a `send_to_phone` tool. It takes a path and a caption. The extension checks the path (resolved, regular file, size), and the daemon copies, checks and announces it to the session's clients. Paths outside the working directory are refused unless `TESKATL_SEND_ANYWHERE=1`; such a send then always asks for a decision, except under `TESKATL_APPROVALS=never`. `send_to_phone` counts as safe by default because its recipients are the devices you paired yourself and the path stays in a directory the agent already reads.
+In the other direction, the extension registers a `send_to_phone` tool. It takes a path and a caption. The extension checks the path (resolved, regular file, size), and the daemon copies, checks and announces it to the session's clients. It refuses paths outside the working directory. `TESKATL_SEND_ANYWHERE=1` lifts that limit: the agent can then send any file you can read to your clients, and nothing asks you first.
 
 `teskatl send <session> <file>` offers a file from the command line, and `--to-agent` gives one to the agent.
 
@@ -79,11 +70,7 @@ In the other direction, the extension registers a `send_to_phone` tool. It takes
 | `TESKATL_DISABLE=1` | disable the extension |
 | `TESKATL_HEADLESS=1` | also follow a Pi that has no terminal (`rpc`, `json` and `print` modes) |
 | `TESKATL_PI_LOG` | extension log file |
-| `TESKATL_APPROVALS` | `never`, `destructive` (default) or `always` |
-| `TESKATL_APPROVAL_TIMEOUT` | approval deadline, in seconds (default: none) |
-| `TESKATL_DESTRUCTIVE_TOOLS` | comma-separated tools that always need a decision |
-| `TESKATL_SAFE_TOOLS` | comma-separated tools that never need one under `destructive` |
 | `TESKATL_SEND_MAX_SIZE` | largest file `send_to_phone` accepts, in bytes (default 64 MiB) |
-| `TESKATL_SEND_ANYWHERE=1` | let `send_to_phone` read outside the working directory |
+| `TESKATL_SEND_ANYWHERE=1` | let `send_to_phone` read outside the working directory, without asking |
 
 The header of `adapters/pi/index.ts` is the reference for this list.
