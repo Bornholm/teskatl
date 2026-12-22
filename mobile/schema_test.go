@@ -1,0 +1,161 @@
+package mobile
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/bornholm/teskatl/proto"
+)
+
+// Les fichiers de testdata/ figent le schéma JSON de la façade
+// (SCHEMA.md) : chaque valeur s'encode exactement comme son fichier, et
+// chaque fichier se relit en la même valeur. go test -run TestSchema
+// -update les réécrit après un changement voulu, à reporter dans
+// SCHEMA.md (et dans SchemaVersion s'il est incompatible).
+
+var update = flag.Bool("update", false, "réécrire les fichiers de référence du schéma")
+
+var (
+	t0 = time.Date(2026, 12, 21, 9, 30, 0, 0, time.UTC)
+	t1 = t0.Add(90 * time.Second)
+)
+
+const (
+	machineID = "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u"
+	sessionID = "s-7f3a"
+)
+
+func intp(n int) *int { return &n }
+
+func sampleMachine() machineView {
+	return machineView{
+		ID: machineID, Name: "Bureau", ProposedName: "poste",
+		Addrs:      []string{"/ip4/192.168.1.19/udp/4001/quic-v1/p2p/" + machineID},
+		Relays:     []string{"/dns4/relay.example.org/tcp/4001/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"},
+		Rendezvous: []string{},
+		PairedAt:   t0, LastSeen: &t1, LastSync: &t1,
+		Link:          linkView{State: LinkRelayed, Since: t1},
+		KnownSessions: 2, ActiveSessions: 1, PendingApprovals: 1,
+	}
+}
+
+func sampleApproval() proto.Approval {
+	return proto.Approval{
+		ID: "ap-1", TurnID: "t-3", Source: proto.ApprovalSourcePolicy,
+		ToolCall: &proto.ToolCall{ID: "call-1", Name: "bash", Arguments: json.RawMessage(`{"command":"rm -rf build"}`), Status: proto.ToolPending},
+		Deadline: &t1,
+	}
+}
+
+func sampleSession() sessionView {
+	return sessionView{MachineID: machineID, SessionInfo: proto.SessionInfo{
+		ID: sessionID, Agent: proto.Agent{Name: "test-agent", Version: "1.2.0"},
+		Capabilities: []string{proto.CapStreaming, proto.CapSteer, proto.CapFollowUp, proto.CapCancel, proto.CapApprovals},
+		Cwd:          "/home/dev/projet", AgentSessionID: "a-19", Model: "modele-x", Title: "Refonte",
+		State: proto.StateAwaitingApproval, TurnID: "t-3",
+		StartedAt: t0, LastActivity: t1, FirstSeq: 1, LastSeq: 42,
+		Approvals: []proto.Approval{sampleApproval()},
+		Extra:     proto.Extra{"test-agent": json.RawMessage(`{"thinking":"high"}`)},
+	}}
+}
+
+func sampleEvents() []eventView {
+	return []eventView{
+		{MachineID: machineID, SessionID: sessionID, Seq: 41, Time: t0, Event: proto.Event{
+			Kind: proto.EventMessageStarted, TurnID: "t-3", MessageID: "m-5", Role: proto.RoleUser,
+			Content: proto.TextContent("Lance les tests"), Key: "m-5",
+			Origin: &proto.Origin{Kind: proto.OriginClient, Client: "Pixel", CommandID: "m-0f1e"},
+		}},
+		{MachineID: machineID, SessionID: sessionID, Seq: 42, Time: t1, Event: proto.Event{
+			Kind: proto.EventApprovalRequested, TurnID: "t-3", Key: "ap-1", Approval: func() *proto.Approval { a := sampleApproval(); return &a }(),
+		}},
+	}
+}
+
+func sampleGap() eventView {
+	return eventView{MachineID: machineID, SessionID: sessionID, Seq: 9, Time: t1,
+		Event: proto.Event{Kind: proto.EventHistoryGap, Missing: 6}, Gap: &gapView{FromSeq: 4, ToSeq: 9}}
+}
+
+func sampleCommand(state string, f *failure) commandView {
+	return commandView{
+		ID: "m-0f1e", MachineID: machineID, SessionID: sessionID, Text: "Lance les tests\net corrige",
+		Delivery: proto.DeliveryFollowUp, State: state, Failure: f, Undeliverable: f != nil && f.Code == proto.CodeSessionEnded,
+		Attempts: 1, CreatedAt: t0, UpdatedAt: t1, Order: 7,
+	}
+}
+
+func TestSchema(t *testing.T) {
+	m := sampleMachine()
+	res := &proto.Resolution{Outcome: proto.OutcomeAccepted, DecidedBy: proto.Decider{Kind: proto.DeciderClient, Client: "Pixel", CommandID: "m-77"}}
+	cases := map[string]any{
+		"machines":            []machineView{m},
+		"sessions":            []sessionView{sampleSession()},
+		"event_message":       sampleEvents()[0],
+		"event_gap":           sampleGap(),
+		"history_page":        historyPage{Events: sampleEvents(), More: true},
+		"command_queued":      sampleCommand(CommandQueued, nil),
+		"command_rejected":    sampleCommand(CommandRejected, &failure{Code: proto.CodeSessionEnded, Message: "session terminée"}),
+		"pair_succeeded":      pairResult{Outcome: PairSucceeded, Machine: &m},
+		"pair_attempt_failed": pairResult{Outcome: PairAttemptFailed, Code: "4-lune-zebre-ocre", Remaining: intp(2)},
+		"pair_failed":         pairResult{Outcome: PairFailed, Failure: &failure{Code: CodeMachineNotFound, Message: "aucune machine trouvée"}},
+		"approval_applied":    approvalResult{Outcome: ApprovalApplied, Resolution: res},
+		"approval_rejected":   approvalResult{Outcome: ApprovalRejected, Resolution: &proto.Resolution{Outcome: proto.OutcomeDenied, DecidedBy: proto.Decider{Kind: proto.DeciderLocalUI}}},
+		"interrupt_refused":   interruptResult{Outcome: InterruptRefused, Failure: &failure{Code: proto.CodeTurnEnded}},
+		"interrupt_requested": interruptResult{Outcome: InterruptRequested},
+		"pending_approvals":   []pendingApproval{{MachineID: machineID, SessionID: sessionID, Cwd: "/home/dev/projet", Approval: sampleApproval()}},
+		"storage":             storageView{HistoryBytes: 182044, Events: 950, DatabaseBytes: 524288},
+		"status":              statusView{SchemaVersion: SchemaVersion, Version: Version, DeviceID: "12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB", DeviceName: "Pixel", NetworkAvailable: true, Foreground: true, Machines: 1},
+		"failure":             failure{Code: CodeMachineUnreachable, Message: "lien non établi"},
+		"options":             options{Rendezvous: []string{"/dns4/rdv.example.org/tcp/4001/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"}, MDNS: func() *bool { b := true; return &b }(), SessionPollMillis: 5000, AppVersion: "0.1.0", LogLevel: "info"},
+		"command_deleted":     func() commandView { c := sampleCommand(CommandQueued, nil); c.Deleted = true; return c }(),
+	}
+	for name, v := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := json.MarshalIndent(v, "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, '\n')
+			path := filepath.Join("testdata", name+".json")
+			if *update {
+				if err := os.WriteFile(path, got, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("%s a changé :\n%s", path, got)
+			}
+			// Le fichier se relit en la même valeur.
+			back := reflect.New(reflect.TypeOf(v))
+			if err := json.Unmarshal(want, back.Interface()); err != nil {
+				t.Fatal(err)
+			}
+			again, _ := json.MarshalIndent(back.Elem().Interface(), "", "  ")
+			if !bytes.Equal(append(again, '\n'), want) {
+				t.Fatalf("%s ne se relit pas à l'identique :\n%s", path, again)
+			}
+		})
+	}
+}
+
+// Les codes d'erreur traversent le pont en tête du message.
+func TestCodedErrors(t *testing.T) {
+	err := errorf(CodeMachineUnreachable, "lien non établi")
+	if err.Error() != "[machine_unreachable] lien non établi" || CodeOf(err.Error()) != CodeMachineUnreachable {
+		t.Fatalf("%q", err.Error())
+	}
+	if CodeOf("sans code") != "" || CodeOf("[ouvert") != "" {
+		t.Fatal("code inventé")
+	}
+}

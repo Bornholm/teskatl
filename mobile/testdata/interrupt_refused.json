@@ -1,0 +1,6 @@
+{
+  "outcome": "refused",
+  "failure": {
+    "code": "turn_ended"
+  }
+}

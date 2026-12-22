@@ -1,0 +1,9 @@
+{
+  "rendezvous": [
+    "/dns4/rdv.example.org/tcp/4001/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"
+  ],
+  "mdns": true,
+  "session_poll_ms": 5000,
+  "app_version": "0.1.0",
+  "log_level": "info"
+}
