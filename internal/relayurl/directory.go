@@ -42,7 +42,8 @@ type Entry struct {
 }
 
 // Directory résout des sites et garde la dernière bonne réponse de chacun,
-// sur disque pour les sites retenus par Keep.
+// sur disque pour les sites retenus par Keep. Les autres ne restent qu'en
+// mémoire, les maxUnkept derniers.
 type Directory struct {
 	path     string
 	resolver *Resolver
@@ -178,8 +179,27 @@ func (d *Directory) Refresh(ctx context.Context, site string) (Entry, error) {
 	d.entries[site] = e
 	if slices.Contains(d.kept, site) {
 		_ = d.saveLocked() // au pire, résolu de nouveau au démarrage
+	} else {
+		d.evictLocked()
 	}
 	return e, err
+}
+
+// maxUnkept borne les sites résolus sans être retenus par Keep.
+const maxUnkept = 8
+
+// evictLocked oublie les plus anciens essais au-delà de maxUnkept.
+func (d *Directory) evictLocked() {
+	var unkept []Entry
+	for u, e := range d.entries {
+		if !slices.Contains(d.kept, u) {
+			unkept = append(unkept, e)
+		}
+	}
+	slices.SortFunc(unkept, func(a, b Entry) int { return b.CheckedAt.Compare(a.CheckedAt) })
+	for _, e := range unkept[min(len(unkept), maxUnkept):] {
+		delete(d.entries, e.URL)
+	}
 }
 
 // retire ajoute aux adresses retirées celles de before absentes de after,

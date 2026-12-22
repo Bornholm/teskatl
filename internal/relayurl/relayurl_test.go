@@ -363,6 +363,28 @@ func TestUnresolvedEntryOnDisk(t *testing.T) {
 	}
 }
 
+// Les sites essayés sans être retenus ne s'accumulent pas.
+func TestUnkeptEntriesAreBounded(t *testing.T) {
+	s := newSite(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, doc(addrA)) })
+	d := NewDirectory("", s.resolver())
+	d.Keep(s.URL)
+	d.Refresh(t.Context(), s.URL)
+	for i := range 3 * maxUnkept {
+		if e, err := d.Refresh(t.Context(), fmt.Sprintf("%s/%d", s.URL, i)); err != nil || len(e.Relays) != 1 {
+			t.Fatal(err)
+		}
+	}
+	if n := len(d.entries); n != maxUnkept+1 {
+		t.Fatalf("%d entrées", n)
+	}
+	if e := d.Get(s.URL); e.FetchedAt.IsZero() {
+		t.Fatal("site retenu oublié")
+	}
+	if e := d.Get(fmt.Sprintf("%s/%d", s.URL, 3*maxUnkept-1)); e.FetchedAt.IsZero() {
+		t.Fatal("dernier site essayé oublié")
+	}
+}
+
 func TestReadFileDamaged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relays.json")
 	for _, b := range []string{"", "{", `[{"url":"http://a.example","relays":["x"]},{"url":"https://a.example","relays":["x"]}]`} {
