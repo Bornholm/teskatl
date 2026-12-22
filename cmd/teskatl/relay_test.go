@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -191,6 +192,44 @@ func TestRelayRefusesABrokenFile(t *testing.T) {
 		if b, _ := os.ReadFile(c.config); string(b) != body {
 			t.Fatalf("fichier modifié : %s", b)
 		}
+	}
+}
+
+func TestRelayConcurrentAdds(t *testing.T) {
+	c := newRelayCLI(t)
+	const n = 12
+	var cmds []*exec.Cmd
+	for i := range n {
+		cmd := c.command("relay", "add", fmt.Sprintf("/dns4/r%d.example.org/tcp/4002/p2p/%s", i, peerA))
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		cmds = append(cmds, cmd)
+	}
+	for _, cmd := range cmds {
+		if err := cmd.Wait(); err != nil {
+			t.Error(err)
+		}
+	}
+	if relays, rendezvous := c.lists(t); len(relays) != n || len(rendezvous) != n {
+		t.Fatalf("ajouts perdus : %d relais, %d rendez-vous sur %d", len(relays), len(rendezvous), n)
+	}
+}
+
+func TestBrokenConfigSymlink(t *testing.T) {
+	c := newRelayCLI(t)
+	target := filepath.Join(c.dir, "absent", "config.json")
+	if err := os.Symlink(target, c.config); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"relay", "add", addrA}, {"init", "--yes", "--relay", addrA}} {
+		contains(t, c.run(t, exitFailure, args...), "lien symbolique cassé", c.config, target)
+	}
+	if dest, _ := os.Readlink(c.config); dest != target {
+		t.Fatalf("lien remplacé : %q", dest)
+	}
+	if fileExists(filepath.Dir(target)) {
+		t.Fatal("répertoire visé créé")
 	}
 }
 

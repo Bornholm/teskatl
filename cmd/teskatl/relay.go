@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -110,6 +109,11 @@ func relayChange(name, argsUsage string, args []string, change changeFunc) int {
 		return exitUsage
 	}
 	path := configPath()
+	unlock, err := lockConfig(path)
+	if err != nil {
+		return fail(fmt.Errorf("%w ; rien n'a été écrit", err))
+	}
+	defer unlock()
 	// Un fichier que le démon refuse n'est pas complété : la commande
 	// annoncerait un succès, et le démon ne redémarrerait pas.
 	cfg, err := loadConfig(path, false)
@@ -142,6 +146,7 @@ func relayChange(name, argsUsage string, args []string, change changeFunc) int {
 			return fail(err)
 		}
 	}
+	unlock() // le démon interrogé ensuite peut tarder
 	for _, m := range messages {
 		fmt.Println(m)
 	}
@@ -524,13 +529,4 @@ func printRelayListing(w io.Writer, l relayListing) {
 		fmt.Fprintln(w, "\nLa configuration écrite n'est pas encore appliquée.")
 		printApply(w)
 	}
-}
-
-// configFileTarget suit un lien symbolique : le renommage remplace le
-// fichier visé, pas le lien.
-func configFileTarget(path string) string {
-	if p, err := filepath.EvalSymlinks(path); err == nil {
-		return p
-	}
-	return path
 }

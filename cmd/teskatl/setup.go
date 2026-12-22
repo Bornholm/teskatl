@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -44,11 +45,19 @@ func runInit(args []string) int {
 	if path == "" {
 		path = defaultConfigPath(*statePath)
 	}
+	ask := !*yes && isTerminal(os.Stdin)
+	if !ask {
+		unlock, err := lockConfig(path)
+		if err != nil {
+			return fail(err)
+		}
+		defer unlock()
+	}
 	cfg, err := loadConfig(path, false)
 	if err != nil {
 		return fail(err)
 	}
-	ask := !*yes && isTerminal(os.Stdin)
+	read := cfg
 	in := bufio.NewReader(os.Stdin)
 	host, _ := os.Hostname()
 
@@ -97,6 +106,18 @@ func runInit(args []string) int {
 	for _, l := range lists {
 		for _, a := range l.addrs {
 			warnUnreachable(l.what, a)
+		}
+	}
+	if ask {
+		// Pas de verrou pendant les questions : on vérifie que le fichier
+		// n'a pas changé entre-temps.
+		unlock, err := lockConfig(path)
+		if err != nil {
+			return fail(err)
+		}
+		defer unlock()
+		if now, err := loadConfig(path, false); err != nil || !reflect.DeepEqual(now, read) {
+			return fail(fmt.Errorf("%s a changé pendant les questions ; relancer teskatl init, rien n'a été écrit", path))
 		}
 	}
 	if err := writeJSONFile(path, cfg); err != nil {
@@ -161,7 +182,10 @@ func listOrNone(l []string) string {
 // ne lit jamais un fichier à moitié écrit. Un nouveau fichier n'est lisible
 // que de l'utilisateur ; un fichier existant garde ses droits.
 func writeJSONFile(path string, v any) error {
-	path = configFileTarget(path)
+	path, err := configFileTarget(path)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
