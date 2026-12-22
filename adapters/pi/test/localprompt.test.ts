@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { localPrompt } from "../src/localprompt.ts";
+import { localPrompt, PromptSpan } from "../src/localprompt.ts";
 import { obsoleteWarning } from "../src/obsolete.ts";
 
 describe("dialogues du terminal", () => {
@@ -12,6 +12,37 @@ describe("dialogues du terminal", () => {
 
 	it("borne le titre", () => {
 		assert.equal(localPrompt("confirm", "x".repeat(5000)).title?.length, 201);
+	});
+});
+
+describe("période d'attente", () => {
+	const a = localPrompt("confirm", "A");
+	const b = localPrompt("select", "B");
+
+	it("s'ouvre et se ferme", () => {
+		const s = new PromptSpan();
+		assert.equal(s.end(), false);
+		assert.equal(s.start(a), true);
+		assert.equal(s.current, a);
+		assert.equal(s.end(), true);
+		assert.equal(s.current, undefined);
+	});
+
+	it("garde le second dialogue quand la première fermeture arrive en retard", () => {
+		const s = new PromptSpan();
+		s.start(a);
+		s.start(b);
+		assert.equal(s.end(), false);
+		assert.equal(s.current, b);
+		assert.equal(s.end(), true);
+	});
+
+	it("compte une ouverture qu'il ne signale pas", () => {
+		const s = new PromptSpan();
+		assert.equal(s.start(undefined), false);
+		s.start(b);
+		assert.equal(s.end(), false);
+		assert.equal(s.end(), true);
 	});
 });
 

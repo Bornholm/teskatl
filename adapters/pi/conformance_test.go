@@ -28,6 +28,10 @@ func TestPiConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dialog, err := filepath.Abs("test/testdata/dialog-extension.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Les sessions de Pi vivent dans un répertoire temporaire : la relance
 	// reprend la conversation par --continue, sans toucher ~/.pi.
 	sessions := t.TempDir()
@@ -35,7 +39,7 @@ func TestPiConformance(t *testing.T) {
 		return func(t testing.TB, socket string) func() {
 			work := t.TempDir()
 			cmd := exec.Command("script", "-q", "-f", "-c",
-				"stty cols 120 rows 40; exec pi -ne -nc --tools bash,read,send_to_phone --session-dir "+sessions+" "+extra+" -e "+ext, filepath.Join(work, "tui.log"))
+				"stty cols 120 rows 40; exec pi -ne -nc --tools bash,read,send_to_phone --session-dir "+sessions+" "+extra+" -e "+ext+" -e "+dialog, filepath.Join(work, "tui.log"))
 			cmd.Dir = sessions
 			cmd.Env = append(os.Environ(), "TESKATL_SOCKET="+socket, "TESKATL_NO_SPAWN=1",
 				"TESKATL_PI_LOG="+filepath.Join(work, "extension.log"))
@@ -71,6 +75,7 @@ func TestPiConformance(t *testing.T) {
 		Timeout:      90 * time.Second,
 		Prompt:       "Réponds seulement : bonjour",
 		Relaunch:     start("--continue"),
+		LocalPrompt:  "Réponds seulement : bonjour (dialogue-de-test)",
 		CancelPrompt: "Écris les nombres de 1 à 400 en toutes lettres, un par ligne, sans rien d'autre.",
 		ReadPrompt:   "Lis le fichier joint avec l'outil read, puis recopie exactement son contenu, sans rien d'autre.",
 		OfferPrompt:  "Envoie-moi le fichier %s avec l'outil send_to_phone, puis réponds seulement : envoyé.",

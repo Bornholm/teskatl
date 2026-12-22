@@ -51,7 +51,7 @@ import { VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-wor
 import { DeltaCoalescer } from "./src/coalesce.ts";
 import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "./src/connection.ts";
 import { DEFAULT_MAX_OFFER, FileError, placeInInbox } from "./src/files.ts";
-import { localPrompt } from "./src/localprompt.ts";
+import { localPrompt, PromptSpan } from "./src/localprompt.ts";
 import { obsoleteWarning } from "./src/obsolete.ts";
 import { noteEvents, NoteTracker, type ExtensionNote } from "./src/notes.ts";
 import { OfferManager, offeredText } from "./src/offers.ts";
@@ -59,7 +59,7 @@ import { PromptHandler } from "./src/prompts.ts";
 import { followed } from "./src/modes.ts";
 import { ASK_TOOL, Channels, QuestionManager } from "./src/questions.ts";
 import { parseTasks, tasksOf, TODO_TOOL } from "./src/tasks.ts";
-import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type LocalPrompt, type TaskList } from "./src/protocol.ts";
+import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type TaskList } from "./src/protocol.ts";
 import { EXTRA_KEY, Translator, historyEvents, toContent, type PiEntry, type PiMessage, type PiStreamEvent, type PiToolEvent } from "./src/translate.ts";
 
 const AGENT_NAME = "pi";
@@ -126,7 +126,7 @@ class Runtime {
 	private noteN = 0;
 	private readonly notes = new NoteTracker();
 	/** Dialogue ouvert dans le terminal. */
-	private prompted: LocalPrompt | undefined;
+	private readonly prompted = new PromptSpan();
 	private readonly link: DaemonLink;
 	private readonly deltas: DeltaCoalescer;
 	private readonly pi: ExtensionAPI;
@@ -319,12 +319,17 @@ class Runtime {
 		for (const ev of events) this.deltas.push(ev);
 	}
 
-	/** Un dialogue du terminal s'ouvre, ou se ferme (undefined). */
-	setLocalPrompt(prompt: LocalPrompt | undefined): void {
-		if (!prompt && !this.prompted) return;
-		this.prompted = prompt;
-		const turn_id = this.translator.currentTurn;
-		this.emit([prompt ? { kind: "local_prompt_opened", turn_id, local_prompt: prompt } : { kind: "local_prompt_closed", turn_id }]);
+	/** Un dialogue du terminal s'ouvre. */
+	promptStart(kind: string, title?: string): void {
+		// L'écran qui montre des questions est déjà signalé par elles.
+		const shown = kind === "custom" && this.questions.pending.length > 0;
+		if (this.prompted.start(shown ? undefined : localPrompt(kind, title))) {
+			this.emit([{ kind: "local_prompt_opened", turn_id: this.translator.currentTurn, local_prompt: this.prompted.current }]);
+		}
+	}
+
+	promptEnd(): void {
+		if (this.prompted.end()) this.emit([{ kind: "local_prompt_closed", turn_id: this.translator.currentTurn }]);
 	}
 
 	/** Interrompt le tour visé s'il est en cours (F09-07, F09-11). */
@@ -388,7 +393,7 @@ class Runtime {
 			model: this.model(),
 			title: this.pi.getSessionName() || undefined,
 			link: this.startLink,
-			local_prompt: this.prompted,
+			local_prompt: this.prompted.current,
 			questions: this.questions.pending,
 			tasks: this.tasks,
 			extra: { [EXTRA_KEY]: { session_file: sm.getSessionFile() ?? null, mode: this.ctx.mode } },
@@ -575,14 +580,8 @@ export default function teskatl(pi: ExtensionAPI): void {
 			rt.toolDetails(e.toolName, e.toolCallId, e.result);
 		}),
 	);
-	pi.on("ui_prompt_start", (e, ctx) =>
-		run("ui_prompt_start", ctx, (rt) => {
-			// L'écran qui montre des questions est déjà signalé par elles.
-			if (e.kind === "custom" && rt.questions.pending.length > 0) return;
-			rt.setLocalPrompt(localPrompt(e.kind, e.title));
-		}),
-	);
-	pi.on("ui_prompt_end", (_e, ctx) => run("ui_prompt_end", ctx, (rt) => rt.setLocalPrompt(undefined)));
+	pi.on("ui_prompt_start", (e, ctx) => run("ui_prompt_start", ctx, (rt) => rt.promptStart(e.kind, e.title)));
+	pi.on("ui_prompt_end", (_e, ctx) => run("ui_prompt_end", ctx, (rt) => rt.promptEnd()));
 	pi.on("input", (e, ctx) => run("input", ctx, (rt) => rt.prompts.onInput(e.text, e.source)));
 	pi.on("model_select", (e, ctx) =>
 		run("model_select", ctx, (rt) => rt.emit([{ kind: "session_updated", model: `${e.model.provider}/${e.model.id}` }])),

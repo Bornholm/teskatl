@@ -2,8 +2,15 @@
 //
 // L'agent prévient de l'ouverture et de la fermeture d'une période
 // d'attente, sans dire quelle extension l'a ouverte, et fond les dialogues
-// imbriqués ou simultanés dans la première. L'adaptateur le signale aux
-// clients ; il n'ouvre lui-même aucun dialogue et ne répond à aucun.
+// imbriqués ou simultanés dans la première : une ouverture et une fermeture
+// par période (withUIPrompt, dans le lanceur d'extensions de Pi 1.10).
+// L'adaptateur le signale aux clients ; il n'ouvre lui-même aucun dialogue
+// et ne répond à aucun.
+//
+// Pi remet chaque événement aux extensions l'une après l'autre. Une autre
+// extension qui tarde sur une fermeture peut donc la faire arriver après
+// l'ouverture suivante : les ouvertures sont comptées, et seule la dernière
+// fermeture ferme.
 //
 // Ce module ne dépend pas de Pi à l'exécution : il est testé seul.
 
@@ -32,4 +39,30 @@ function cleanTitle(title: string | undefined): string {
 		.trim();
 	const chars = [...line];
 	return chars.length > MAX_TITLE ? `${chars.slice(0, MAX_TITLE).join("")}…` : line;
+}
+
+/** Suit la période d'attente en cours. */
+export class PromptSpan {
+	private depth = 0;
+	/** Dialogue signalé. */
+	current: LocalPrompt | undefined;
+
+	/**
+	 * Une ouverture. prompt absent : elle est comptée sans être signalée.
+	 * Rend vrai si le dialogue signalé a changé.
+	 */
+	start(prompt: LocalPrompt | undefined): boolean {
+		this.depth++;
+		if (!prompt) return false;
+		this.current = prompt;
+		return true;
+	}
+
+	/** Une fermeture. Rend vrai si le dialogue signalé est fermé. */
+	end(): boolean {
+		this.depth = Math.max(0, this.depth - 1);
+		if (this.depth > 0 || !this.current) return false;
+		this.current = undefined;
+		return true;
+	}
 }

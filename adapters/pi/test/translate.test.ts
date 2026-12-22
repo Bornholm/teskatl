@@ -188,32 +188,12 @@ describe("Translator", () => {
 	});
 });
 
-describe("Translator, appels soumis à approbation", () => {
-	it("annonce l'appel en attente, puis en cours", async () => {
+describe("Translator, appel bloqué par une extension", () => {
+	it("finit en échec avec la raison", () => {
 		const tr = new Translator();
-		const start = tr.toolStart({ toolCallId: "c1", toolName: "bash", args: { command: "ls" } }, true);
-		assert.equal(start.at(-1)?.tool_call?.status, "pending");
-		assert.deepEqual(tr.toolApproved("c1").map((e) => e.tool_call?.status), ["in_progress"]);
-		assert.equal(tr.toolEnd({ toolCallId: "c1", result: "ok" })[0].tool_call?.status, "completed");
-		assert.deepEqual(tr.toolApproved("c1"), []);
-	});
-
-	it("termine un appel refusé à l'état refused dès le blocage, une seule fois", async () => {
-		const tr = new Translator();
-		tr.toolStart({ toolCallId: "c2", toolName: "write" }, true);
-		const end = tr.toolRefused("c2", "Appel refusé");
-		assert.equal(end.length, 1);
-		assert.equal(end[0].kind, "tool_call_ended");
-		assert.equal(end[0].tool_call?.status, "refused");
-		assert.equal(end[0].tool_call?.output, "Appel refusé");
-		// La fin que Pi émet ensuite pour l'appel bloqué ne produit rien.
-		assert.deepEqual(tr.toolEnd({ toolCallId: "c2", isError: true, result: { content: [{ type: "text", text: "Appel refusé" }] } }), []);
-		assert.deepEqual(tr.toolRefused("c2", "encore"), []);
-	});
-
-	it("termine à l'état refused un appel abandonné avant la décision", async () => {
-		const tr = new Translator();
-		tr.toolStart({ toolCallId: "c3", toolName: "write" }, true);
-		assert.equal(tr.toolEnd({ toolCallId: "c3", isError: true, result: "aborted" })[0].tool_call?.status, "refused");
+		assert.equal(tr.toolStart({ toolCallId: "c1", toolName: "bash", args: { command: "ls" } }).at(-1)?.tool_call?.status, "in_progress");
+		const [end] = tr.toolEnd({ toolCallId: "c1", isError: true, result: { content: [{ type: "text", text: "interdit" }] } });
+		assert.equal(end.tool_call?.status, "failed");
+		assert.equal(end.tool_call?.output, "interdit");
 	});
 });
