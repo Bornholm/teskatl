@@ -27,10 +27,20 @@ mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# pack <répertoire> : $work/<répertoire> vers $out/<répertoire>.tar.gz.
+# Les options qui rendent l'archive reproductible (--sort, --mtime) sont
+# propres à GNU tar.
+if ! tar --version 2>/dev/null | grep -q 'GNU tar'; then
+	echo "scripts/dist.sh : GNU tar requis (sous macOS : brew install gnu-tar, puis gtar dans le PATH sous le nom tar)" >&2
+	exit 1
+fi
+
+# pack <répertoire> : $work/<répertoire> vers $out/<répertoire>.tar.gz. Pas
+# de tube : sans pipefail, un échec de tar passerait inaperçu.
 pack() {
 	tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner \
-		-C "$work" -cf - "$1" | gzip -9n >"$out/$1.tar.gz"
+		-C "$work" -cf "$work/$1.tar" "$1"
+	gzip -9n "$work/$1.tar"
+	mv "$work/$1.tar.gz" "$out/$1.tar.gz"
 	echo "$out/$1.tar.gz"
 }
 
