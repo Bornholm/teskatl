@@ -147,7 +147,7 @@ fun SettingsScreen(
     onMachine: (String) -> Unit,
     onQueue: () -> Unit,
     onPurge: () -> Unit,
-    onRelays: () -> Unit = {},
+    onRelays: () -> Unit,
     initialDialog: String? = null,
     features: Features = Features(),
     background: BackgroundInfo? = null,

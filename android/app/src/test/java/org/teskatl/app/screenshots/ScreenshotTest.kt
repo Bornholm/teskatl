@@ -678,12 +678,12 @@ class ScreenshotTest {
 
     @Test
     fun settingsPurge() = capture(rule, "settings_purge_dialog") {
-        SettingsScreen(settingsState(), DeviceIdentity("tk-7f3a91d2c21e", "0.1.0"), {}, {}, {}, {}, {}, initialDialog = "purge")
+        SettingsScreen(settingsState(), DeviceIdentity("tk-7f3a91d2c21e", "0.1.0"), {}, {}, {}, {}, {}, {}, initialDialog = "purge")
     }
 
     @Test
     fun settingsLimit() = capture(rule, "settings_limit_dialog") {
-        SettingsScreen(settingsState(), DeviceIdentity("tk-7f3a91d2c21e", "0.1.0"), {}, {}, {}, {}, {}, initialDialog = "limit")
+        SettingsScreen(settingsState(), DeviceIdentity("tk-7f3a91d2c21e", "0.1.0"), {}, {}, {}, {}, {}, {}, initialDialog = "limit")
     }
 
     @Test
@@ -707,7 +707,7 @@ class ScreenshotTest {
     @Test
     @Config(qualifiers = "fr-w390dp-h1800dp-xxhdpi")
     fun settingsCore() = capture(rule, "settings_core") {
-        SettingsScreen(settingsState(), DeviceIdentity("12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB", "0.1.0"), {}, {}, {}, {}, {}, features = limited, defaultName = "Google Pixel 8")
+        SettingsScreen(settingsState(), DeviceIdentity("12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB", "0.1.0"), {}, {}, {}, {}, {}, {}, features = limited, defaultName = "Google Pixel 8")
     }
 
     @Test
