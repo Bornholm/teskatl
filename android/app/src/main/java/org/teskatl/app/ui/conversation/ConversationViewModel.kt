@@ -264,7 +264,6 @@ class ConversationViewModel(
             draftLoaded.value = true
             text.drop(1).debounce(400).collect { repo.saveDraft(ref, it) }
         }
-        viewModelScope.launch { repo.setVisibleSession(ref) }
         initialAttachments.forEach { attach(it) }
     }
 

@@ -2,6 +2,7 @@ package org.teskatl.app.data
 
 import java.io.File
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.ApprovalDecision
@@ -266,20 +267,17 @@ interface TeskatlRepository {
      */
     val features: Features get() = Features()
 
-    // --- Arrière-plan (F-16), points d'entrée pour plus tard ---------------
+    // --- Arrière-plan (F-16) ----------------------------------------------
 
     /**
-     * Session affichée à l'écran, ou null. Le cœur ne notifie pas ce que
-     * l'utilisateur voit déjà (F16-09).
-     *
-     * À brancher en phase 9 : la diffusion des notifications n'existe pas
-     * encore. Le dépôt factice ignore cet appel, et le contenu des
-     * notifications ([org.teskatl.app.notifications.approvalNotification],
-     * [org.teskatl.app.notifications.eventNotification]) est décidé et testé
-     * sans être émis. Le service d'arrière-plan devra passer la session
-     * visible déclarée ici à ces fonctions.
+     * Session affichée à l'écran, ou null. Les notifications
+     * ([org.teskatl.app.notifications.Notifier]) ne signalent pas ce que
+     * l'utilisateur voit déjà (F16-09). La conversation la déclare quand elle
+     * passe au premier plan, et la retire quand elle le quitte.
      */
-    suspend fun setVisibleSession(ref: SessionRef?)
+    val visibleSession: StateFlow<SessionRef?>
+
+    fun setVisibleSession(ref: SessionRef?)
 }
 
 sealed interface RevocationResult {

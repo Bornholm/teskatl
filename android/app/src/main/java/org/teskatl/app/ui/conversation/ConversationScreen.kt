@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.Duration
@@ -131,6 +132,13 @@ class ConversationActions(
 fun ConversationRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, attachments: List<AttachmentSource>) {
     val vm = viewModel(key = "${ref.machineId}/${ref.sessionId}") { ConversationViewModel(repo, ref, attachments) }
     val state by vm.state.collectAsStateWithLifecycle()
+    // Session vue à l'écran tant que la conversation est au premier plan :
+    // elle n'est pas notifiée (F16-09). Écran éteint ou application en
+    // arrière-plan, elle l'est de nouveau.
+    LifecycleResumeEffect(repo, ref) {
+        repo.setVisibleSession(ref)
+        onPauseOrDispose { if (repo.visibleSession.value == ref) repo.setVisibleSession(null) }
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by repo.settings.collectAsStateWithLifecycle(null)

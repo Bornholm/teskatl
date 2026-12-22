@@ -745,7 +745,12 @@ class FakeTeskatlRepository(
         filesDir?.let { File(it, "received").deleteRecursively() }
     }
 
-    override suspend fun setVisibleSession(ref: SessionRef?) = Unit
+    private val visible = MutableStateFlow<SessionRef?>(null)
+    override val visibleSession: StateFlow<SessionRef?> = visible
+
+    override fun setVisibleSession(ref: SessionRef?) {
+        visible.value = ref
+    }
 
     companion object {
         const val PAIRING_CODE = "482-cactus-violon-sable"

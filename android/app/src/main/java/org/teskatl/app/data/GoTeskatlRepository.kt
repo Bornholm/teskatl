@@ -18,6 +18,7 @@ import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -925,7 +926,12 @@ class GoTeskatlRepository(
     override val identity: DeviceIdentity get() = DeviceIdentity(deviceId, appVersion)
 
     // Phase 9 : le service de notifications s'en servira.
-    override suspend fun setVisibleSession(ref: SessionRef?) = Unit
+    private val visible = MutableStateFlow<SessionRef?>(null)
+    override val visibleSession: StateFlow<SessionRef?> = visible
+
+    override fun setVisibleSession(ref: SessionRef?) {
+        visible.value = ref
+    }
 
     // État du cœur, pour le diagnostic.
     suspend fun status(): WireStatus? = call { decode(it.status(), WireStatus.serializer()) }.getOrNull()
