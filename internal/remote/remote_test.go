@@ -635,15 +635,7 @@ func TestTwoDevicesDecideSameApproval(t *testing.T) {
 // Par un relais seul : la machine réserve un circuit sur un relais de la
 // boucle locale, le client ne connaît que le circuit.
 func TestThroughRelay(t *testing.T) {
-	relay, err := libp2p.New(libp2p.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, PublicReachable: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer relay.Close()
-	if _, err := libp2p.StartRelayService(relay, libp2p.RelayLimits{}); err != nil {
-		t.Fatal(err)
-	}
-	f := newFixture(t, Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, Relays: relay.Addrs()[:1], ShareLocalAddrs: true})
+	f := newFixture(t, Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, Relays: startRelay(t), ShareLocalAddrs: true})
 	c := newClient(t, "Pixel", client.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, ForceRelay: true})
 	f.pairClient(t, c)
 	m, _ := c.Machine("poste")
@@ -652,6 +644,7 @@ func TestThroughRelay(t *testing.T) {
 	}
 	// La réservation se fait en arrière-plan : on réessaie.
 	var conn *client.Conn
+	var err error
 	start := time.Now()
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(500 * time.Millisecond) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

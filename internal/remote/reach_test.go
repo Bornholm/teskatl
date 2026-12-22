@@ -8,11 +8,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bornholm/teskatl/internal/p2p/libp2p"
-	"github.com/bornholm/teskatl/internal/p2p/rendezvous"
+	"github.com/bornholm/teskatl/internal/p2p/relayserver"
 	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/internal/remote/client"
 )
+
+// startRelay démarre sur la boucle locale le relais de teskatl-relay
+// (Circuit v2 et rendez-vous) ; il rend son adresse.
+func startRelay(t *testing.T) []string {
+	t.Helper()
+	srv, err := relayserver.Start(relayserver.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, Limits: relayserver.DefaultLimits()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	return srv.Addrs()[:1]
+}
 
 func freeTCP(t *testing.T) string {
 	t.Helper()
@@ -51,18 +62,7 @@ func (f *fixture) restart(t *testing.T, change func(*Options)) {
 // le garde et s'en sert ensuite pour la retrouver hors de ses adresses
 // connues : circuit du relais, ou rendez-vous.
 func TestReachLearnedAndReused(t *testing.T) {
-	hub, err := libp2p.New(libp2p.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, PublicReachable: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer hub.Close()
-	if _, err := libp2p.StartRelayService(hub, libp2p.RelayLimits{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := rendezvous.Serve(hub); err != nil {
-		t.Fatal(err)
-	}
-	hubAddr := hub.Addrs()[:1]
+	hubAddr := startRelay(t)
 
 	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, PublicReachable: true})
 	c := newClient(t, "Pixel", client.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}})
@@ -97,6 +97,7 @@ func TestReachLearnedAndReused(t *testing.T) {
 	// appris (rendez-vous, circuit), sans nouvel appairage.
 	f.restart(t, func(o *Options) { o.ListenAddrs = []string{freeTCP(t)} })
 	start := time.Now()
+	var err error
 	for deadline := time.Now().Add(40 * time.Second); ; time.Sleep(500 * time.Millisecond) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		conn, err = c.Dial(ctx, "poste")
@@ -131,18 +132,7 @@ func TestReachLearnedAndReused(t *testing.T) {
 // (Options.Relays) : le rendez-vous ne donne que les adresses directes
 // de la machine, injoignables ici (ForceRelay).
 func TestPairByCodeThroughConfiguredRelay(t *testing.T) {
-	hub, err := libp2p.New(libp2p.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, PublicReachable: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer hub.Close()
-	if _, err := libp2p.StartRelayService(hub, libp2p.RelayLimits{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := rendezvous.Serve(hub); err != nil {
-		t.Fatal(err)
-	}
-	hubAddr := hub.Addrs()[:1]
+	hubAddr := startRelay(t)
 	f := newFixture(t, Options{ListenAddrs: []string{freeTCP(t)}, Relays: hubAddr, Rendezvous: hubAddr, ShareLocalAddrs: true})
 	try := func(relays []string) error {
 		c := newClient(t, "Pixel", client.Options{Rendezvous: hubAddr, Relays: relays, ForceRelay: true})

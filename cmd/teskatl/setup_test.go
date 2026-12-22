@@ -10,8 +10,7 @@ import (
 
 	"github.com/bornholm/teskatl/internal/conformance"
 	"github.com/bornholm/teskatl/internal/local"
-	"github.com/bornholm/teskatl/internal/p2p/libp2p"
-	"github.com/bornholm/teskatl/internal/p2p/rendezvous"
+	"github.com/bornholm/teskatl/internal/p2p/relayserver"
 	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/internal/remote"
 )
@@ -20,17 +19,11 @@ import (
 // relais, l'inscription au rendez-vous et l'absence d'appareil, puis une
 // configuration non appliquée et un démon arrêté.
 func TestInitThenDoctor(t *testing.T) {
-	hub, err := libp2p.New(libp2p.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, PublicReachable: true})
+	hub, err := relayserver.Start(relayserver.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, Limits: relayserver.DefaultLimits()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer hub.Close()
-	if _, err := libp2p.StartRelayService(hub, libp2p.RelayLimits{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := rendezvous.Serve(hub); err != nil {
-		t.Fatal(err)
-	}
 	hubAddr := hub.Addrs()[0]
 
 	dir := t.TempDir()
