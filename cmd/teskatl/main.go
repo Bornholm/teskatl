@@ -22,6 +22,9 @@ const (
 	exitFailure     = 1
 	exitUsage       = 2
 	exitUnreachable = 3
+	// exitRunning : un autre démon tient déjà le socket ou le fichier
+	// d'état. L'unité systemd ne relance pas le service sur ce code.
+	exitRunning = 4
 )
 
 type command struct {

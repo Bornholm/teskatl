@@ -1,9 +1,35 @@
-.PHONY: all build test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check
+.PHONY: all build test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service uninstall
 
 all: lint test
 
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+
 build:
-	go build -o build/bin/teskatl ./cmd/teskatl
+	go build -trimpath -ldflags "-X main.version=$(VERSION)" -o build/bin/teskatl ./cmd/teskatl
+
+# Installation pour l'utilisateur courant, sans droits d'administration :
+# binaire dans $(PREFIX)/bin (~/.local/bin par défaut), unité systemd
+# utilisateur dans $(SYSTEMD_USER_DIR). DESTDIR préfixe les deux
+# (empaquetage, essais).
+PREFIX ?= $(HOME)/.local
+BINDIR ?= $(PREFIX)/bin
+SYSTEMD_USER_DIR ?= $(HOME)/.config/systemd/user
+
+install: build
+	install -Dm755 build/bin/teskatl $(DESTDIR)$(BINDIR)/teskatl
+	@echo "teskatl installé dans $(DESTDIR)$(BINDIR) ; service : make install-service"
+
+# L'unité désigne le binaire installé : son chemin y est écrit si BINDIR
+# n'est pas ~/.local/bin.
+install-service:
+	install -d $(DESTDIR)$(SYSTEMD_USER_DIR)
+	sed 's|%h/.local/bin/teskatl|$(BINDIR)/teskatl|' deploy/systemd/teskatl.service > $(DESTDIR)$(SYSTEMD_USER_DIR)/teskatl.service
+	chmod 644 $(DESTDIR)$(SYSTEMD_USER_DIR)/teskatl.service
+	@echo "unité écrite : $(DESTDIR)$(SYSTEMD_USER_DIR)/teskatl.service"
+	@echo "puis : systemctl --user daemon-reload && systemctl --user enable --now teskatl"
+
+uninstall:
+	rm -f $(DESTDIR)$(BINDIR)/teskatl $(DESTDIR)$(SYSTEMD_USER_DIR)/teskatl.service
 
 test:
 	go test ./...
