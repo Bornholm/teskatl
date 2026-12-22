@@ -18,16 +18,16 @@
 //   TESKATL_HEADLESS suivre aussi les Pi lancés sans terminal, en mode rpc, json ou print (1)
 //   TESKATL_PI_LOG   fichier de journal de l'extension
 //   TESKATL_SEND_MAX_SIZE      taille maximale d'un fichier envoyé par send_to_phone, en octets (défaut : 64 Mio)
-//   TESKATL_SEND_ANYWHERE      send_to_phone accepte un fichier hors du répertoire de travail (1),
-//                              sans rien demander
+//   TESKATL_SEND_CWD_ONLY      limiter send_to_phone aux fichiers du répertoire de travail (1)
 //
 // Fichiers. Un fichier joint par un client est déposé, vérifié, dans
 // .teskatl/inbox/ du répertoire de travail (.teskatl reçoit un .gitignore
 // qui l'exclut du dépôt) ; l'instruction le cite par son chemin relatif.
 // Une image est en outre passée en ligne si le modèle lit les images.
-// L'outil send_to_phone offre un fichier du répertoire de travail aux
-// clients : l'extension le contrôle (chemin résolu, fichier ordinaire,
-// taille), le démon le copie, le vérifie et l'annonce.
+// L'outil send_to_phone offre aux clients tout fichier que l'utilisateur peut
+// lire : l'extension le contrôle (chemin résolu, fichier ordinaire, taille),
+// le démon le copie, le vérifie et l'annonce. Le chemin réel est dans les
+// arguments de l'appel, où une extension de contrôle peut en juger.
 //
 // Aucun contrôle des appels d'outils. L'extension observe : elle n'écoute
 // pas tool_call, ne bloque ni ne retarde aucun appel et n'ouvre aucun
@@ -35,6 +35,12 @@
 // qu'elle bloque finit en échec avec sa raison (tool_execution_end), et un
 // dialogue qu'elle ouvre est signalé aux clients (ui_prompt_start et
 // ui_prompt_end, src/localprompt.ts), qui ne peuvent pas y répondre.
+//
+// Autres extensions. Les questions de rpiv-ask-user-question sont relayées,
+// et un client peut y répondre (src/questions.ts) ; la liste de rpiv-todo
+// est publiée à chaque changement (src/tasks.ts) ; un message qu'une
+// extension affiche dans la conversation y paraît aussi chez les clients
+// (src/notes.ts).
 
 import { randomUUID } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -47,7 +53,7 @@ import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } 
 import { DEFAULT_MAX_OFFER, FileError, placeInInbox } from "./src/files.ts";
 import { localPrompt } from "./src/localprompt.ts";
 import { obsoleteWarning } from "./src/obsolete.ts";
-import { noteEvents, type ExtensionNote } from "./src/notes.ts";
+import { noteEvents, NoteTracker, type ExtensionNote } from "./src/notes.ts";
 import { OfferManager, offeredText } from "./src/offers.ts";
 import { PromptHandler } from "./src/prompts.ts";
 import { followed } from "./src/modes.ts";
@@ -118,6 +124,7 @@ class Runtime {
 	private readonly unsubscribe: (() => void)[] = [];
 	private tasks: TaskList | undefined;
 	private noteN = 0;
+	private readonly notes = new NoteTracker();
 	/** Dialogue ouvert dans le terminal. */
 	private prompted: LocalPrompt | undefined;
 	private readonly link: DaemonLink;
@@ -164,7 +171,7 @@ class Runtime {
 				return this.link.connected;
 			},
 			connected: () => this.link.connected,
-			allowOutside: process.env.TESKATL_SEND_ANYWHERE === "1",
+			cwdOnly: process.env.TESKATL_SEND_CWD_ONLY === "1",
 			maxSize: maxOfferSize(),
 		});
 		this.questions = new QuestionManager({
@@ -254,15 +261,27 @@ class Runtime {
 		if (toolName === TODO_TOOL) this.setTasks(parseTasks(details));
 	}
 
+	/** Transmet les messages d'extension que Pi n'a pas annoncés. */
+	missedNotes(): void {
+		for (const e of this.notes.missed(this.ctx.sessionManager.getBranch())) this.emitNote(e);
+	}
+
 	/** Message mis dans la conversation par une extension. */
-	note(message: ExtensionNote & { content?: string | [] }): void {
-		this.emit(noteEvents(message, `${this.instance}x${++this.noteN}`, toContent(message.content), this.translator.currentTurn));
+	note(message: ExtensionNote): void {
+		if (message.display === true) this.notes.sent(message);
+		this.emitNote(message);
+	}
+
+	private emitNote(message: ExtensionNote): void {
+		this.emit(noteEvents(message, `${this.instance}x${++this.noteN}`, toContent(message.content as PiMessage["content"]), this.translator.currentTurn));
 	}
 
 	private sendHistory(): void {
 		try {
 			const branch = this.ctx.sessionManager.getBranch() as unknown as PiEntry[];
 			const events = historyEvents(branch);
+			// Ceux de l'historique sont transmis avec lui.
+			this.notes.missed(branch);
 			if (events.length > 0) this.link.history(events);
 			log(`historique : ${events.length} événements`);
 		} catch (err) {
@@ -442,37 +461,44 @@ export default function teskatl(pi: ExtensionAPI): void {
 		return undefined;
 	}
 
-	// Outil d'envoi d'un fichier aux clients (téléphone) de la session.
-	pi.registerTool({
-		name: SEND_TOOL,
-		label: "Envoyer au téléphone",
-		description:
-			"Envoie un fichier du répertoire de travail à la personne, sur son téléphone ou tout client Teskatl de la session. " +
-			"Le fichier doit être un fichier ordinaire du répertoire de travail.",
-		promptSnippet: "Envoyer un fichier du répertoire de travail au téléphone de la personne",
-		promptGuidelines: [
-			`Utilise ${SEND_TOOL} quand la personne demande de lui envoyer, transmettre ou partager un fichier (rapport, image, archive).`,
-		],
-		parameters: Type.Object({
-			path: Type.String({ description: "Chemin du fichier, relatif au répertoire de travail" }),
-			note: Type.Optional(Type.String({ description: "Courte légende montrée avec le fichier" })),
-		}),
-		// Pas d'annotation readOnlyHint : l'outil fait sortir un fichier de
-		// la machine, et une extension de contrôle peut vouloir le savoir.
-		annotations: { openWorldHint: true },
-		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-			const rt = runtime;
-			if (!rt) throw new Error("Teskatl inactif dans cette session : fichier non envoyé");
-			try {
-				const offered = await rt.offers.offer(ctx.cwd, params.path, params.note, signal);
-				return { content: [{ type: "text", text: offeredText(offered) }], details: { file: offered.file } };
-			} catch (err) {
-				const reason = err instanceof FileError ? `${err.message} (${err.code})` : err instanceof Error ? err.message : String(err);
-				log(`${SEND_TOOL} ${params.path} : ${reason}`);
-				throw new Error(`Fichier non envoyé : ${reason}`);
-			}
-		},
-	});
+	// Outil d'envoi d'un fichier aux clients (téléphone) de la session. Il
+	// n'est proposé au modèle que dans une session suivie : ailleurs, il ne
+	// pourrait qu'échouer.
+	let sendTool = false;
+	function registerSendTool(): void {
+		if (sendTool) return;
+		sendTool = true;
+		pi.registerTool({
+			name: SEND_TOOL,
+			label: "Envoyer au téléphone",
+			description:
+				"Envoie un fichier à la personne, sur son téléphone ou tout client Teskatl de la session. " +
+				"Tout fichier ordinaire lisible convient, par son chemin réel.",
+			promptSnippet: "Envoyer un fichier au téléphone de la personne",
+			promptGuidelines: [
+				`Utilise ${SEND_TOOL} quand la personne demande de lui envoyer, transmettre ou partager un fichier (rapport, image, archive).`,
+			],
+			parameters: Type.Object({
+				path: Type.String({ description: "Chemin du fichier, absolu ou relatif au répertoire de travail" }),
+				note: Type.Optional(Type.String({ description: "Courte légende montrée avec le fichier" })),
+			}),
+			// Pas d'annotation readOnlyHint : l'outil fait sortir un fichier de
+			// la machine, et une extension de contrôle peut vouloir le savoir.
+			annotations: { openWorldHint: true },
+			async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+				const rt = runtime;
+				if (!rt) throw new Error("Teskatl inactif dans cette session : fichier non envoyé");
+				try {
+					const offered = await rt.offers.offer(ctx.cwd, params.path, params.note, signal);
+					return { content: [{ type: "text", text: offeredText(offered) }], details: { file: offered.file } };
+				} catch (err) {
+					const reason = err instanceof FileError ? `${err.message} (${err.code})` : err instanceof Error ? err.message : String(err);
+					log(`${SEND_TOOL} ${params.path} : ${reason}`);
+					throw new Error(`Fichier non envoyé : ${reason}`);
+				}
+			},
+		});
+	}
 
 	pi.on("session_start", (event, ctx) => {
 		const warning = obsoleteWarning(process.env);
@@ -490,6 +516,7 @@ export default function teskatl(pi: ExtensionAPI): void {
 			return;
 		}
 		try {
+			registerSendTool();
 			runtime = new Runtime(pi, ctx, event.reason, event.previousSessionFile);
 			runtime.start();
 		} catch (err) {
@@ -509,11 +536,17 @@ export default function teskatl(pi: ExtensionAPI): void {
 		}
 	});
 
-	pi.on("agent_start", (_e, ctx) => run("agent_start", ctx, (rt) => rt.emit(rt.translator.agentStart())));
+	pi.on("agent_start", (_e, ctx) =>
+		run("agent_start", ctx, (rt) => {
+			rt.missedNotes();
+			rt.emit(rt.translator.agentStart());
+		}),
+	);
 	pi.on("agent_settled", (e, ctx) =>
 		run("agent_settled", ctx, (rt) => {
 			rt.questions.closeAll();
 			rt.refreshTasks();
+			rt.missedNotes();
 			rt.emit(rt.translator.agentSettled(e.aborted));
 		}),
 	);
@@ -528,7 +561,7 @@ export default function teskatl(pi: ExtensionAPI): void {
 	);
 	pi.on("message_end", (e, ctx) =>
 		run("message_end", ctx, (rt) => {
-			if (e.message.role === "custom") rt.note(e.message as ExtensionNote & { content?: string | [] });
+			if (e.message.role === "custom") rt.note(e.message as ExtensionNote);
 			else rt.emit(rt.translator.messageEnd(e.message as PiMessage));
 		}),
 	);

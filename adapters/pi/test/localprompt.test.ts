@@ -19,5 +19,6 @@ describe("réglages d'approbation retirés", () => {
 	it("prévient quand l'un d'eux est encore posé", () => {
 		assert.equal(obsoleteWarning({ TESKATL_SOCKET: "/x", TESKATL_APPROVALS: "" }), undefined);
 		assert.match(obsoleteWarning({ TESKATL_APPROVALS: "always", TESKATL_SAFE_TOOLS: "bash" }) ?? "", /TESKATL_APPROVALS, TESKATL_SAFE_TOOLS sans effet/);
+		assert.match(obsoleteWarning({ TESKATL_SEND_ANYWHERE: "1" }) ?? "", /TESKATL_SEND_CWD_ONLY/);
 	});
 });

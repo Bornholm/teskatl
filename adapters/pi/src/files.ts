@@ -228,23 +228,29 @@ export interface CheckedOffer {
 }
 
 /**
- * Contrôle un fichier que l'agent veut envoyer : le chemin (relatif au
- * répertoire de travail ou absolu) doit y rester après résolution des
- * liens, sauf allowOutside, désigner un fichier ordinaire et ne pas
- * dépasser maxSize. Lève une FileError avec le motif.
+ * Contrôle un fichier que l'agent veut envoyer : il doit être ordinaire et
+ * ne pas dépasser maxSize. Le chemin est relatif au répertoire de travail ou
+ * absolu ; avec cwdOnly, il doit y rester, liens résolus. Lève une
+ * FileError avec le motif.
+ *
+ * Un lien qui mène hors du répertoire de travail est refusé en citant le
+ * fichier visé : l'agent rappelle l'outil avec ce chemin, et une extension
+ * qui juge les appels voit ce qui part vraiment.
  */
-export async function checkOffer(cwd: string, path: string, opts: { allowOutside?: boolean; maxSize?: number; signal?: AbortSignal } = {}): Promise<CheckedOffer> {
+export async function checkOffer(cwd: string, path: string, opts: { cwdOnly?: boolean; maxSize?: number; signal?: AbortSignal } = {}): Promise<CheckedOffer> {
 	if (typeof path !== "string" || path.trim() === "" || path.includes("\0")) throw new FileError("bad_request", "chemin vide ou invalide");
 	const root = await realpath(cwd);
+	const named = resolve(root, path);
 	let real: string;
 	try {
-		real = await realpath(resolve(root, path));
+		real = await realpath(named);
 	} catch (err) {
-		throw new FileError(Codes.unknownFile, `fichier introuvable : ${path}`);
+		throw new FileError(Codes.unknownFile, `fichier introuvable ou illisible : ${path}`);
 	}
 	const rel = relative(root, real);
-	if (!opts.allowOutside && (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))) {
-		throw new FileError(Codes.pathRefused, `${path} est hors du répertoire de travail`);
+	if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+		if (opts.cwdOnly) throw new FileError(Codes.pathRefused, `${path} est hors du répertoire de travail, seul autorisé par TESKATL_SEND_CWD_ONLY=1`);
+		if (real !== named) throw new FileError(Codes.pathRefused, `${path} passe par un lien et désigne ${real} : rappelle l'outil avec ce chemin pour l'envoyer`);
 	}
 	const st = await stat(real);
 	if (!st.isFile()) throw new FileError(Codes.notRegularFile, `${path} n'est pas un fichier ordinaire`);

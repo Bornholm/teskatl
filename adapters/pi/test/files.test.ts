@@ -110,7 +110,7 @@ describe("placeInInbox, copie temporaire", () => {
 });
 
 describe("checkOffer", () => {
-	it("n'accepte qu'un fichier ordinaire du répertoire de travail, borné", async () => {
+	it("n'accepte qu'un fichier ordinaire, borné, et confiné sur demande", async () => {
 		const cwd = tmp("tk-cwd-");
 		const outside = tmp("tk-out-");
 		writeFileSync(join(outside, "secret"), "s");
@@ -129,10 +129,18 @@ describe("checkOffer", () => {
 				return (e as FileError).code;
 			}
 		};
-		assert.equal(await code(join(outside, "secret")), "path_refused");
-		assert.equal(await code("../" + outside.split("/").pop() + "/secret"), "path_refused");
+		const cwdOnly = { cwdOnly: true };
+		assert.equal(await code(join(outside, "secret")), "ok");
+		assert.equal(await code("../" + outside.split("/").pop() + "/secret"), "ok");
+		assert.equal(await code(join(outside, "secret"), cwdOnly), "path_refused");
+		assert.equal(await code("../" + outside.split("/").pop() + "/secret", cwdOnly), "path_refused");
+		assert.equal(await code("ok.txt", cwdOnly), "ok");
+		// Un lien vers l'extérieur ne cache pas ce qui part.
 		assert.equal(await code("lien"), "path_refused");
-		assert.equal(await code("lien", { allowOutside: true }), "ok");
+		assert.equal(await code("lien", cwdOnly), "path_refused");
+		await assert.rejects(checkOffer(cwd, "lien"), (e: FileError) => e.message.includes(join(outside, "secret")));
+		symlinkSync(join(cwd, "ok.txt"), join(cwd, "interne"));
+		assert.equal(await code("interne", cwdOnly), "ok");
 		assert.equal(await code("rep"), "not_regular_file");
 		assert.equal(await code("absent"), "unknown_file");
 		assert.equal(await code("gros.bin", { maxSize: 99 }), "file_too_large");
@@ -189,18 +197,18 @@ describe("OfferManager", () => {
 		assert.equal(sent.length, 0);
 	});
 
-	it("ne sort du répertoire de travail qu'avec l'option", async () => {
+	it("envoie un fichier d'ailleurs, sauf s'il est confiné", async () => {
 		const cwd = tmp("tk-cwd-");
 		const outside = tmp("tk-out-");
 		writeFileSync(join(outside, "secret"), "s");
 		const sent: FileOffer[] = [];
-		const m = new OfferManager({ send: (o) => (sent.push(o), true), connected: () => true, allowOutside: true, newId: () => "o3" });
+		const m = new OfferManager({ send: (o) => (sent.push(o), true), connected: () => true, newId: () => "o3" });
 		const p = m.offer(cwd, join(outside, "secret"));
 		await new Promise((r) => setTimeout(r, 20));
 		assert.equal(sent.length, 1);
 		m.onResult({ type: "file_offer_result", offer_id: "o3", status: "accepted", file: { id: "f-3", name: "secret", size: 1 } });
 		await p;
-		const strict = new OfferManager({ send: () => true, connected: () => true });
+		const strict = new OfferManager({ send: () => true, connected: () => true, cwdOnly: true });
 		await assert.rejects(strict.offer(cwd, join(outside, "secret")), (e: FileError) => e.code === "path_refused");
 	});
 

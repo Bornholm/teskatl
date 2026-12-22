@@ -8,8 +8,8 @@ export interface OfferOptions {
 	/** Envoie un message au démon ; faux s'il est injoignable. */
 	send: (msg: FileOffer) => boolean;
 	connected: () => boolean;
-	/** Accepter un fichier hors du répertoire de travail (option explicite). */
-	allowOutside?: boolean;
+	/** N'accepter que les fichiers du répertoire de travail. */
+	cwdOnly?: boolean;
 	maxSize?: number;
 	timeoutMs?: number;
 	newId?: () => string;
@@ -44,7 +44,7 @@ export class OfferManager {
 	 */
 	async offer(cwd: string, path: string, caption?: string, signal?: AbortSignal): Promise<Offered> {
 		if (signal?.aborted) throw cancelled();
-		const checked = await checkOffer(cwd, path, { allowOutside: this.opts.allowOutside === true, maxSize: this.opts.maxSize, signal });
+		const checked = await checkOffer(cwd, path, { cwdOnly: this.opts.cwdOnly, maxSize: this.opts.maxSize, signal });
 		// Interrompu pendant le calcul d'empreinte : l'offre ne part pas.
 		if (signal?.aborted) throw cancelled();
 		if (!this.opts.connected()) throw new FileError("daemon_unavailable", "démon Teskatl injoignable : fichier non envoyé");
