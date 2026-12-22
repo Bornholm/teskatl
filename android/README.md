@@ -146,7 +146,10 @@ téléphone et l'accès se retire sur la machine (`teskatl devices revoke`).
 - `files/core/` : état du cœur (identité du téléphone, machines, historique,
   file d'envoi, transferts).
 - `files/app-data.json` : réglages, brouillons, notifications coupées par
-  machine (DataStore).
+  machine (DataStore), et identifiants des 200 dernières décisions
+  d'approbation prises sur ce téléphone, pour qu'elles se lisent « ce
+  téléphone » dans le journal. Une décision plus ancienne s'y lit comme celle
+  d'un autre appareil du même nom.
 - `files/outgoing/` : copies privées des pièces jointes et des contenus
   partagés. Une copie est supprimée quand la machine a vérifié l'envoi, quand
   la pièce jointe est retirée ou abandonnée, à la purge et à l'oubli de la
