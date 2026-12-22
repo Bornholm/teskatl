@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -344,11 +345,21 @@ private fun TimelineList(state: ConversationUiState, composer: ComposerModel, ag
     val scope = rememberCoroutineScope()
     val atBottom by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 48 } }
     var seen by remember { mutableIntStateOf(state.timeline.items.size) }
-    LaunchedEffect(state.timeline.lastSeq, atBottom) {
-        if (atBottom) {
+    // Suivre le bas est l'intention de l'utilisateur, relevée quand le fil
+    // défile, et non la position après coup : un élément ajouté en bas (fin
+    // de tour) décale le fil, qui garde son ancre, sans qu'il ait remonté.
+    var stick by remember { mutableStateOf(true) }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress to atBottom }.collect { (scrolling, bottom) -> if (scrolling) stick = bottom }
+    }
+    LaunchedEffect(state.timeline.lastSeq, state.timeline.items.size, stick) {
+        if (stick) {
             seen = state.timeline.items.size
             list.scrollToItem(0)
         }
+    }
+    LaunchedEffect(atBottom) {
+        if (atBottom) seen = state.timeline.items.size
     }
     val items = state.timeline.items
     val details = session.can(Capability.TOOL_DETAILS)
