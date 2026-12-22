@@ -89,12 +89,13 @@ var (
 // formatVersion est la version du format du fichier.
 //
 // Les blocs compressés (compartiment blocks de chaque session) sont venus
-// sans la changer. Une version du démon qui ne les connaît pas ouvre le
-// fichier et n'y voit que les événements récents : le journal lui paraît purgé
-// avant eux, ce qu'elle sait déjà traiter. Les sessions, les appareils et la
-// numérotation restent, et les blocs reparaissent avec une version récente.
-// Deux règles y tiennent : les événements récents se suivent sans trou, et
-// kSize ne compte qu'eux.
+// avant la première version publiée, sans la changer. Aucune compatibilité
+// n'est promise avec les versions d'essai qui ne les connaissent pas : elles
+// ouvrent le fichier, mais n'y voient que les événements récents, et une purge
+// faite par elles laisse les blocs en place. Rien n'efface ces blocs à
+// l'ouverture : se tromper coûterait l'historique d'une session. Deux règles
+// tiennent : les événements récents se suivent sans trou, et kSize ne compte
+// qu'eux.
 const formatVersion = 1
 
 // Bolt est un session.Store dans un fichier bbolt.
