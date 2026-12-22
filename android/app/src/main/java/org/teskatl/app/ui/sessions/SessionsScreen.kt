@@ -292,7 +292,7 @@ fun SessionCard(s: Session, outgoing: Int = 0, onClick: () -> Unit) {
         }
         // Ce que l'agent demande, sans ouvrir la conversation.
         val asks = when {
-            s.awaitsAnswer -> s.questions.first().questions.first().text
+            s.awaitsAnswer -> s.questions.first().questions.firstOrNull()?.text
             s.awaitsTerminal -> s.localPrompt?.title
             else -> null
         }
