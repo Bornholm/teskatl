@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +78,7 @@ import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
 import org.teskatl.app.model.AttachmentSource
 import org.teskatl.app.model.CommandState
+import org.teskatl.app.model.CoreHealth
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.DeviceIdentity
 import org.teskatl.app.model.Failure
@@ -105,6 +107,10 @@ private const val PAGE = 500L
 // Motifs d'arrêt d'un suivi qui ne se lèvent pas seuls : la reprise attend
 // une demande de l'utilisateur.
 private val FINAL_FOLLOW = setOf("unknown_session", "session_ended", "unauthorized")
+
+// Délai avant la n-ième reprise d'une ouverture du cœur ratée : 2 s, 4 s,
+// 8 s… jusqu'à 5 min.
+fun openRetryDelay(failures: Int): Long = (2_000L shl (failures - 1).coerceIn(0, 8)).coerceAtMost(300_000L)
 
 // Décisions de ce téléphone gardées d'un démarrage à l'autre.
 private const val MAX_OWN_DECISIONS = 200
@@ -137,8 +143,11 @@ fun normalizePairingCode(code: String): String =
  * purge et à l'oubli de sa machine ; un envoi en échec la garde, pour être
  * relancé. Les fichiers reçus sont écrits sous `received/<machine>/`.
  *
- * La révocation demandée par le téléphone n'est pas prise en charge par la
- * façade : [features] le signale à l'interface.
+ * La révocation demandée par le téléphone passe par le cœur ; confirmée,
+ * la machine est oubliée comme par [forgetMachine].
+ *
+ * Une ouverture du cœur qui échoue est retentée à délai croissant
+ * ([coreHealth]) ; l'utilisateur peut la devancer ([retryCore]).
  *
  * Les données propres à l'application (réglages, brouillons, notifications
  * par machine) sont dans [store].
@@ -167,6 +176,13 @@ class GoTeskatlRepository(
     private val slot = MutableStateFlow<Slot>(Slot.Opening)
     private val lifecycle = Mutex()
     @Volatile private var lastStorageReopen: Instant? = null
+
+    private val health = MutableStateFlow<CoreHealth>(CoreHealth.Opening)
+    override val coreHealth: StateFlow<CoreHealth> = health
+
+    // Échecs d'ouverture de suite et reprise programmée (sous [lifecycle]).
+    private var openFailures = 0
+    private var openRetry: Job? = null
     @Volatile private var deviceId = ""
     @Volatile private var foregroundNow = true
 
@@ -267,8 +283,17 @@ class GoTeskatlRepository(
         if (c == null) {
             slot.value = Slot.Closed
             if (machineWire.value == null) machineWire.value = emptyList()
+            openFailures++
+            val wait = openRetryDelay(openFailures)
+            health.value = CoreHealth.Unavailable(openFailures, clock().plusMillis(wait))
+            openRetry = scope.launch {
+                delay(wait)
+                reopen(null)
+            }
             return
         }
+        openFailures = 0
+        health.value = CoreHealth.Ready
         withContext(io) {
             deviceId = runCatching { c.deviceID() }.getOrDefault("")
             runCatching { c.setNetworkAvailable(networkState.value == NetworkState.ONLINE) }
@@ -284,21 +309,30 @@ class GoTeskatlRepository(
     // Ferme le cœur et le rouvre. [failed] : cœur qui a signalé un
     // historique inutilisable ; rien n'est fait s'il a déjà été remplacé,
     // ni plus d'une fois par minute pour cette raison.
+    // Une reprise après un échec d'ouverture passe aussi par ici
+    // ([failed] nul). Seule une réouverture réussie compte pour la limite.
     private suspend fun reopen(failed: CoreApi?) = lifecycle.withLock {
         val current = (slot.value as? Slot.Ready)?.api
+        val now = clock()
         if (failed != null) {
             if (current !== failed) return@withLock
-            val now = clock()
             val last = lastStorageReopen
             if (last != null && now.isBefore(last.plusSeconds(60))) return@withLock
-            lastStorageReopen = now
             warn("historique inutilisable : réouverture du cœur", null)
         }
+        openRetry?.takeIf { it !== currentCoroutineContext()[Job] }?.cancel()
+        openRetry = null
         slot.value = Slot.Opening
+        health.value = CoreHealth.Opening
         if (current != null) withContext(io) { runCatching { current.close() }.onFailure { warn("fermeture du cœur", it) } }
         sessionsLoaded.clear()
         commandsLoaded.clear()
         openCore()
+        if (failed != null && slot.value is Slot.Ready) lastStorageReopen = now
+    }
+
+    override suspend fun retryCore() {
+        if (slot.value is Slot.Closed) reopen(null)
     }
 
     private fun reload(c: CoreApi) {

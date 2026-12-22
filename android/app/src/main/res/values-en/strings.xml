@@ -502,4 +502,6 @@
     <string name="battery_title">Battery optimization</string>
     <string name="battery_on">On: some phones cut tracking with the screen off. Tap to change it.</string>
     <string name="battery_off">Off for Teskatl.</string>
+    <string name="core_unavailable">Local storage unavailable: history, outbox and files are not responding.</string>
+    <string name="core_next_attempt">Next attempt at %1$s.</string>
 </resources>

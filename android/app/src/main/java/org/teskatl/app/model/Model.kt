@@ -540,6 +540,15 @@ sealed interface FollowStatus {
 
 // Fonctions prises en charge par le dépôt. L'interface masque celles qui
 // ne le sont pas, plutôt que d'offrir une action vouée à l'échec.
+// État du cœur local (historique, file d'envoi, transferts). Indisponible :
+// son ouverture a échoué ; une nouvelle tentative est programmée à
+// [nextAttempt], et l'utilisateur peut la devancer.
+sealed interface CoreHealth {
+    data object Opening : CoreHealth
+    data object Ready : CoreHealth
+    data class Unavailable(val attempts: Int, val nextAttempt: Instant?) : CoreHealth
+}
+
 data class Features(
     // Envoi et réception de fichiers.
     val files: Boolean = true,

@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import org.teskatl.app.R
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.ConnectionState
+import org.teskatl.app.model.CoreHealth
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.NetworkState
 import org.teskatl.app.ui.BrandMark
@@ -71,14 +72,19 @@ data class MachinesUiState(
     val machines: List<Machine> = emptyList(),
     val network: NetworkState = NetworkState.ONLINE,
     val loaded: Boolean = false,
+    val core: CoreHealth = CoreHealth.Ready,
 )
 
 class MachinesViewModel(private val repo: TeskatlRepository) : ViewModel() {
-    val state: StateFlow<MachinesUiState> = combine(repo.machines, repo.network) { m, n -> MachinesUiState(m, n, true) }
+    val state: StateFlow<MachinesUiState> = combine(repo.machines, repo.network, repo.coreHealth) { m, n, h -> MachinesUiState(m, n, true, h) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MachinesUiState())
 
     fun reconnect(id: String) {
         viewModelScope.launch { repo.reconnect(id) }
+    }
+
+    fun retryCore() {
+        viewModelScope.launch { repo.retryCore() }
     }
 }
 
@@ -96,6 +102,7 @@ fun MachinesRoute(repo: TeskatlRepository, nav: Navigator) {
         onSettings = { nav.push(Screen.Settings) },
         onRetry = vm::reconnect,
         onRepair = { nav.push(Screen.Pairing()) },
+        onRetryCore = vm::retryCore,
     )
 }
 
@@ -107,9 +114,14 @@ fun MachinesScreen(
     onSettings: () -> Unit,
     onRetry: (String) -> Unit,
     onRepair: () -> Unit,
+    onRetryCore: () -> Unit = {},
 ) {
+    val core = state.core as? CoreHealth.Unavailable
     if (state.machines.isEmpty()) {
-        NoMachineScreen(onAdd, onSettings)
+        Column(Modifier.fillMaxSize()) {
+            if (core != null) CoreStrip(core, onRetryCore)
+            Box(Modifier.weight(1f)) { NoMachineScreen(onAdd, onSettings) }
+        }
         return
     }
     Box(Modifier.fillMaxSize()) {
@@ -117,6 +129,7 @@ fun MachinesScreen(
             TopBar(stringResource(R.string.machines_title)) {
                 IconBtn(TkIcons.Settings, stringResource(R.string.action_settings), onSettings)
             }
+            if (core != null) CoreStrip(core, onRetryCore)
             if (state.network == NetworkState.OFFLINE) OfflineStrip()
             LazyColumn(
                 Modifier.fillMaxSize(),
@@ -149,6 +162,25 @@ private fun OfflineStrip() {
     ) {
         Icon(TkIcons.Offline, null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
         Text(stringResource(R.string.machines_offline), style = Teskatl.type.label, color = c.onSurface)
+    }
+}
+
+// Cœur local indisponible : l'application ne montre plus que ce qu'elle a
+// en mémoire. Une reprise est programmée ; l'utilisateur peut la devancer.
+@Composable
+private fun CoreStrip(core: CoreHealth.Unavailable, onRetry: () -> Unit) {
+    val c = Teskatl.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(c.surfaceContainer).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(TkIcons.Warning, null, Modifier.size(18.dp), tint = c.error)
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.core_unavailable), style = Teskatl.type.labelStrong, color = c.onSurface)
+            core.nextAttempt?.let { Text(stringResource(R.string.core_next_attempt, dayTime(it)), style = Teskatl.type.label, color = c.onSurfaceVariant) }
+        }
+        PillButton(stringResource(R.string.action_retry), onRetry, kind = BtnKind.TEXT)
     }
 }
 

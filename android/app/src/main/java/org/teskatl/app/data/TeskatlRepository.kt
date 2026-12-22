@@ -2,17 +2,19 @@ package org.teskatl.app.data
 
 import java.io.File
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
-import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.ApprovalDecision
 import org.teskatl.app.model.ApprovalReplyResult
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.AttachmentSource
+import org.teskatl.app.model.CoreHealth
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.DeviceIdentity
 import org.teskatl.app.model.Failure
 import org.teskatl.app.model.Features
+import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.NetworkState
@@ -267,6 +269,12 @@ interface TeskatlRepository {
      */
     val features: Features get() = Features()
 
+    /** État du cœur local ; indisponible, l'interface le dit et propose [retryCore]. */
+    val coreHealth: StateFlow<CoreHealth> get() = READY
+
+    /** Tente aussitôt de rouvrir un cœur indisponible. */
+    suspend fun retryCore() {}
+
     // --- Arrière-plan (F-16) ----------------------------------------------
 
     /**
@@ -279,6 +287,8 @@ interface TeskatlRepository {
 
     fun setVisibleSession(ref: SessionRef?)
 }
+
+private val READY: StateFlow<CoreHealth> = MutableStateFlow(CoreHealth.Ready)
 
 sealed interface RevocationResult {
     data object Confirmed : RevocationResult

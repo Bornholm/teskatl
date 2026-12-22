@@ -31,6 +31,7 @@ import org.teskatl.app.model.ApprovalState
 import org.teskatl.app.model.AttachmentSource
 import org.teskatl.app.model.CommandState
 import org.teskatl.app.model.ConnectionState
+import org.teskatl.app.model.CoreHealth
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.Failure
 import org.teskatl.app.model.FailureCode
@@ -100,6 +101,7 @@ class FakeCore : CoreApi {
     override fun renameMachine(machineId: String, name: String): String { calls += "rename:$name"; return machineJson(name = name) }
     override fun forgetMachine(machineId: String) { calls += "forget:$machineId" }
     var revocationError: CoreException? = null
+    var openFailures = 0
     override fun requestRevocation(machineId: String) {
         revocationError?.let { throw it }
         calls += "revoke:$machineId"
@@ -196,7 +198,8 @@ class GoRepositoryTest {
 
     private class Setup(val repo: GoTeskatlRepository, val core: FakeCore, val store: MemoryStore, val network: MutableStateFlow<NetworkState>, val foreground: MutableStateFlow<Boolean>)
 
-    private fun TestScope.setup(core: FakeCore = FakeCore(), filesDir: File? = null, fail: Boolean = false, data: AppData = AppData()): Setup {
+    private fun TestScope.setup(core: FakeCore = FakeCore(), filesDir: File? = null, fail: Boolean = false, data: AppData = AppData(), failOpens: Int = 0): Setup {
+        core.openFailures = if (fail) Int.MAX_VALUE else failOpens
         val store = MemoryStore(data)
         val network = MutableStateFlow(NetworkState.ONLINE)
         val foreground = MutableStateFlow(true)
@@ -204,7 +207,11 @@ class GoRepositoryTest {
             backgroundScope, AppStore(store), "0.1.0", "Pixel 8", network, foreground,
             filesDir = filesDir, io = dispatcher,
         ) { name, reach, l ->
-            if (fail) throw CoreException("storage", "historique illisible")
+            if (core.openFailures > 0) {
+                core.openFailures--
+                core.calls += "open-failed"
+                throw CoreException("storage", "historique illisible")
+            }
             core.calls += "open:$name"
             if (reach.rendezvous.isNotEmpty()) core.calls += "rendezvous:" + reach.rendezvous.joinToString(",")
             if (reach.relays.isNotEmpty()) core.calls += "relays:" + reach.relays.joinToString(",")
@@ -467,8 +474,9 @@ class GoRepositoryTest {
     @Test
     fun coreThatFailsToOpen() = runTest(dispatcher) {
         val s = setup(fail = true)
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(s.repo.machines.first().isEmpty())
+        assertTrue(s.repo.coreHealth.value is CoreHealth.Unavailable)
         assertEquals(InterruptResult.Refused(Failure.Known(FailureCode.CLOSED, "cœur indisponible")), s.repo.interrupt(ref, "t1"))
         assertTrue(s.repo.pair(PairingInput.Code("482-cactus-violon-sable")).toList().last() is PairingProgress.Failed)
     }
@@ -737,6 +745,51 @@ class GoRepositoryTest {
         assertTrue(core.calls.lastIndexOf("follow:s1") > core.calls.lastIndexOf("open:Pixel 8"))
         assertEquals("Bureau", s.repo.machines.first().single().localName)
         job.cancel()
+    }
+
+    // Une ouverture ratée est retentée à délai croissant, et l'utilisateur
+    // peut devancer la reprise ; le cœur rouvert sert de nouveau.
+    @Test
+    fun failedOpenIsRetried() = runTest(dispatcher) {
+        val s = setup(failOpens = 2)
+        assertEquals(1, (s.repo.coreHealth.value as CoreHealth.Unavailable).attempts)
+        advanceTimeBy(2_001)
+        runCurrent()
+        assertEquals(2, (s.repo.coreHealth.value as CoreHealth.Unavailable).attempts)
+        // Prochaine reprise dans 4 s : l'utilisateur la devance.
+        s.repo.retryCore()
+        runCurrent()
+        assertEquals(CoreHealth.Ready, s.repo.coreHealth.value)
+        assertEquals("Bureau", s.repo.machines.first().single().localName)
+        assertEquals(2, s.core.calls.count { it == "open-failed" })
+        // La reprise programmée a été annulée : pas de troisième ouverture.
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(1, s.core.calls.count { it == "open:Pixel 8" })
+    }
+
+    // Une réouverture après une erreur de stockage qui échoue ne consomme
+    // pas la limite d'une par minute : une fois le cœur rouvert par la
+    // reprise, une nouvelle erreur le rouvre encore.
+    @Test
+    fun failedStorageReopenDoesNotUseTheLimit() = runTest(dispatcher) {
+        val core = FakeCore()
+        val s = setup(core)
+        core.historyError = CoreException("storage", "compaction ratée")
+        core.openFailures = 1
+        val j1 = backgroundScope.launch { s.repo.events(ref, 0).collect {} }
+        runCurrent()
+        assertTrue(s.repo.coreHealth.value is CoreHealth.Unavailable)
+        advanceTimeBy(2_001)
+        runCurrent()
+        assertEquals(CoreHealth.Ready, s.repo.coreHealth.value)
+        val before = core.calls.count { it == "open:Pixel 8" }
+        core.historyError = CoreException("storage", "compaction ratée")
+        val j2 = backgroundScope.launch { s.repo.events(SessionRef(M, "s2"), 0).collect {} }
+        runCurrent()
+        assertTrue(core.calls.count { it == "open:Pixel 8" } > before)
+        j1.cancel()
+        j2.cancel()
     }
 
     // Les serveurs de rendez-vous ne se règlent qu'à l'ouverture : les

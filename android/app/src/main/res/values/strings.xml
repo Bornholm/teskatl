@@ -507,4 +507,6 @@
     <string name="battery_title">Optimisation de la batterie</string>
     <string name="battery_on">Active : certains téléphones coupent le suivi écran éteint. Touchez pour la régler.</string>
     <string name="battery_off">Désactivée pour Teskatl.</string>
+    <string name="core_unavailable">Stockage local indisponible : historique, file d\'envoi et fichiers ne répondent pas.</string>
+    <string name="core_next_attempt">Nouvelle tentative à %1$s.</string>
 </resources>
