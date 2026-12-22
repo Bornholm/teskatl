@@ -98,7 +98,7 @@ func Start(opts Options) (*Server, error) {
 func (s *Server) ID() string { return string(s.tr.LocalPeer()) }
 
 // Addrs rend les adresses complètes du relais (…/p2p/<id>), à donner à
-// teskatl init --relay et --rendezvous.
+// teskatl relay add.
 func (s *Server) Addrs() []string { return s.tr.Addrs() }
 
 // Announced rend les adresses déclarées par Options.Announce ; Addrs les

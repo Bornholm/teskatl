@@ -14,6 +14,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 
+	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/store"
 	"github.com/bornholm/teskatl/proto"
 )
@@ -82,7 +83,9 @@ func addrLists(cfg daemonConfig) (relays, rendezvous addrList) {
 
 // changeFunc applique args aux listes et rend ce qu'il faut annoncer ; une
 // erreur n'écrit rien.
-type changeFunc func(lists []*addrList, args []string) (messages []string, err error)
+//
+// excluded sont les listes écartées par --relay-only ou --rendezvous-only.
+type changeFunc func(lists, excluded []*addrList, args []string) (messages []string, err error)
 
 func relayChange(name, argsUsage string, args []string, change changeFunc) int {
 	fs, socket, configPath := relayFlags(name, argsUsage)
@@ -122,14 +125,14 @@ func relayChange(name, argsUsage string, args []string, change changeFunc) int {
 	}
 	relays, rendezvous := addrLists(cfg)
 	before := []addrList{relays, rendezvous}
-	var lists []*addrList
-	if !*rendezvousOnly {
-		lists = append(lists, &relays)
+	lists, excluded := []*addrList{&relays, &rendezvous}, []*addrList(nil)
+	switch {
+	case *relayOnly:
+		lists, excluded = lists[:1], lists[1:]
+	case *rendezvousOnly:
+		lists, excluded = lists[1:], lists[:1]
 	}
-	if !*relayOnly {
-		lists = append(lists, &rendezvous)
-	}
-	messages, err := change(lists, values.values)
+	messages, err := change(lists, excluded, values.values)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "teskatl : %v ; rien n'a été écrit\n", err)
 		if name == "add" {
@@ -172,7 +175,7 @@ func attention(format string, a ...any) {
 	fmt.Fprintf(os.Stderr, "attention : "+format+"\n", a...)
 }
 
-func addAddrs(lists []*addrList, args []string) ([]string, error) {
+func addAddrs(lists, _ []*addrList, args []string) ([]string, error) {
 	if err := checkAddrs("adresse", args); err != nil {
 		return nil, err
 	}
@@ -193,18 +196,19 @@ func addAddrs(lists []*addrList, args []string) ([]string, error) {
 	return messages, nil
 }
 
-func removeAddrs(lists []*addrList, args []string) ([]string, error) {
+func removeAddrs(lists, excluded []*addrList, args []string) ([]string, error) {
 	// Tout est résolu sur les listes de départ avant de rien retirer.
 	var match []func(string) bool
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "/") {
-			match = append(match, func(a string) bool { return sameAddr(arg, a) })
-			if !anyAddr(lists, match[len(match)-1]) {
-				return nil, fmt.Errorf("adresse introuvable dans la configuration : %s (voir teskatl relay list)", arg)
+			same := func(a string) bool { return sameAddr(arg, a) }
+			if !anyAddr(lists, same) {
+				return nil, notFound("adresse", arg, lists, excluded, same)
 			}
+			match = append(match, same)
 			continue
 		}
-		id, err := findPeer(lists, arg)
+		id, err := findPeer(lists, excluded, arg)
 		if err != nil {
 			return nil, err
 		}
@@ -231,32 +235,43 @@ const minPeerRef = 4
 
 // findPeer rend le pair désigné par ref : son id, un préfixe ou un suffixe
 // de celui-ci.
-func findPeer(lists []*addrList, ref string) (string, error) {
+func findPeer(lists, excluded []*addrList, ref string) (string, error) {
 	if id, err := peer.Decode(ref); err == nil {
 		ref = id.String()
 	}
 	if len(ref) < minPeerRef {
 		return "", fmt.Errorf("id de pair trop court : %q (%d caractères au moins)", ref, minPeerRef)
 	}
+	matches := func(a string) bool {
+		id := addrPeer(a)
+		return id != "" && (strings.HasPrefix(id, ref) || strings.HasSuffix(id, ref))
+	}
 	var found []string
 	for _, l := range lists {
 		for _, a := range l.addrs {
-			id := addrPeer(a)
-			if id == "" || slices.Contains(found, id) {
-				continue
-			}
-			if strings.HasPrefix(id, ref) || strings.HasSuffix(id, ref) {
+			if id := addrPeer(a); matches(a) && !slices.Contains(found, id) {
 				found = append(found, id)
 			}
 		}
 	}
 	switch len(found) {
 	case 0:
-		return "", fmt.Errorf("pair introuvable dans la configuration : %s (voir teskatl relay list)", ref)
+		return "", notFound("pair", ref, lists, excluded, matches)
 	case 1:
 		return found[0], nil
 	}
 	return "", fmt.Errorf("id de pair ambigu : %s désigne %s", ref, strings.Join(found, ", "))
+}
+
+// notFound dit où ref manque, et s'il est dans une liste écartée.
+func notFound(what, ref string, lists, excluded []*addrList, match func(string) bool) error {
+	if len(excluded) == 0 {
+		return fmt.Errorf("%s introuvable dans la configuration : %s (voir teskatl relay list)", what, ref)
+	}
+	if anyAddr(excluded, match) {
+		return fmt.Errorf("%s absent des %s, mais présent dans les %s : %s", what, lists[0].what, excluded[0].what, ref)
+	}
+	return fmt.Errorf("%s introuvable dans les %s : %s (voir teskatl relay list)", what, lists[0].what, ref)
 }
 
 func anyAddr(lists []*addrList, match func(string) bool) bool {
@@ -325,14 +340,15 @@ type daemonView struct {
 }
 
 // inspectDaemon interroge le démon ; un démon arrêté n'est pas une erreur.
+// Un seul délai couvre la connexion et la réponse.
 func inspectDaemon(socket, configPath string) daemonView {
-	c, err := dial(socket)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := local.Dial(ctx, socket, "teskatl-cli", version)
 	if err != nil {
 		return daemonView{}
 	}
 	defer c.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	st, err := c.Status(ctx)
 	if err != nil {
 		return daemonView{}
@@ -459,7 +475,7 @@ func newRelayListing(path string, relays, rendezvous []string, v daemonView) rel
 // activeEntry marque addr comme utilisée par le démon, en l'ajoutant si le
 // fichier ne la connaît pas.
 func activeEntry(list *[]relayEntry, addr string) *relayEntry {
-	i := slices.IndexFunc(*list, func(e relayEntry) bool { return e.Addr == addr })
+	i := slices.IndexFunc(*list, func(e relayEntry) bool { return sameAddr(e.Addr, addr) })
 	if i < 0 {
 		*list = append(*list, relayEntry{Addr: addr, PeerID: addrPeer(addr)})
 		i = len(*list) - 1

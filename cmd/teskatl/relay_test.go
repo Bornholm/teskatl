@@ -140,6 +140,10 @@ func TestRelayRemove(t *testing.T) {
 		t.Fatalf("%v %v", relays, rendezvous)
 	}
 	contains(t, c.run(t, exitOK, "relay", "remove", "--relay-only", peerB), "dernier relais")
+	for _, ref := range []string{peerB, addrB} {
+		contains(t, c.run(t, exitFailure, "relay", "remove", "--relay-only", ref), "absent des relais, mais présent dans les rendez-vous")
+	}
+	contains(t, c.run(t, exitFailure, "relay", "remove", "--relay-only", addrA), "introuvable dans les relais")
 	if relays, rendezvous = c.lists(t); len(relays) != 0 || len(rendezvous) != 1 {
 		t.Fatalf("%v %v", relays, rendezvous)
 	}
