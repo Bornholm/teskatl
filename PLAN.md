@@ -6,6 +6,33 @@ Ce plan couvre trois composants : le démon Go, l'extension Pi et l'application 
 
 Pi est la première cible, pas la seule. Le démon et l'application doivent pouvoir gérer d'autres agents à terme, OpenCode en premier. Seule l'extension est propre à Pi. La section « Rester indépendant de l'agent » fixe les règles qui en découlent.
 
+## État au 2026-12-22
+
+| Phase | État |
+|---|---|
+| 0. Dépôt et vérifications préalables | Faite. |
+| 1. Boucle locale de bout en bout | Faite. |
+| 2. Journal, historique et reprise | Faite. |
+| 3. Approbations à deux entrées | Faite. |
+| 4. Fichiers | Faite, et étendue à l'accès distant (`/teskatl/file/1`). |
+| 5. Réseau et appairage | Faite. Le laboratoire réseau de Tianguis n'a pas été rejoué ; les chemins relayés sont testés sur la boucle locale. |
+| 6. Maquettes | Faites, voir `docs/design/README.md`. |
+| 7. Façade gomobile | Faite. Fichiers, révocation demandée par le téléphone et nom modifiable compris. API et schéma dans `mobile/SCHEMA.md`. |
+| 8. Application Android | En cours, sur sa propre branche. |
+| 9. Arrière-plan et notifications | Pas commencée. |
+| 10. Durcissement et diffusion | En partie : négociation de version, unité systemd utilisateur (`deploy/systemd`), `make install`, `teskatl init` et `teskatl doctor`, installation de l'extension par `pi install`. Restent le modèle de menace écrit, le fuzzing des décodeurs, le paquet npm et l'APK signé. |
+| 11. Ensuite | Pas commencée. |
+
+L'intégration des phases 4, 5 et 7 se fait sur la branche `integration`.
+
+### Écarts assumés
+
+- **Tianguis copié, pas importé.** Les paquets de transport, de découverte, de rendez-vous et d'appairage de Tianguis sont copiés dans `internal/p2p` et `internal/pairing`, avec leur origine en tête des fichiers copiés. Les importer aurait lié Teskatl aux paquets internes de Tianguis, et l'appairage devait changer : un code faux ne consomme pas l'offre, l'appareil remet son nom, la machine compte les essais. Une mise à jour de Tianguis ne passe donc pas seule.
+- **Le fichier est déposé par l'adaptateur.** Le plan prévoyait que le démon écrive dans `.teskatl/inbox/`. C'est l'adaptateur qui le fait : il connaît le répertoire de travail réel de l'agent et tourne avec les droits de l'utilisateur dans ce répertoire. Le démon garde le fichier vérifié dans son propre stockage et donne à l'adaptateur son chemin local ; l'adaptateur le copie et vérifie la copie. Un autre adaptateur choisit sa façon de présenter le fichier à son agent.
+- **Protocole de fichiers séparé.** Les fichiers passent sur un flux libp2p à part, `/teskatl/file/1`, et non sur le flux de session. Un gros transfert ne retarde ni les événements ni les accusés des instructions. Les messages sont ceux du contrat local, avec des morceaux d'octets bruts dans le CBOR. Le flux de session refuse une requête de fichier en citant ce protocole.
+- **Noms du contrat.** Les messages locaux portent les noms du modèle commun (`approval_request`, `approval_reply`, `cancel`, `file_offer`, `prompt` avec pièces jointes) plutôt que ceux du tableau ci-dessous, qui reste l'intention de départ. Le contrat exact est dans `proto/doc.go`.
+- **Révocation par le téléphone.** Un appareil peut demander la révocation de son propre appairage (`revoke_self`). Les autres opérations d'administration restent réservées au socket local.
+
 ## Architecture
 
 ```text

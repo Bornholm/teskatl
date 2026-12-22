@@ -86,6 +86,13 @@ func (ml *machineLink) connected() bool {
 	return ml.state == LinkDirect || ml.state == LinkRelayed
 }
 
+// refused dit si la machine refuse ce téléphone (révoqué).
+func (ml *machineLink) refused() bool {
+	ml.mu.Lock()
+	defer ml.mu.Unlock()
+	return ml.state == LinkRefused
+}
+
 func (ml *machineLink) poke() {
 	select {
 	case ml.kick <- struct{}{}:

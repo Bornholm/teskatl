@@ -88,8 +88,13 @@ func printRemoteStatus(r *proto.RemoteStatus) {
 	}
 	if len(r.Rendezvous) == 0 {
 		fmt.Println("Rendez-vous: aucun configuré (--rendezvous)")
-	} else {
-		fmt.Printf("Rendez-vous: %s\n", strings.Join(r.Rendezvous, ", "))
+	}
+	for i, rs := range r.RendezvousStatus {
+		label := "Rendez-vous:"
+		if i > 0 {
+			label = "            "
+		}
+		fmt.Printf("%s %s (%s)\n", label, rs.Addr, rendezvousState(rs))
 	}
 	if r.Pairing {
 		fmt.Println("Appairage  : procédure ouverte")
@@ -98,6 +103,17 @@ func printRemoteStatus(r *proto.RemoteStatus) {
 	for _, d := range r.Connected {
 		fmt.Printf("             %s (%s), %s\n", d.Name, d.ID, deviceState(d))
 	}
+}
+
+// rendezvousState décrit l'inscription à un rendez-vous.
+func rendezvousState(rs proto.RendezvousStatus) string {
+	switch {
+	case rs.At == nil:
+		return "inscription en cours"
+	case rs.Registered:
+		return "inscrite " + since(*rs.At)
+	}
+	return "échec de l'inscription : " + rs.Error
 }
 
 func runSessions(args []string) int {

@@ -185,6 +185,10 @@ const (
 	// TransferCancelled : annulé par CancelTransfer. Terminal ;
 	// ResumeTransfer le relance.
 	TransferCancelled = "cancelled"
+	// TransferDeletedLocally : fichier reçu, puis effacé du téléphone par
+	// RemoveTransfer(t, true). Le transfert reste dans la liste ;
+	// DownloadFile le récupère de nouveau tant que la machine l'a.
+	TransferDeletedLocally = "deleted_locally"
 )
 
 // Sens d'un transfert : ceux du contrat.
@@ -291,9 +295,12 @@ type interruptResult struct {
 // pendingApproval est une demande d'approbation en attente, connue par la
 // dernière liste de sessions de sa machine.
 type pendingApproval struct {
-	MachineID string         `json:"machine_id"`
-	SessionID string         `json:"session_id"`
-	Cwd       string         `json:"cwd"`
+	MachineID string `json:"machine_id"`
+	SessionID string `json:"session_id"`
+	Cwd       string `json:"cwd"`
+	// CreatedAt : date de la demande sur la machine (approval.requested_at),
+	// absente d'une machine qui ne la donne pas.
+	CreatedAt *time.Time     `json:"created_at,omitempty"`
 	Approval  proto.Approval `json:"approval"`
 }
 
@@ -330,6 +337,10 @@ type options struct {
 	// Rendezvous : serveurs de rendez-vous à interroger en plus de ceux
 	// des machines.
 	Rendezvous []string `json:"rendezvous,omitempty"`
+	// Relays : relais Circuit v2 (multiaddrs terminées par /p2p/<id>) par
+	// lesquels joindre les machines, en plus des leurs. Utile pour un
+	// appairage par le seul code hors du réseau local.
+	Relays []string `json:"relays,omitempty"`
 	// MDNS : chercher les machines sur le réseau local (défaut : vrai).
 	MDNS *bool `json:"mdns,omitempty"`
 	// ForceRelay : ne passer que par les relais (essais).

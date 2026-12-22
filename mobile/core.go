@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/p2p/libp2p"
 	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/internal/remote/client"
 	"github.com/bornholm/teskatl/proto"
@@ -80,6 +82,8 @@ type Core struct {
 	network    bool
 	foreground bool
 	pairCancel context.CancelFunc
+	// pairGen numérote les appairages et leurs annulations.
+	pairGen atomic.Uint64
 
 	// cmdMu sérialise les changements d'état des commandes. Pris avant
 	// tmu quand il faut les deux.
@@ -88,6 +92,11 @@ type Core struct {
 	// running.
 	tmu     sync.Mutex
 	running map[string]*runningTransfer
+	// tclosed : Close a relevé les transferts à arrêter ; aucun ne
+	// démarre plus. Protégé par tmu, pour que l'enregistrement d'un
+	// transfert (et son wg.Add) précède toujours ce relevé ou n'ait pas
+	// lieu.
+	tclosed bool
 }
 
 // Open ouvre le cœur. stateDir est un répertoire privé de l'application,
@@ -106,6 +115,9 @@ func Open(stateDir, deviceName, optionsJSON string, listener Listener) (*Core, e
 	}
 	if stateDir == "" {
 		return nil, errorf(CodeBadRequest, "répertoire d'état manquant")
+	}
+	if _, err := libp2p.PeerInfos(o.Relays); err != nil {
+		return nil, errorf(CodeBadRequest, "options : relais : %v", err)
 	}
 	if strings.TrimSpace(deviceName) == "" {
 		return nil, errorf(CodeBadRequest, "nom d'appareil manquant")
@@ -129,15 +141,17 @@ func Open(stateDir, deviceName, optionsJSON string, listener Listener) (*Core, e
 	}
 	mdns := o.MDNS == nil || *o.MDNS
 	cl, err := client.New(client.Options{
-		StateDir:    filepath.Join(stateDir, "client"),
-		DeviceName:  deviceName,
-		ClientName:  "teskatl-mobile",
-		Version:     strings.TrimSpace(Version + " " + o.AppVersion),
-		ListenAddrs: o.ListenAddrs,
-		Rendezvous:  o.Rendezvous,
-		MDNS:        mdns,
-		ForceRelay:  o.ForceRelay,
-		Logger:      log,
+		StateDir:     filepath.Join(stateDir, "client"),
+		DeviceName:   deviceName,
+		AnnounceName: true,
+		ClientName:   "teskatl-mobile",
+		Version:      strings.TrimSpace(Version + " " + o.AppVersion),
+		ListenAddrs:  o.ListenAddrs,
+		Rendezvous:   o.Rendezvous,
+		Relays:       o.Relays,
+		MDNS:         mdns,
+		ForceRelay:   o.ForceRelay,
+		Logger:       log,
 	})
 	if err != nil {
 		st.close()
@@ -194,6 +208,9 @@ func (c *Core) Close() error {
 	c.mu.Unlock()
 	// Les transferts s'arrêtent en gardant leur état : ils reprendront à
 	// la prochaine ouverture.
+	c.tmu.Lock()
+	c.tclosed = true
+	c.tmu.Unlock()
 	c.stopTransfers(func(*transferView) bool { return true }, stopClosing)
 	// Ce qui est reçu est gardé avant l'arrêt des suivis.
 	c.wr.flush(c)
@@ -221,6 +238,28 @@ func (c *Core) checkOpen() error {
 
 // DeviceID rend l'identité réseau du téléphone.
 func (c *Core) DeviceID() string { return c.cl.PeerID() }
+
+// SetDeviceName change le nom du téléphone, à chaud : il est proposé aux
+// prochains appairages et annoncé aux machines appairées à la connexion
+// suivante de chacune (la machine l'affiche dans teskatl devices list, sauf
+// si son propriétaire a renommé l'appareil de son côté). Les connexions
+// ouvertes gardent l'ancien nom jusqu'à leur coupure. Le nom n'est pas
+// gardé par le cœur : l'application le repasse à Open. Un nom vide est
+// refusé (bad_request).
+func (c *Core) SetDeviceName(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errorf(CodeBadRequest, "nom d'appareil vide")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return errorf(CodeClosed, "cœur fermé")
+	}
+	c.name = name
+	c.cl.SetDeviceName(name)
+	return nil
+}
 
 // Status rend l'état du cœur (status).
 func (c *Core) Status() string {
@@ -428,11 +467,37 @@ func (c *Core) ForgetMachine(machineID string) error {
 	return nil
 }
 
-// RequestRevocation demanderait à la machine de retirer l'autorisation
-// de ce téléphone. Le contrat distant ne le permet pas encore : la
-// révocation se fait sur la machine (teskatl devices revoke).
+// RequestRevocation demande à la machine de retirer l'appairage de ce
+// téléphone (revoke_self), puis oublie la machine comme ForgetMachine
+// (lien, historique, sessions, commandes, transferts). La machine doit
+// être connectée : sinon machine_unreachable, et rien ne change. Une
+// machine qui refuse déjà le téléphone (révoqué, ou appairage effacé) est
+// oubliée aussi. Une réponse perdue rend result_unknown : la machine a pu
+// révoquer le téléphone ; un nouvel appel, à la reconnexion, conclut
+// (refus de la machine, donc oubli).
 func (c *Core) RequestRevocation(machineID string) error {
-	return errorf(CodeNotSupported, "révocation demandée par le téléphone : non prise en charge, révoquer depuis la machine")
+	ml, err := c.linkOf(machineID)
+	if err != nil {
+		return err
+	}
+	if !ml.connected() {
+		if ml.refused() {
+			return c.ForgetMachine(machineID)
+		}
+		return errorf(CodeMachineUnreachable, "machine hors ligne : la révocation demande une connexion")
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, c.cmdTO)
+	defer cancel()
+	_, err = ml.link.RevokeSelf(ctx)
+	switch {
+	case err == nil, errors.Is(err, client.ErrUnauthorized):
+		return c.ForgetMachine(machineID)
+	case errors.Is(err, client.ErrNotConnected):
+		return errorf(CodeMachineUnreachable, "machine hors ligne : la révocation demande une connexion")
+	case errors.Is(err, client.ErrUnreachable), errors.Is(err, context.DeadlineExceeded):
+		return errorf(CodeResultUnknown, "révocation sans réponse de la machine : %v", err)
+	}
+	return coded(err)
 }
 
 // --- Appairage --------------------------------------------------------------
@@ -454,6 +519,11 @@ func (c *Core) Pair(input string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 2*time.Minute)
 	c.pairCancel = cancel
+	// Chaque appairage a son numéro : une étape n'est livrée que si son
+	// appairage est toujours le dernier ouvert et n'a pas été annulé au
+	// moment de la livraison. Celles d'un appairage annulé, encore en
+	// file, sont abandonnées et ne se mêlent pas au suivant.
+	gen := c.pairGen.Add(1)
 	c.mu.Unlock()
 	defer func() {
 		cancel()
@@ -463,7 +533,11 @@ func (c *Core) Pair(input string) (string, error) {
 	}()
 	input = strings.TrimSpace(input)
 	res, err := c.cl.PairProgress(ctx, input, func(step string) {
-		c.disp.post(func(l Listener) { l.OnPairingStep(step) })
+		c.disp.post(func(l Listener) {
+			if c.pairGen.Load() == gen {
+				l.OnPairingStep(step)
+			}
+		})
 	})
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -504,7 +578,8 @@ func pairOutcome(input string, err error) pairResult {
 		return pairResult{Outcome: PairExpired, Code: code}
 	case errors.Is(err, client.ErrBadCode), errors.Is(err, pairing.ErrBadInvite):
 		return fail(CodeBadCode)
-	case errors.Is(err, client.ErrNotFound):
+	case errors.Is(err, client.ErrNotFound), errors.Is(err, pairing.ErrUnreachable):
+		// Rien n'a été présenté à une machine : aucun essai compté.
 		return fail(CodeMachineNotFound)
 	case errors.Is(err, pairing.ErrBusy):
 		return fail(CodePairingBusy)
@@ -523,6 +598,8 @@ func (c *Core) CancelPairing() {
 	defer c.mu.Unlock()
 	if c.pairCancel != nil {
 		c.pairCancel()
+		// Les étapes encore en file ne sont plus livrées.
+		c.pairGen.Add(1)
 	}
 }
 
@@ -573,7 +650,7 @@ func (c *Core) PendingApprovals() (string, error) {
 					continue
 				}
 				for _, a := range s.Approvals {
-					out = append(out, pendingApproval{MachineID: ml.id, SessionID: s.ID, Cwd: s.Cwd, Approval: a})
+					out = append(out, pendingApproval{MachineID: ml.id, SessionID: s.ID, Cwd: s.Cwd, CreatedAt: a.RequestedAt, Approval: a})
 				}
 			}
 		}

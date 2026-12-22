@@ -13,7 +13,7 @@ import (
 	"github.com/bornholm/teskatl/internal/remote/client"
 )
 
-const remoteUsage = `Usage : teskatl remote <pair|machines|rename|forget> [options]
+const remoteUsage = `Usage : teskatl remote <pair|machines|rename|forget|unpair> [options]
 Client distant : joue le rôle du téléphone depuis un terminal, avec son
 propre répertoire d'état (--client-state).
   pair <contenu-ou-code>   s'appaire avec une machine : contenu du QR code
@@ -22,6 +22,8 @@ propre répertoire d'état (--client-state).
   rename <machine> <nom>   renomme une machine sur ce client
   forget <machine>         oublie une machine sur ce client (sans la
                            prévenir : ce n'est pas une révocation)
+  unpair <machine>         demande à la machine de révoquer cet appareil,
+                           puis l'oublie
 Ensuite : teskatl sessions --remote <machine>, teskatl attach --remote
 <machine> <session>.`
 
@@ -30,6 +32,7 @@ type remoteOptions struct {
 	state      *string
 	name       *string
 	rendezvous listFlag
+	relays     listFlag
 	forceRelay *bool
 	noMDNS     *bool
 	verbose    *bool
@@ -40,12 +43,13 @@ func remoteFlags(fs *flag.FlagSet) *remoteOptions {
 	host, _ := os.Hostname()
 	o := &remoteOptions{
 		state:      fs.String("client-state", clientStateDir(), "répertoire d'état du client distant ($TESKATL_CLIENT_STATE le remplace aussi)"),
-		name:       fs.String("device-name", "teskatl-cli@"+host, "nom proposé aux machines à l'appairage"),
-		forceRelay: fs.Bool("force-relay", false, "ne passer que par les relais de la machine (essai du chemin relayé)"),
+		name:       fs.String("device-name", "", "nom de cet appareil : proposé à l'appairage (défaut : teskatl-cli@"+host+"), et annoncé aux machines appairées s'il est donné"),
+		forceRelay: fs.Bool("force-relay", false, "ne passer que par des relais : ceux de la machine et ceux de --relay (essai du chemin relayé)"),
 		noMDNS:     fs.Bool("no-mdns", false, "ne pas chercher les machines sur le réseau local"),
 		verbose:    fs.Bool("verbose", false, "journal du client distant sur la sortie d'erreur"),
 	}
 	fs.Var(&o.rendezvous, "rendezvous", "serveur de rendez-vous à interroger, multiaddr terminée par /p2p/<id> (répétable)")
+	fs.Var(&o.relays, "relay", "relais par lequel joindre les machines, en plus des leurs, multiaddr terminée par /p2p/<id> (répétable)")
 	return o
 }
 
@@ -55,15 +59,22 @@ func (o *remoteOptions) open() (*client.Client, error) {
 	if *o.verbose {
 		level = slog.LevelDebug
 	}
+	name, announce := *o.name, *o.name != ""
+	if !announce {
+		host, _ := os.Hostname()
+		name = "teskatl-cli@" + host
+	}
 	return client.New(client.Options{
-		StateDir:   *o.state,
-		DeviceName: *o.name,
-		ClientName: "teskatl-cli",
-		Version:    version,
-		Rendezvous: o.rendezvous.values,
-		MDNS:       !*o.noMDNS,
-		ForceRelay: *o.forceRelay,
-		Logger:     slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})),
+		StateDir:     *o.state,
+		DeviceName:   name,
+		AnnounceName: announce,
+		ClientName:   "teskatl-cli",
+		Version:      version,
+		Rendezvous:   o.rendezvous.values,
+		Relays:       o.relays.values,
+		MDNS:         !*o.noMDNS,
+		ForceRelay:   *o.forceRelay,
+		Logger:       slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})),
 	})
 }
 
@@ -125,6 +136,20 @@ func runRemote(args []string) int {
 			err := rc.ForgetMachine(a[0])
 			if err == nil {
 				fmt.Println("Machine oubliée sur ce client. Elle autorise toujours cet appareil tant qu'elle ne l'a pas révoqué.")
+			}
+			return err
+		})
+	case "unpair":
+		return remoteChange("unpair", "<machine>", 1, args, func(rc *client.Client, a []string) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			d, err := rc.Unpair(ctx, a[0])
+			if err == nil {
+				name := d.Name
+				if name == "" {
+					name = rc.PeerID()
+				}
+				fmt.Printf("Appareil %s révoqué par la machine, machine oubliée sur ce client.\n", name)
 			}
 			return err
 		})

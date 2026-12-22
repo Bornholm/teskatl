@@ -359,3 +359,41 @@ func TestCancelDuringRefusedAccept(t *testing.T) {
 		t.Fatalf("issue : %+v", r)
 	}
 }
+
+// Claim distingue une machine injoignable (rien n'a pu coûter d'essai)
+// d'un échange coupé après l'envoi du code (un essai a pu être compté) :
+// ni l'un ni l'autre ne passe pour une offre absente.
+func TestClaimFailureKinds(t *testing.T) {
+	machine, device, _ := pair(t)
+	code, err := ParseCode("227-panier-elephant-tresor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghost, err := libp2p.New(libp2p.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghostID := ghost.LocalPeer()
+	ghost.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := Claim(ctx, device, ghostID, code, nil); !errors.Is(err, ErrUnreachable) {
+		t.Fatalf("machine injoignable : %v", err)
+	}
+	cut, err := libp2p.New(libp2p.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cut.Close()
+	cut.RegisterHandler(Protocol, func(_ context.Context, st transport.Stream) {
+		buf := make([]byte, 64)
+		st.Read(buf)
+		st.Reset()
+	})
+	device.AddPeer(transport.PeerInfo{ID: cut.LocalPeer(), Addrs: cut.Addrs()})
+	_ = machine
+	_, err = Claim(ctx, device, cut.LocalPeer(), code, nil)
+	if err == nil || errors.Is(err, ErrNoOffer) || errors.Is(err, ErrUnreachable) || !errors.Is(err, ErrAborted) {
+		t.Fatalf("échange coupé : %v", err)
+	}
+}

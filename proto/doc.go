@@ -177,7 +177,9 @@
 // MaxFrame au plus. Le premier message est "client_hello". Un pair non
 // appairé ou révoqué reçoit "refused" (code unauthorized) avant toute
 // lecture ; la révocation coupe ses flux ouverts. Les messages
-// d'administration n'y sont pas servis. Les instructions et décisions d'un
+// d'administration n'y sont pas servis, sauf "revoke_self" : l'appareil
+// retire son propre appairage (réponse "device", puis la machine coupe
+// tous ses flux). Les instructions et décisions d'un
 // appareil portent son nom dans "origin" ou "decider".
 //
 // Les fichiers d'un appareil passent par des flux ProtocolFile, à part :

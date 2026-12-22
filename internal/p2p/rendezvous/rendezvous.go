@@ -202,6 +202,30 @@ type Client struct {
 
 	mu    sync.Mutex
 	extra []transport.PeerInfo
+	// regs : issue de la dernière inscription auprès de chaque serveur.
+	regs map[transport.PeerID]Registration
+}
+
+// Registration est l'issue de la dernière inscription auprès d'un
+// serveur (diagnostic).
+type Registration struct {
+	Server transport.PeerID
+	// At : date de la dernière tentative.
+	At time.Time
+	// Err : échec de la dernière tentative, nil si elle a réussi.
+	Err error
+}
+
+// Registrations rend l'issue de la dernière inscription auprès de chaque
+// serveur déjà essayé.
+func (c *Client) Registrations() map[transport.PeerID]Registration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[transport.PeerID]Registration, len(c.regs))
+	for k, v := range c.regs {
+		out[k] = v
+	}
+	return out
 }
 
 // AddServers ajoute des serveurs de rendez-vous (après le démarrage) ; ils servent dès la prochaine inscription ou recherche.
@@ -319,6 +343,12 @@ func (c *Client) registerAll(ctx context.Context, ns discovery.Namespace, addrs 
 		rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := c.call(rctx, s.ID, request{Op: opRegister, Namespace: string(ns), Addrs: addrs}, nil)
 		cancel()
+		c.mu.Lock()
+		if c.regs == nil {
+			c.regs = map[transport.PeerID]Registration{}
+		}
+		c.regs[s.ID] = Registration{Server: s.ID, At: time.Now(), Err: err}
+		c.mu.Unlock()
 		if err != nil {
 			errList = append(errList, err)
 		}

@@ -125,6 +125,9 @@ func uploadPath(c fileClient, ref, path, direction, caption string) (proto.FileI
 	return files.Send(ctx, c, info, f, files.ChunkSize, nil)
 }
 
+// chmodFile donne ses droits au fichier récupéré (remplacé par les tests).
+var chmodFile = os.Chmod
+
 // saveFile récupère un fichier vérifié dans dest : un répertoire (le nom du
 // fichier, assaini, y est pris), ou un chemin de fichier qui n'existe pas.
 // Rien n'est écrasé : un nom pris dans un répertoire reçoit un suffixe. Le
@@ -158,7 +161,12 @@ func saveFile(c fileClient, info proto.FileInfo, dest string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_ = os.Chmod(tmp.Name(), 0o644)
+	// Les droits d'un fichier ordinaire, et non ceux, privés, du fichier
+	// temporaire. Un échec n'est pas passé sous silence : rien n'est mis
+	// en place.
+	if err := chmodFile(tmp.Name(), 0o644); err != nil {
+		return "", fmt.Errorf("droits du fichier : %w", err)
+	}
 	for i := 0; i < 1000; i++ {
 		target := filepath.Join(dir, suffixed(name, i))
 		err := os.Link(tmp.Name(), target)

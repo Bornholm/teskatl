@@ -1,0 +1,43 @@
+# Démon Teskatl, en service systemd utilisateur.
+#
+#   make install                      # binaire dans ~/.local/bin
+#   make install-service              # cette unité dans ~/.config/systemd/user
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now teskatl
+#   loginctl enable-linger "$USER"    # optionnel : démarrer sans session ouverte
+#   journalctl --user -u teskatl      # journal du démon
+#
+# Le binaire est attendu dans ~/.local/bin (make install-service écrit le
+# chemin réel si PREFIX est changé). Le socket est
+# $XDG_RUNTIME_DIR/teskatl/daemon.sock et l'état ~/.local/state/teskatl :
+# les chemins par défaut, ceux que l'extension Pi et les commandes teskatl
+# utilisent aussi. Configuration : teskatl init, puis
+# systemctl --user restart teskatl ; vérification : teskatl doctor.
+#
+# Un seul démon tourne par socket et par fichier d'état (verrous). Si
+# l'extension Pi a déjà démarré un démon, celui du service s'arrête avec le
+# code 4 sans relance : arrêter ce démon (teskatl status donne son pid),
+# puis systemctl --user restart teskatl.
+[Unit]
+Description=Teskatl, démon des sessions d'agents de code
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/teskatl daemon --state %S/teskatl/state.db
+Restart=on-failure
+RestartSec=5s
+# 4 : un autre démon tient déjà le socket ou l'état ; le relancer ne
+# changerait rien.
+RestartPreventExitStatus=4
+# Arrêt propre : les journaux sont fermés, les adaptateurs se
+# reconnecteront au prochain démarrage.
+KillSignal=SIGTERM
+TimeoutStopSec=30s
+# Pas de ProtectHome ni de PrivateTmp : les agents déposent et lisent des
+# fichiers dans leurs répertoires de travail, sous le répertoire personnel.
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

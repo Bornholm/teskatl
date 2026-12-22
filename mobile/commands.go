@@ -326,17 +326,34 @@ func (ml *machineLink) deliver(id string) bool {
 	}
 	c.cmdMu.Unlock()
 	c.emitCommand(cmd)
+	if h := afterSendingHook; h != nil {
+		h(id)
+	}
 
 	var content []proto.Content
 	if strings.TrimSpace(cmd.Text) != "" {
 		content = proto.TextContent(cmd.Text)
 	}
 	if len(cmd.Attachments) > 0 {
-		files, ready, _ := c.attachmentContent(cmd)
+		files, ready, af := c.attachmentContent(cmd)
 		if !ready {
-			// Pièce jointe retirée depuis le premier envoi : la commande
-			// reste en l'état, comme après une coupure.
-			return false
+			// Pièce jointe changée depuis la vérification : l'instruction
+			// n'est pas partie. Elle échoue si la pièce a disparu ou
+			// échoué (attachment_failed), sinon (lecture impossible)
+			// elle retourne en file ; jamais elle ne reste en envoi.
+			ml.setCommand(id, func(cmd *commandView) bool {
+				if cmd.State != CommandSending {
+					return false
+				}
+				cmd.Attempts = max(0, cmd.Attempts-1)
+				if af != nil {
+					cmd.State, cmd.Failure = CommandFailed, af
+				} else {
+					cmd.State = CommandQueued
+				}
+				return true
+			})
+			return af != nil
 		}
 		content = append(content, files...)
 	}
@@ -401,6 +418,9 @@ func (ml *machineLink) deliver(id string) bool {
 	})
 	return true
 }
+
+// afterSendingHook est appelé quand une commande passe en envoi (tests).
+var afterSendingHook func(id string)
 
 // maxSendAttempts borne les envois d'une commande sans accusé final.
 const maxSendAttempts = 3

@@ -3,6 +3,7 @@
     "machine_id": "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
     "session_id": "s-7f3a",
     "cwd": "/home/dev/projet",
+    "created_at": "2026-12-21T09:30:00Z",
     "approval": {
       "id": "ap-1",
       "turn_id": "t-3",
@@ -15,7 +16,8 @@
         "status": "pending"
       },
       "source": "policy",
-      "deadline": "2026-12-21T09:31:30Z"
+      "deadline": "2026-12-21T09:31:30Z",
+      "requested_at": "2026-12-21T09:30:00Z"
     }
   }
 ]

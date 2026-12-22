@@ -85,8 +85,14 @@ export function socketDirProblem(dir: string): string | undefined {
 	return undefined;
 }
 
-/** Commande qui démarre le démon sur ce socket. */
+/**
+ * Commande qui démarre le démon sur ce socket. Avec TESKATL_SPAWN=systemd,
+ * l'extension démarre le service systemd utilisateur (teskatl.service) au
+ * lieu d'un démon détaché : un seul démon, supervisé, sur le socket et
+ * l'état par défaut.
+ */
 export function defaultDaemonCommand(socketPath: string, env: NodeJS.ProcessEnv = process.env): string[] {
+	if (env.TESKATL_SPAWN === "systemd") return ["systemctl", "--user", "start", "teskatl.service"];
 	const bin = env.TESKATL_BIN || "teskatl";
 	return [bin.startsWith("~/") ? join(homedir(), bin.slice(2)) : bin, "daemon", "--socket", socketPath];
 }

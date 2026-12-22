@@ -423,5 +423,6 @@ describe("DaemonLink", () => {
 		assert.equal(defaultSocketPath({ TESKATL_SOCKET: "/x.sock" }), "/x.sock");
 		assert.equal(defaultSocketPath({ XDG_RUNTIME_DIR: "/run/user/7" }), "/run/user/7/teskatl/daemon.sock");
 		assert.deepEqual(defaultDaemonCommand("/s", { TESKATL_BIN: "/opt/teskatl" }), ["/opt/teskatl", "daemon", "--socket", "/s"]);
+		assert.deepEqual(defaultDaemonCommand("/s", { TESKATL_SPAWN: "systemd", TESKATL_BIN: "/opt/teskatl" }), ["systemctl", "--user", "start", "teskatl.service"]);
 	});
 });

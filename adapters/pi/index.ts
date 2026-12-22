@@ -12,6 +12,8 @@
 //   TESKATL_SOCKET   chemin du socket du démon
 //   TESKATL_BIN      commande du démon, démarré s'il ne répond pas (défaut : teskatl)
 //   TESKATL_NO_SPAWN ne jamais démarrer le démon (1)
+//   TESKATL_SPAWN    systemd : démarrer le service systemd utilisateur teskatl au lieu
+//                    d'un démon détaché (avec l'unité deploy/systemd/teskatl.service)
 //   TESKATL_DISABLE  désactiver l'extension (1)
 //   TESKATL_PI_LOG   fichier de journal de l'extension
 //   TESKATL_APPROVALS          politique d'approbation : never, destructive (défaut), always

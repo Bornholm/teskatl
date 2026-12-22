@@ -156,6 +156,8 @@ func (r *Registry) RequestApproval(sessionID string, a Adapter, ap proto.Approva
 		return nil
 	}
 	ap.Resolution = nil
+	now := r.opts.Now().UTC()
+	ap.RequestedAt = &now
 	cp := ap
 	// La demande n'existe qu'une fois journalisée : en cas d'échec, ni la
 	// description de la session ni les clients ne la voient, et le flux

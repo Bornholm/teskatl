@@ -237,6 +237,13 @@ func TestFilesEndToEnd(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dest, "rapport (1).bin")); !os.IsNotExist(err) {
 		t.Fatal("fichier récupéré non effacé")
 	}
+	// Le fichier reçu effacé garde sa trace ; un second retrait l'ôte.
+	if js, err := c2.Transfer(offered.ID); err != nil || decode[transferView](t, js).State != TransferDeletedLocally {
+		t.Fatalf("trace du fichier effacé : %s %v", js, err)
+	}
+	if err := c2.RemoveTransfer(offered.ID, false); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c2.Transfer(offered.ID); CodeOf(errText(err)) != CodeUnknownTransfer {
 		t.Fatalf("transfert retiré : %v", err)
 	}

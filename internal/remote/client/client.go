@@ -40,6 +40,8 @@ var (
 	// ErrUnauthorized : la machine refuse cet appareil (jamais appairé ou
 	// révoqué). Un nouvel appairage est nécessaire (F04-08, ERR-15).
 	ErrUnauthorized = errors.New("cet appareil n'est pas autorisé sur la machine : un nouvel appairage est nécessaire")
+	// ErrBadOption : une option du client est invalide.
+	ErrBadOption = errors.New("option invalide")
 	// ErrUnknownMachine : aucune machine appairée ne correspond.
 	ErrUnknownMachine = errors.New("machine inconnue")
 )
@@ -50,6 +52,10 @@ type Options struct {
 	StateDir string
 	// DeviceName est le nom que l'appareil propose aux machines.
 	DeviceName string
+	// AnnounceName annonce DeviceName aux machines appairées à chaque
+	// connexion : un nom changé depuis l'appairage y est appliqué. Sans
+	// lui, DeviceName ne sert qu'aux appairages.
+	AnnounceName bool
 	// ClientName et Version présentent le client au démon.
 	ClientName string
 	Version    string
@@ -59,6 +65,11 @@ type Options struct {
 	// Rendezvous : serveurs de rendez-vous à interroger en plus de ceux des
 	// machines, pour trouver une machine à partir du seul code.
 	Rendezvous []string
+	// Relays : relais Circuit v2 (multiaddrs terminées par /p2p/<id>) par
+	// lesquels joindre une machine, en plus des siens : pour un
+	// appairage par le seul code hors du réseau local, quand le
+	// rendez-vous ne donne pas de chemin joignable.
+	Relays []string
 	// MDNS cherche les machines sur le réseau local.
 	MDNS bool
 	// ForceRelay n'essaie que les circuits des relais des machines (essais
@@ -106,6 +117,9 @@ func New(opts Options) (*Client, error) {
 	if opts.ClientName == "" {
 		opts.ClientName = "teskatl-remote"
 	}
+	if _, err := libp2p.PeerInfos(opts.Relays); err != nil {
+		return nil, fmt.Errorf("%w : relais : %v", ErrBadOption, err)
+	}
 	if err := os.MkdirAll(opts.StateDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -139,6 +153,34 @@ func (c *Client) Close() error {
 
 // PeerID rend l'identité réseau de l'appareil.
 func (c *Client) PeerID() string { return string(c.tr.LocalPeer()) }
+
+// DeviceName rend le nom que l'appareil propose aux machines.
+func (c *Client) DeviceName() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.opts.DeviceName
+}
+
+// announcedName rend le nom annoncé à la connexion, ou "".
+func (c *Client) announcedName() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.opts.AnnounceName {
+		return ""
+	}
+	return c.opts.DeviceName
+}
+
+// SetDeviceName change le nom de l'appareil : il est proposé aux
+// prochains appairages et annoncé aux machines appairées à chaque
+// connexion (client_hello, AnnounceName devient vrai), les connexions
+// ouvertes gardant l'ancien.
+func (c *Client) SetDeviceName(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.opts.DeviceName = name
+	c.opts.AnnounceName = true
+}
 
 func (c *Client) machinesPath() string { return filepath.Join(c.opts.StateDir, "machines.json") }
 
@@ -281,6 +323,41 @@ func (c *Client) seen(id string) {
 	_ = c.saveLocked()
 }
 
+// reachTimeout borne la demande des moyens de joindre une machine.
+const reachTimeout = 5 * time.Second
+
+// refreshReach demande à une machine connectée comment la joindre
+// (status.reach) et le garde : ses relais et rendez-vous actuels, et ses
+// adresses en plus de celles déjà connues. Une machine reconfigurée après
+// l'appairage reste ainsi joignable hors du réseau local. Sans réponse,
+// rien ne change.
+func (c *Client) refreshReach(ctx context.Context, cl *clientapi.Client, id string) {
+	ctx, cancel := context.WithTimeout(ctx, reachTimeout)
+	defer cancel()
+	st, err := cl.Status(ctx)
+	if err != nil || st.Reach == nil {
+		return
+	}
+	r := st.Reach
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.machines[id]
+	if !ok {
+		return
+	}
+	addrs := mergeAddrs(r.Addrs, m.Addrs)
+	if slices.Equal(addrs, m.Addrs) && slices.Equal(r.Relays, m.Relays) && slices.Equal(r.Rendezvous, m.Rendezvous) {
+		return
+	}
+	m.Addrs, m.Relays, m.Rendezvous = addrs, r.Relays, r.Rendezvous
+	c.machines[id] = m
+	if err := c.saveLocked(); err != nil {
+		c.opts.Logger.Warn("adresses de la machine non gardées", "machine", id, "err", err)
+		return
+	}
+	c.opts.Logger.Debug("moyens de joindre la machine mis à jour", "machine", id, "addrs", len(addrs), "relays", len(r.Relays), "rendezvous", len(r.Rendezvous))
+}
+
 // relocate garde les adresses trouvées pour une machine, pour que la
 // prochaine connexion les essaie d'emblée.
 func (c *Client) relocate(id string, addrs []string) {
@@ -314,6 +391,13 @@ func (c *Client) addPeer(id string, addrs, relays []string) {
 			list = append(list, a)
 		}
 	}
-	list = append(list, circuits(id, relays)...)
+	// Les relais de la machine d'abord, puis ceux du client.
+	seen := map[string]bool{}
+	for _, r := range append(append([]string{}, relays...), c.opts.Relays...) {
+		if !seen[r] {
+			seen[r] = true
+			list = append(list, circuits(id, []string{r})...)
+		}
+	}
 	c.tr.AddPeer(transport.PeerInfo{ID: transport.PeerID(id), Addrs: list})
 }

@@ -28,7 +28,10 @@ type Options struct {
 	Files *files.Store
 	// Version est la version du démon, rendue par get_status.
 	Version string
-	Logger  *slog.Logger
+	// StatePath et ConfigPath : fichiers d'état et de configuration du
+	// démon, rendus par get_status (diagnostic).
+	StatePath, ConfigPath string
+	Logger                *slog.Logger
 	// HelloTimeout borne l'attente du premier message. Par défaut 10 s.
 	HelloTimeout time.Duration
 	// WriteTimeout borne chaque écriture vers un pair. Par défaut 10 s : un

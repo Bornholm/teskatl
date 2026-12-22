@@ -95,6 +95,16 @@ func (n *Node) serveDevice(st transport.Stream, protocol string) {
 		_ = ds.Send(&proto.Refused{Code: proto.CodeBadRequest, Message: "premier message inattendu : " + m.MessageType()})
 		return
 	}
+	if protocol == proto.ProtocolSession && h.DeviceName != "" {
+		// Nom changé sur l'appareil depuis l'appairage.
+		if d, changed, err := n.opts.Devices.Announce(peer, h.DeviceName); err != nil {
+			log.Warn("nom annoncé non enregistré", "err", err)
+		} else if changed {
+			log.Info("appareil renommé par lui-même", "name", d.Name)
+			dev = d
+			log = n.opts.Logger.With("peer", peer, "device", dev.Name)
+		}
+	}
 	opts := clientapi.Options{
 		Registry: n.opts.Registry,
 		// Les commandes et les décisions portent le nom de l'appareil.
@@ -113,6 +123,16 @@ func (n *Node) serveDevice(st transport.Stream, protocol string) {
 	}
 	opts.Status = n.clientStatus
 	opts.FilesElsewhere = proto.ProtocolFile
+	// Seule requête d'administration ouverte à un appareil : retirer son
+	// propre appairage. Les autres restent réservées aux clients locaux
+	// (bad_request).
+	opts.Handle = func(m proto.Message) bool {
+		rs, ok := m.(*proto.RevokeSelf)
+		if ok {
+			n.revokeSelf(peer, ds, rs.ID)
+		}
+		return ok
+	}
 	log.Info("appareil connecté", "client", h.Client, "path", n.pathOf(peer))
 	clientapi.Serve(ds, h, opts)
 	log.Info("appareil déconnecté")
@@ -157,7 +177,15 @@ func (n *Node) dropFiles(peer string, ids map[string]struct{}) int {
 // ni processus.
 func (n *Node) clientStatus(id string, version int) *proto.Status {
 	sessions, active, adapters := n.opts.Registry.Counts()
-	return &proto.Status{ID: id, Version: n.opts.Version, ProtocolVersion: version, Sessions: sessions, ActiveSessions: active, Adapters: adapters}
+	st := &proto.Status{ID: id, Version: n.opts.Version, ProtocolVersion: version, Sessions: sessions, ActiveSessions: active, Adapters: adapters}
+	if n.tr != nil {
+		st.Reach = &proto.MachineReach{
+			Addrs:      n.sharedAddrs(),
+			Relays:     phoneAddrs(n.opts.Relays, n.opts.ShareLocalAddrs),
+			Rendezvous: phoneAddrs(n.opts.Rendezvous, n.opts.ShareLocalAddrs),
+		}
+	}
+	return st
 }
 
 // pathOf rend le chemin vers un pair : "direct", "relayed" ou vide.

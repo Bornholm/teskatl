@@ -4,6 +4,8 @@ import "time"
 
 // Administration de l'accès distant, réservée aux clients locaux : un
 // client distant qui envoie ces messages reçoit une erreur bad_request.
+// Seule exception : revoke_self, par lequel un appareil appairé retire son
+// propre appairage, et seulement le sien.
 
 // Types des messages d'administration.
 const (
@@ -12,6 +14,9 @@ const (
 	TypeListDevices  = "list_devices"
 	TypeRevokeDevice = "revoke_device"
 	TypeRenameDevice = "rename_device"
+
+	// Appareil distant vers démon.
+	TypeRevokeSelf = "revoke_self"
 
 	// Démon vers client local.
 	TypePairOffer  = "pair_offer"
@@ -117,7 +122,16 @@ type RenameDevice struct {
 	Name   string `json:"name"`
 }
 
-// DeviceMsg répond à RevokeDevice et RenameDevice.
+// RevokeSelf est envoyé par un appareil appairé, sur son flux de session
+// (/teskatl/session/1), pour retirer son propre appairage : la machine le
+// révoque, répond par DeviceMsg (même ID), puis coupe tous ses flux.
+// L'appareil oublie alors la machine. Un client local reçoit bad_request :
+// il dispose de revoke_device.
+type RevokeSelf struct {
+	ID string `json:"id"`
+}
+
+// DeviceMsg répond à RevokeDevice, RenameDevice et RevokeSelf.
 type DeviceMsg struct {
 	ID     string     `json:"id"`
 	Device DeviceInfo `json:"device"`
@@ -135,12 +149,26 @@ type RemoteStatus struct {
 	Addrs      []string      `json:"addrs,omitempty"`
 	Relays     []RelayStatus `json:"relays,omitempty"`
 	Rendezvous []string      `json:"rendezvous,omitempty"`
+	// RendezvousStatus : inscription de la machine à chaque serveur de
+	// rendez-vous configuré.
+	RendezvousStatus []RendezvousStatus `json:"rendezvous_status,omitempty"`
 	// Pairing : une procédure d'appairage est ouverte.
 	Pairing bool `json:"pairing,omitempty"`
 	// Devices : nombre d'appareils autorisés.
 	Devices int `json:"devices"`
 	// Connected : appareils connectés.
 	Connected []DeviceInfo `json:"connected,omitempty"`
+}
+
+// RendezvousStatus décrit l'inscription à un serveur de rendez-vous.
+type RendezvousStatus struct {
+	Addr string `json:"addr"`
+	// Registered : la dernière inscription a réussi.
+	Registered bool `json:"registered"`
+	// At : date de la dernière tentative ; absente avant la première.
+	At *time.Time `json:"at,omitempty"`
+	// Error : échec de la dernière tentative.
+	Error string `json:"error,omitempty"`
 }
 
 // RelayStatus décrit un relais configuré.
@@ -160,6 +188,7 @@ func (Devices) MessageType() string      { return TypeDevices }
 func (RevokeDevice) MessageType() string { return TypeRevokeDevice }
 func (RenameDevice) MessageType() string { return TypeRenameDevice }
 func (DeviceMsg) MessageType() string    { return TypeDevice }
+func (RevokeSelf) MessageType() string   { return TypeRevokeSelf }
 
 func init() {
 	for t, mk := range map[string]func() Message{
@@ -171,6 +200,7 @@ func init() {
 		TypeRevokeDevice: func() Message { return &RevokeDevice{} },
 		TypeRenameDevice: func() Message { return &RenameDevice{} },
 		TypeDevice:       func() Message { return &DeviceMsg{} },
+		TypeRevokeSelf:   func() Message { return &RevokeSelf{} },
 	} {
 		decoders[t] = mk
 	}

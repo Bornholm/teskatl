@@ -296,12 +296,22 @@ func (c *Core) CancelTransfer(transferID string) error {
 	return nil
 }
 
-// finishCancelled marque un transfert annulé.
+// finishCancelled marque annulé un transfert encore actif. Un transfert
+// arrivé à son terme entre-temps (vérifié, échoué) garde son issue : son
+// fichier est bel et bien sur la machine ou sur le téléphone.
 func (c *Core) finishCancelled(id string) {
+	cancelled := false
 	t, _ := c.setTransfer(id, func(t *transferView) bool {
+		if !activeTransfer(t.State) {
+			return false
+		}
 		t.State, t.Failure = TransferCancelled, nil
+		cancelled = true
 		return true
 	})
+	if !cancelled {
+		return
+	}
 	if t != nil && t.Direction == DirectionToClient {
 		os.Remove(c.partPath(id))
 	}
@@ -341,7 +351,12 @@ func (c *Core) ResumeTransfer(transferID string) (string, error) {
 // en cours ; une récupération partielle est effacée, et avec
 // deleteLocalFile le fichier récupéré aussi. Un envoi joint à une
 // instruction pas encore partie ne peut pas l'être (transfer_in_use).
-// OnTransfer reçoit le transfert avec deleted à vrai.
+// OnTransfer reçoit le transfert avec deleted à vrai. Exception : un
+// fichier reçu (vérifié) effacé avec deleteLocalFile garde sa trace, en
+// deleted_locally, et DownloadFile le récupère de nouveau ; un second
+// RemoveTransfer le retire. Seul le téléphone
+// est touché : un envoi vérifié reste sur la machine, où il appartient à
+// la session (les autres clients le voient) jusqu'à son expiration.
 func (c *Core) RemoveTransfer(transferID string, deleteLocalFile bool) error {
 	if err := c.checkOpen(); err != nil {
 		return err
@@ -359,6 +374,11 @@ func (c *Core) RemoveTransfer(transferID string, deleteLocalFile bool) error {
 			return errorf(CodeTransferInUse, "joint à l'instruction %s, pas encore partie", cmd.ID)
 		}
 	}
+	if deleteLocalFile && t.Direction == DirectionToClient && t.State == TransferVerified {
+		// Un fichier reçu effacé du téléphone garde sa trace : il se
+		// récupère de nouveau tant que la machine l'a.
+		return c.deleteReceivedLocally(t)
+	}
 	c.stopTransfer(transferID, stopRemoved)
 	os.Remove(c.partPath(transferID))
 	if deleteLocalFile && t.LocalPath != "" {
@@ -375,6 +395,24 @@ func (c *Core) RemoveTransfer(transferID string, deleteLocalFile bool) error {
 	t.Deleted = true
 	c.emitTransfer(t)
 	return nil
+}
+
+// deleteReceivedLocally efface le fichier reçu et passe le transfert en
+// deleted_locally.
+func (c *Core) deleteReceivedLocally(t *transferView) error {
+	if t.LocalPath != "" {
+		if err := os.Remove(t.LocalPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errorf(CodeDestinationRefused, "fichier récupéré non effacé : %v", err)
+		}
+	}
+	_, err := c.setTransfer(t.ID, func(x *transferView) bool {
+		if x.State != TransferVerified {
+			return false
+		}
+		x.State, x.LocalPath, x.Failure = TransferDeletedLocally, "", nil
+		return true
+	})
+	return err
 }
 
 // Transfers rend les transferts d'une session (tableau de transfer), dans
@@ -474,11 +512,8 @@ func (c *Core) resumeTransfers() {
 
 // startTransfer lance un transfert dans sa goroutine, s'il n'y est pas.
 func (c *Core) startTransfer(id string) {
-	c.mu.Lock()
-	closed := c.closed
-	c.mu.Unlock()
 	c.tmu.Lock()
-	if closed || c.running[id] != nil {
+	if c.tclosed || c.running[id] != nil {
 		c.tmu.Unlock()
 		return
 	}

@@ -173,19 +173,30 @@ export class PromptHandler {
 					lines.push(attachmentLine(got, inline));
 				}
 			}
-			for (const got of placed) {
-				files.received({
-					id: got.file.id,
-					name: got.file.name,
-					size: got.file.size,
-					mime_type: got.file.mime_type,
-					sha256: got.file.sha256,
-					path: got.rel,
-				});
-			}
 			const text = [...texts, ...lines].join("\n");
 			const content: PiUserContent = images.length > 0 ? [{ type: "text", text }, ...images] : text;
-			this.inject(p, { content, text });
+			// L'agent reçoit l'instruction avant que ses pièces soient
+			// annoncées : une instruction refusée n'annonce rien et ne
+			// laisse rien dans la boîte de réception.
+			if (!this.inject(p, { content, text })) {
+				await discard();
+				return;
+			}
+			for (const got of placed) {
+				try {
+					files.received({
+						id: got.file.id,
+						name: got.file.name,
+						size: got.file.size,
+						mime_type: got.file.mime_type,
+						sha256: got.file.sha256,
+						path: got.rel,
+					});
+				} catch (err) {
+					// L'instruction est partie : elle n'est plus rejetée.
+					this.log?.(`annonce de ${got.rel} : ${String(err)}`);
+				}
+			}
 		} catch (err) {
 			this.log?.(`instruction ${p.command_id} : ${String(err)}`);
 			await discard();
@@ -193,7 +204,8 @@ export class PromptHandler {
 		}
 	}
 
-	private inject(p: Prompt, prepared: { content: PiUserContent; text: string }): void {
+	/** Transmet l'instruction à l'agent ; false si l'agent l'a refusée (déjà rejetée). */
+	private inject(p: Prompt, prepared: { content: PiUserContent; text: string }): boolean {
 		const reject = (code: string, message: string) => this.reject(p.command_id, code, message);
 		this.translator.expect(p.command_id, prepared.text);
 		const timer = setTimeout(() => this.expire(p.command_id), this.timeoutMs);
@@ -201,9 +213,11 @@ export class PromptHandler {
 		this.pending.push({ commandId: p.command_id, text: prepared.text, timer });
 		try {
 			this.agent.sendUserMessage(prepared.content, { deliverAs: deliverAs(p.delivery) });
+			return true;
 		} catch (err) {
 			this.drop(p.command_id);
 			reject(Codes.agentRejected, err instanceof Error ? err.message : String(err));
+			return false;
 		}
 	}
 

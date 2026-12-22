@@ -643,7 +643,7 @@ func TestThroughRelay(t *testing.T) {
 	if _, err := libp2p.StartRelayService(relay, libp2p.RelayLimits{}); err != nil {
 		t.Fatal(err)
 	}
-	f := newFixture(t, Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, Relays: relay.Addrs()[:1]})
+	f := newFixture(t, Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, Relays: relay.Addrs()[:1], ShareLocalAddrs: true})
 	c := newClient(t, "Pixel", client.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, ForceRelay: true})
 	f.pairClient(t, c)
 	m, _ := c.Machine("poste")

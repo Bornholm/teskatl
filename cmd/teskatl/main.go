@@ -22,6 +22,9 @@ const (
 	exitFailure     = 1
 	exitUsage       = 2
 	exitUnreachable = 3
+	// exitRunning : un autre démon tient déjà le socket ou le fichier
+	// d'état. L'unité systemd ne relance pas le service sur ce code.
+	exitRunning = 4
 )
 
 type command struct {
@@ -36,6 +39,8 @@ var commands []command
 func init() {
 	commands = []command{
 		{name: "daemon", summary: "démarre le démon au premier plan", run: runDaemon},
+		{name: "init", summary: "écrit la configuration du démon : nom, relais, rendez-vous", run: runInit},
+		{name: "doctor", summary: "vérifie le démon, l'accès distant, les relais et les appareils", run: runDoctor},
 		{name: "status", summary: "affiche l'état du démon", run: runStatus},
 		{name: "sessions", summary: "liste les sessions, avec leur agent et leur état", run: runSessions},
 		{name: "attach", summary: "suit une session et envoie chaque ligne saisie comme instruction (--remote : sur une machine appairée)", run: runAttach},

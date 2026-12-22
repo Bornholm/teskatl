@@ -561,7 +561,7 @@ func TestApprovalAndInterrupt(t *testing.T) {
 		return len(pending) == 1
 	})
 	ap := pending[0]
-	if ap.MachineID != m.ID || ap.SessionID != d.session || ap.Approval.ToolCall == nil {
+	if ap.MachineID != m.ID || ap.SessionID != d.session || ap.Approval.ToolCall == nil || ap.CreatedAt == nil || time.Since(*ap.CreatedAt) > time.Minute {
 		t.Fatalf("demande : %+v", ap)
 	}
 	r.wait(t, "compteur de la machine", func() bool { return len(r.machines) == 1 && r.machines[0].PendingApprovals == 1 })
@@ -894,7 +894,7 @@ func TestGapIsRecorded(t *testing.T) {
 // Fichiers et révocation demandée par le téléphone : une erreur typée.
 func TestNotSupported(t *testing.T) {
 	c := openCore(t, t.TempDir(), nil)
-	if err := c.RequestRevocation("m"); err == nil || CodeOf(err.Error()) != CodeNotSupported {
+	if err := c.RequestRevocation("m"); err == nil || CodeOf(err.Error()) != CodeUnknownMachine {
 		t.Errorf("RequestRevocation : %v", err)
 	}
 	// Les fichiers sont pris en charge : leurs refus portent leur propre

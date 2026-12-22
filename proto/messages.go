@@ -96,6 +96,11 @@ type ClientHello struct {
 	Client   string `json:"client"`
 	// ClientVersion est la version du programme client.
 	ClientVersion string `json:"client_version,omitempty"`
+	// DeviceName : nom actuel de l'appareil, annoncé par un appareil
+	// appairé sur son flux de session. La machine l'applique s'il a changé,
+	// sauf si son propriétaire a renommé l'appareil. Ignoré sur le socket
+	// local.
+	DeviceName string `json:"device_name,omitempty"`
 }
 
 // Welcome accepte une connexion.
@@ -236,18 +241,37 @@ type GetStatus struct {
 
 // Status décrit l'état du démon.
 type Status struct {
-	ID              string    `json:"id"`
-	Version         string    `json:"version"`
-	ProtocolVersion int       `json:"protocol_version"`
-	PID             int       `json:"pid"`
-	Socket          string    `json:"socket"`
-	StartedAt       time.Time `json:"started_at"`
-	Sessions        int       `json:"sessions"`
-	ActiveSessions  int       `json:"active_sessions"`
-	Adapters        int       `json:"adapters"`
-	Clients         int       `json:"clients"`
+	ID              string `json:"id"`
+	Version         string `json:"version"`
+	ProtocolVersion int    `json:"protocol_version"`
+	PID             int    `json:"pid"`
+	Socket          string `json:"socket"`
+	// State et Config : fichiers d'état et de configuration du démon ;
+	// absents pour un client distant.
+	State          string    `json:"state,omitempty"`
+	Config         string    `json:"config,omitempty"`
+	StartedAt      time.Time `json:"started_at"`
+	Sessions       int       `json:"sessions"`
+	ActiveSessions int       `json:"active_sessions"`
+	Adapters       int       `json:"adapters"`
+	Clients        int       `json:"clients"`
 	// Remote décrit l'accès distant ; absent pour un client distant.
 	Remote *RemoteStatus `json:"remote,omitempty"`
+	// Reach : comment joindre la machine, pour un appareil appairé
+	// seulement. L'appareil remplace ses relais et rendez-vous connus par
+	// ceux-ci et ajoute les adresses à celles qu'il garde : une machine
+	// reconfigurée (nouveau relais, nouveau rendez-vous) reste joignable
+	// hors du réseau local sans nouvel appairage.
+	Reach *MachineReach `json:"reach,omitempty"`
+}
+
+// MachineReach décrit comment joindre une machine : ses adresses (sans
+// suffixe /p2p), ses relais et ses rendez-vous (multiaddrs terminées par
+// /p2p/<id>), comme dans le QR code d'appairage.
+type MachineReach struct {
+	Addrs      []string `json:"addrs,omitempty"`
+	Relays     []string `json:"relays,omitempty"`
+	Rendezvous []string `json:"rendezvous,omitempty"`
 }
 
 // ListSessions demande la liste des sessions.

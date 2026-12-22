@@ -54,7 +54,9 @@ const (
 	// échange.
 	CodeBadCode = "bad_code"
 	// CodeMachineNotFound : aucune machine ne s'annonce sous ce code (ni
-	// sur le réseau local, ni aux rendez-vous).
+	// sur le réseau local, ni aux rendez-vous), ou celle du QR code ne
+	// répond pas. Aucun essai n'est compté. Un échange coupé après l'envoi
+	// du code rend pairing_failed : la machine a pu compter l'essai.
 	CodeMachineNotFound = "machine_not_found"
 	// CodePairingBusy : la machine a déjà une procédure en cours avec un
 	// autre appareil. Même valeur que le code du contrat.

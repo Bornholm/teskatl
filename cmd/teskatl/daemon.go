@@ -118,6 +118,10 @@ func runDaemon(args []string) int {
 
 	st, err := store.Open(*statePath)
 	if err != nil {
+		if errors.Is(err, store.ErrLocked) {
+			fmt.Fprintf(os.Stderr, "teskatl : un autre démon utilise déjà ce fichier d'état : %v\n", err)
+			return exitRunning
+		}
 		return fail(err)
 	}
 	defer st.Close()
@@ -172,11 +176,11 @@ func runDaemon(args []string) int {
 		defer node.Close()
 		admin = node
 	}
-	srv, err := local.Listen(local.Options{Path: *socket, Registry: reg, Files: fstore, Version: version, Logger: logger, Admin: admin})
+	srv, err := local.Listen(local.Options{Path: *socket, Registry: reg, Files: fstore, Version: version, Logger: logger, Admin: admin, StatePath: st.Path(), ConfigPath: cfgFile})
 	if err != nil {
 		if errors.Is(err, local.ErrAlreadyRunning) {
 			fmt.Fprintf(os.Stderr, "teskatl : %v\n", err)
-			return exitFailure
+			return exitRunning
 		}
 		return fail(err)
 	}

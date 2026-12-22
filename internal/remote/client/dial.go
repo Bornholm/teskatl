@@ -34,10 +34,15 @@ type Conn struct {
 	machine string
 
 	// fmu protège files, le flux de fichiers (/teskatl/file/1), ouvert à
-	// la première requête de fichier.
-	fmu    sync.Mutex
-	files  *clientapi.Client
-	closed bool
+	// la première requête de fichier, closed et opening. Il n'est jamais
+	// tenu pendant l'ouverture du flux : omu fait passer les ouvertures
+	// l'une après l'autre, et opening permet à la fermeture d'interrompre
+	// celle en cours.
+	fmu     sync.Mutex
+	omu     sync.Mutex
+	files   *clientapi.Client
+	closed  bool
+	opening context.CancelFunc
 }
 
 // Path rend le chemin de la connexion : LinkDirect ou LinkRelayed, ou
@@ -139,7 +144,7 @@ func (c *Client) Dial(ctx context.Context, ref string) (*Conn, error) {
 		return nil, fmt.Errorf("%w : %v", ErrUnreachable, err)
 	}
 	mc := &streamConn{st: st, r: proto.NewFrameReader(st), w: proto.NewFrameWriter(st), timeout: 10 * time.Second}
-	cl, err := clientapi.Handshake(ctx, mc, c.opts.ClientName, c.opts.Version)
+	cl, err := clientapi.HandshakeHello(ctx, mc, proto.ClientHello{Client: c.opts.ClientName, ClientVersion: c.opts.Version, DeviceName: c.announcedName()})
 	if err != nil {
 		var re *clientapi.RemoteError
 		if errors.As(err, &re) && re.Code == proto.CodeUnauthorized {
@@ -148,6 +153,7 @@ func (c *Client) Dial(ctx context.Context, ref string) (*Conn, error) {
 		return nil, err
 	}
 	c.seen(m.ID)
+	c.refreshReach(ctx, cl, m.ID)
 	conn := &Conn{Client: cl, c: c, machine: m.ID}
 	// Le flux de fichiers suit le sort du flux de session.
 	go func() {

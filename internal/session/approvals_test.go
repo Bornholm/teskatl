@@ -70,7 +70,7 @@ func TestApprovalRequestedAndAccepted(t *testing.T) {
 	a := &fakeAdapter{}
 	s := startTurn(t, r, a, "")
 	got, _ := r.Get(s.ID)
-	if got.State != proto.StateAwaitingApproval || len(got.Approvals) != 1 || got.Approvals[0].ID != "ap1" {
+	if got.State != proto.StateAwaitingApproval || len(got.Approvals) != 1 || got.Approvals[0].ID != "ap1" || got.Approvals[0].RequestedAt == nil {
 		t.Fatalf("session %+v", got)
 	}
 	l := reply(r, s.ID, "c1", "ap1", proto.DecisionAccept, "tel")

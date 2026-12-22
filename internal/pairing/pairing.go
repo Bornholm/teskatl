@@ -102,6 +102,9 @@ var (
 	// ErrBusy : un autre appareil est en train d'essayer ce code, ou une
 	// autre procédure est déjà ouverte sur la machine.
 	ErrBusy = errors.New("une procédure d'appairage est déjà en cours")
+	// ErrUnreachable : la machine n'a pas pu être jointe ; rien ne lui a
+	// été présenté, aucun essai n'a pu être compté.
+	ErrUnreachable = errors.New("machine injoignable")
 	// ErrRefused : la machine a refusé l'appareil après un échange réussi
 	// (enregistrement impossible).
 	ErrRefused = errors.New("appairage refusé par la machine")
@@ -635,12 +638,16 @@ func Claim(ctx context.Context, tr transport.Transport, peer transport.PeerID, c
 	defer cancel()
 	st, err := tr.OpenStream(ctx, peer, Protocol, transport.AllowLimited())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w : %v", ErrUnreachable, err)
 	}
 	defer st.Close()
 	if dl, ok := ctx.Deadline(); ok {
 		st.SetDeadline(dl)
 	}
+	// Une annulation coupe aussitôt une lecture ou une écriture en
+	// attente : l'échéance seule la ferait attendre ExchangeTimeout.
+	stop := context.AfterFunc(ctx, func() { st.Reset() })
+	defer stop()
 	joiner, inviter := tr.LocalPeer(), peer
 	msgA, state, err := cpace.Start(code.String(), contextInfo(code.Channel, joiner, inviter))
 	if err != nil {
@@ -657,7 +664,9 @@ func Claim(ctx context.Context, tr transport.Transport, peer transport.PeerID, c
 	r := bufio.NewReader(st)
 	var rep reply
 	if err := read(r, &rep); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNoOffer, err)
+		// Le code est parti : la machine a pu compter l'essai avant que
+		// l'échange se coupe. Ce n'est pas une offre absente.
+		return nil, fmt.Errorf("%w : %v", ErrAborted, err)
 	}
 	switch rep.Status {
 	case statusOK:
