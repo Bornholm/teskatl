@@ -277,9 +277,11 @@ jobs:
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
           # Relançable : une release déjà créée (run précédent interrompu)
-          # reçoit les fichiers, qui remplacent ceux du même nom.
+          # reçoit les fichiers, qui remplacent ceux du même nom. gh passe par
+          # un brouillon : --draft=false publie celui qu'il aurait laissé.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
             exit 0
           fi
           flags=(--repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Teskatl $NAME")
