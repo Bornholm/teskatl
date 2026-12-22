@@ -32,6 +32,12 @@ type Conn struct {
 	*clientapi.Client
 	c       *Client
 	machine string
+
+	// fmu protège files, le flux de fichiers (/teskatl/file/1), ouvert à
+	// la première requête de fichier.
+	fmu    sync.Mutex
+	files  *clientapi.Client
+	closed bool
 }
 
 // Path rend le chemin de la connexion : LinkDirect ou LinkRelayed, ou
@@ -142,7 +148,13 @@ func (c *Client) Dial(ctx context.Context, ref string) (*Conn, error) {
 		return nil, err
 	}
 	c.seen(m.ID)
-	return &Conn{Client: cl, c: c, machine: m.ID}, nil
+	conn := &Conn{Client: cl, c: c, machine: m.ID}
+	// Le flux de fichiers suit le sort du flux de session.
+	go func() {
+		<-cl.Done()
+		conn.closeFiles()
+	}()
+	return conn, nil
 }
 
 func (c *Client) open(ctx context.Context, id transport.PeerID) (transport.Stream, error) {

@@ -29,16 +29,38 @@ type fixture struct {
 	// session est la session de l'adaptateur de test.
 	session string
 	adapter *testadapter.Adapter
+	// cwd est le répertoire de travail de la session.
+	cwd string
 }
 
 func newFixture(t *testing.T, opts Options) *fixture {
 	t.Helper()
+	return newFixtureWith(t, opts, fixtureFiles{})
+}
+
+// fixtureFiles règle le stockage des fichiers d'une machine de test et le
+// répertoire de travail de sa session.
+type fixtureFiles struct {
+	maxSize, quota int64
+	cwd            string
+}
+
+func newFixtureWith(t *testing.T, opts Options, ff fixtureFiles) *fixture {
+	t.Helper()
 	env := conformance.NewEnv(t)
+	if ff.maxSize != 0 || ff.quota != 0 {
+		env.FileOptions.MaxSize, env.FileOptions.Quota = ff.maxSize, ff.quota
+		env.Restart(t)
+	}
+	if ff.cwd == "" {
+		ff.cwd = "/w"
+	}
 	devices, err := pairing.NewDevices(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	opts.Registry, opts.Devices, opts.Name = env.Registry, devices, "poste"
+	opts.Files = env.Files
 	if opts.ListenAddrs == nil {
 		opts.ListenAddrs = loopback
 		opts.PublicReachable = true
@@ -49,13 +71,13 @@ func newFixture(t *testing.T, opts Options) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { n.Close() })
-	f := &fixture{env: env, node: n}
+	f := &fixture{env: env, node: n, cwd: ff.cwd}
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan *testadapter.Adapter, 4)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		testadapter.Serve(ctx, testadapter.Config{Socket: env.Socket, Cwd: "/w"}, func(a *testadapter.Adapter) { ready <- a })
+		testadapter.Serve(ctx, testadapter.Config{Socket: env.Socket, Cwd: ff.cwd}, func(a *testadapter.Adapter) { ready <- a })
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	select {
