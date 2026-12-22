@@ -317,10 +317,19 @@ export class PromptHandler {
 		return true;
 	}
 
-	/** Abandonne les instructions en attente, sans accusé. */
+	/**
+	 * Abandonne les instructions en attente, sans accusé. Les pièces des
+	 * instructions non confirmées quittent la boîte de réception.
+	 */
 	dispose(): void {
-		for (const p of this.pending) clearTimeout(p.timer);
-		for (const e of this.expired) clearTimeout(e.timer);
+		for (const p of this.pending) {
+			clearTimeout(p.timer);
+			void p.attached?.discard();
+		}
+		for (const e of this.expired) {
+			clearTimeout(e.timer);
+			void e.attached?.discard();
+		}
 		this.pending = [];
 		this.expired = [];
 	}

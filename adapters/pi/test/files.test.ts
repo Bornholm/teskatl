@@ -394,6 +394,15 @@ describe("PromptHandler et pièces jointes", () => {
 		h.dispose();
 	});
 
+	it("retire à l'arrêt les pièces des instructions non confirmées", async () => {
+		const { cwd, h, sent } = setup(false);
+		h.handle({ type: "prompt", command_id: "c1", content: [{ type: "file", file: stored("un", "a.txt") }] });
+		await until(() => sent.length > 0);
+		h.dispose();
+		await until(() => readdirSync(join(cwd, ".teskatl/inbox")).length === 0);
+		assert.deepEqual(readdirSync(join(cwd, ".teskatl/inbox")), []);
+	});
+
 	it("rejette une pièce jointe si l'adaptateur ne reçoit pas de fichiers", async () => {
 		const acks: CommandAck[] = [];
 		const h = new PromptHandler({ sendAck: (a) => acks.push(a), agent: { sendUserMessage: () => {} }, translator: new Translator() });
