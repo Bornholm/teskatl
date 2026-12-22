@@ -27,6 +27,7 @@ Nouvelle interface : `TransferListener { OnTransfer(transferJSON string) }`.
 
 JSON :
 
+- `transfer.state` : nouvelle valeur `deleted_locally` (fichier reçu puis effacé du téléphone, récupérable de nouveau par `downloadFile`). `removeTransfer(t, true)` sur un fichier reçu vérifié ne retire plus le transfert : `onTransfer` le donne en `deleted_locally`, sans `deleted`. Un lecteur qui ne connaît pas la valeur la traite comme un état inconnu.
 - `options` : nouveau champ facultatif `relays` (relais connus d'avance, pour l'appairage par code hors du réseau local).
 - Nouvel objet `transfer` (voir plus bas), dans `onTransfer`, `transfers`, `transfer`, `sendFile`, `downloadFile`, `resumeTransfer`.
 - `command` : nouveau champ facultatif `attachments` (tableau d'identifiants de `transfer`).
@@ -36,7 +37,7 @@ JSON :
 
 Codes d'erreur nouveaux : `unknown_transfer`, `source_unavailable`, `destination_refused`, `transfer_in_use`, `attachment_failed`, `attachment_pending`. Les fonctions de fichiers et `requestRevocation` ne rendent plus `not_supported`. Une erreur `storage` peut désormais signaler un historique inutilisable après une compaction ratée : le cœur est alors à fermer et à rouvrir.
 
-Constantes de `Mobile` nouvelles : `TransferOffered`, `TransferQueued`, `TransferInProgress`, `TransferSuspended`, `TransferVerified`, `TransferFailed`, `TransferCancelled`, `DirectionToAgent`, `DirectionToClient`, et les `Code*` ci-dessus.
+Constantes de `Mobile` nouvelles : `TransferOffered`, `TransferQueued`, `TransferInProgress`, `TransferSuspended`, `TransferVerified`, `TransferFailed`, `TransferCancelled`, `TransferDeletedLocally`, `DirectionToAgent`, `DirectionToClient`, et les `Code*` ci-dessus.
 
 Révocation demandée par le téléphone : `RequestRevocation(machineID string) error` fonctionne (même signature). La machine révoque ce téléphone seulement, confirme, coupe ses flux ; le téléphone oublie alors la machine comme `forgetMachine` et émet `onMachines`. Erreurs : `unknown_machine`, `machine_unreachable` (hors ligne, rien ne change), `result_unknown` (réponse perdue : rappeler à la reconnexion). Les autres requêtes d'administration restent refusées aux appareils (`bad_request`).
 
@@ -172,7 +173,7 @@ Les transferts ont leur propre interface de rappel, `TransferListener`, réglée
 1. Envoi vers l'agent : `sendFile(m, s, path, name, mime)` calcule taille et empreinte, crée un transfert `to_agent` et l'envoie dès que la machine est connectée. Le fichier ne parvient à l'agent que joint à une instruction : `sendInstructionWithFiles(m, s, commandID, text, delivery, targetTurn, "[\"t-…\"]")`, texte vide pour un fichier seul. L'instruction attend dans la file que ses pièces jointes soient vérifiées par la machine (F14-11), puis part avec elles ; si l'une échoue ou est annulée, elle est rendue `failed` (`attachment_failed`) et `retryCommand` la relance avec ses pièces jointes. `path` doit rester lisible et inchangé jusqu'à la vérification : une copie privée de l'application convient.
 2. Réception : un fichier offert dans une session suivie (`follow`) devient un transfert `to_client` en état `offered` (`onTransfer`). `downloadFile(m, t, dest)` le récupère vers `dest`, un répertoire existant (nom du fichier assaini, suffixé ` (1)` s'il est pris) ou un chemin de fichier nouveau dans un répertoire existant. Rien n'est écrasé. Le contenu est écrit à part dans le répertoire d'état, vérifié (taille et empreinte), puis mis en place : `local_path` n'est rempli qu'après vérification.
 3. Coupure : un transfert en cours passe à `suspended` et reprend seul à la reconnexion, là où il en était (octet reçu par la machine pour un envoi, octets déjà écrits pour une récupération). Fermer le cœur arrête les transferts sans changer leur état : ils reprennent à l'ouverture suivante.
-4. `cancelTransfer` arrête un transfert en cours (`cancelled`, partiel effacé). `resumeTransfer` relance un transfert `failed` ou `cancelled`. `removeTransfer(t, deleteLocalFile)` le retire de la liste, et efface le fichier récupéré si demandé. Il n'agit que sur le téléphone : un envoi déjà vérifié reste sur la machine. Ce fichier appartient à la session, d'autres clients le voient et peuvent le récupérer, et une instruction peut encore le citer ; la machine l'efface à son expiration (7 jours par défaut) et le compte dans son quota d'ici là. Le contrat n'a pas de demande d'effacement.
+4. `cancelTransfer` arrête un transfert en cours (`cancelled`, partiel effacé). `resumeTransfer` relance un transfert `failed` ou `cancelled`. `removeTransfer(t, deleteLocalFile)` le retire de la liste, et efface le fichier récupéré si demandé. Exception : sur un fichier reçu (`to_client`, `verified`), `deleteLocalFile` à vrai efface le fichier mais garde le transfert, en `deleted_locally`, pour qu'il se récupère de nouveau ; un second `removeTransfer` le retire. Il n'agit que sur le téléphone : un envoi déjà vérifié reste sur la machine. Ce fichier appartient à la session, d'autres clients le voient et peuvent le récupérer, et une instruction peut encore le citer ; la machine l'efface à son expiration (7 jours par défaut) et le compte dans son quota d'ici là. Le contrat n'a pas de demande d'effacement.
 
 Les octets passent par le flux de fichiers de la machine (`/teskatl/file/1`), à part du flux de session : un gros transfert ne retarde ni les événements ni les commandes. Les limites (taille, quota, capacité `file_upload` de la session) sont celles de la machine.
 
@@ -310,8 +311,9 @@ Exemples : `testdata/command_queued.json`, `testdata/command_rejected.json`, `te
 | `verified` | oui | Complet, taille et empreinte vérifiées. |
 | `failed` | oui | Refusé ou échoué (`failure`). `resumeTransfer` le relance. |
 | `cancelled` | oui | Annulé par `cancelTransfer`. `resumeTransfer` le relance. |
+| `deleted_locally` | oui | Fichier reçu, puis effacé du téléphone par `removeTransfer(t, true)`. Gardé dans la liste et dans l'historique local ; `downloadFile` le récupère de nouveau tant que la machine l'a (sinon `failed`, `unknown_file`). Un nouveau `removeTransfer` le retire. |
 
-Correspondance avec `TransferState` de l'application : `offered` → `PROPOSED`, `queued` et `in_progress` → `IN_PROGRESS`, `suspended` → `SUSPENDED`, `verified` → `VERIFIED`, `failed` et `cancelled` → `FAILED` (ou `EXPIRED` si `failure.code` vaut `unknown_file`). Exemples : `testdata/transfer_*.json`.
+Correspondance avec `TransferState` de l'application : `offered` → `PROPOSED`, `queued` et `in_progress` → `IN_PROGRESS`, `suspended` → `SUSPENDED`, `verified` → `VERIFIED`, `failed` et `cancelled` → `FAILED` (ou `EXPIRED` si `failure.code` vaut `unknown_file`), `deleted_locally` → à ajouter (fichier à récupérer de nouveau). Exemples : `testdata/transfer_*.json`.
 
 ### `pair_result`
 
@@ -377,7 +379,7 @@ Pas de rappel de changement : l'application interroge `storageUsage()`. Raisons 
 | `transfers` | `transfers(m, s)` puis `onTransfer` |
 | `download` | `downloadFile(m, t, dest)` |
 | `cancelTransfer` | `cancelTransfer` |
-| `deleteReceivedFile` | `removeTransfer(t, true)` |
+| `deleteReceivedFile` | `removeTransfer(t, true)` : le transfert reste, en `deleted_locally` |
 | `localFile` | `local_path` d'un transfert `verified` (nom à revérifier par `receivedFile`) |
 | `storage`, `purgeLocalData` | `storageUsage`, `purgeHistory` (la file d'envoi est conservée) |
 | `identity` | `deviceID`, `status` |

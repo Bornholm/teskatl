@@ -351,7 +351,10 @@ func (c *Core) ResumeTransfer(transferID string) (string, error) {
 // en cours ; une récupération partielle est effacée, et avec
 // deleteLocalFile le fichier récupéré aussi. Un envoi joint à une
 // instruction pas encore partie ne peut pas l'être (transfer_in_use).
-// OnTransfer reçoit le transfert avec deleted à vrai. Seul le téléphone
+// OnTransfer reçoit le transfert avec deleted à vrai. Exception : un
+// fichier reçu (vérifié) effacé avec deleteLocalFile garde sa trace, en
+// deleted_locally, et DownloadFile le récupère de nouveau ; un second
+// RemoveTransfer le retire. Seul le téléphone
 // est touché : un envoi vérifié reste sur la machine, où il appartient à
 // la session (les autres clients le voient) jusqu'à son expiration.
 func (c *Core) RemoveTransfer(transferID string, deleteLocalFile bool) error {
@@ -371,6 +374,11 @@ func (c *Core) RemoveTransfer(transferID string, deleteLocalFile bool) error {
 			return errorf(CodeTransferInUse, "joint à l'instruction %s, pas encore partie", cmd.ID)
 		}
 	}
+	if deleteLocalFile && t.Direction == DirectionToClient && t.State == TransferVerified {
+		// Un fichier reçu effacé du téléphone garde sa trace : il se
+		// récupère de nouveau tant que la machine l'a.
+		return c.deleteReceivedLocally(t)
+	}
 	c.stopTransfer(transferID, stopRemoved)
 	os.Remove(c.partPath(transferID))
 	if deleteLocalFile && t.LocalPath != "" {
@@ -387,6 +395,24 @@ func (c *Core) RemoveTransfer(transferID string, deleteLocalFile bool) error {
 	t.Deleted = true
 	c.emitTransfer(t)
 	return nil
+}
+
+// deleteReceivedLocally efface le fichier reçu et passe le transfert en
+// deleted_locally.
+func (c *Core) deleteReceivedLocally(t *transferView) error {
+	if t.LocalPath != "" {
+		if err := os.Remove(t.LocalPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errorf(CodeDestinationRefused, "fichier récupéré non effacé : %v", err)
+		}
+	}
+	_, err := c.setTransfer(t.ID, func(x *transferView) bool {
+		if x.State != TransferVerified {
+			return false
+		}
+		x.State, x.LocalPath, x.Failure = TransferDeletedLocally, "", nil
+		return true
+	})
+	return err
 }
 
 // Transfers rend les transferts d'une session (tableau de transfer), dans

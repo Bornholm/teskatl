@@ -185,6 +185,10 @@ const (
 	// TransferCancelled : annulé par CancelTransfer. Terminal ;
 	// ResumeTransfer le relance.
 	TransferCancelled = "cancelled"
+	// TransferDeletedLocally : fichier reçu, puis effacé du téléphone par
+	// RemoveTransfer(t, true). Le transfert reste dans la liste ;
+	// DownloadFile le récupère de nouveau tant que la machine l'a.
+	TransferDeletedLocally = "deleted_locally"
 )
 
 // Sens d'un transfert : ceux du contrat.
