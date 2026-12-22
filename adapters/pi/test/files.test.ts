@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -78,6 +78,34 @@ describe("placeInInbox et liens", () => {
 		};
 		await assert.rejects(placeInInbox(cwd, stored("x", "x.txt"), { beforeLink: swap }), (e: FileError) => e.code === "path_refused");
 		assert.deepEqual(readdirSync(elsewhere), []);
+	});
+});
+
+describe("placeInInbox, copie temporaire", () => {
+	it("refuse un .teskatl remplacé par un lien avant la copie", async () => {
+		const cwd = tmp("tk-cwd-");
+		const elsewhere = tmp("tk-else-");
+		const swap = () => {
+			const dot = join(cwd, ".teskatl");
+			renameSync(dot, dot + "-old");
+			symlinkSync(elsewhere, dot);
+		};
+		await assert.rejects(placeInInbox(cwd, stored("x", "x.txt"), { beforeTemp: swap }), (e: FileError) => e.code === "path_refused");
+		assert.deepEqual(readdirSync(elsewhere), []);
+	});
+
+	it("retire les copies temporaires anciennes laissées par un arrêt", async () => {
+		const cwd = tmp("tk-cwd-");
+		await placeInInbox(cwd, stored("a", "a.txt"));
+		const old = join(cwd, ".teskatl", ".incoming-ancien");
+		const recent = join(cwd, ".teskatl", ".incoming-recent");
+		writeFileSync(old, "x");
+		writeFileSync(recent, "x");
+		const past = new Date(Date.now() - 2 * 3600_000);
+		utimesSync(old, past, past);
+		await placeInInbox(cwd, stored("b", "b.txt"));
+		const left = readdirSync(join(cwd, ".teskatl")).filter((n) => n.startsWith(".incoming-"));
+		assert.deepEqual(left, [".incoming-recent"]);
 	});
 });
 

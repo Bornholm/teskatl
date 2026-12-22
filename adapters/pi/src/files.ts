@@ -5,7 +5,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, realpathSync } from "node:fs";
-import { link, lstat, mkdir, open, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Codes, type FileInfo } from "./protocol.ts";
 
@@ -101,6 +101,27 @@ async function realDir(dir: string): Promise<{ dev: number; ino: number }> {
 	return { dev: st.dev, ino: st.ino };
 }
 
+// Âge au-delà duquel une copie temporaire est celle d'un dépôt interrompu
+// (arrêt du processus) : aucune copie ne dure aussi longtemps.
+const STALE_INCOMING_MS = 3600_000;
+
+// Retire les copies temporaires laissées par un dépôt interrompu.
+async function sweepIncoming(dot: string): Promise<void> {
+	let names: string[];
+	try {
+		names = await readdir(dot);
+	} catch {
+		return;
+	}
+	const limit = Date.now() - STALE_INCOMING_MS;
+	for (const n of names) {
+		if (!n.startsWith(".incoming-")) continue;
+		const p = join(dot, n);
+		const st = await lstat(p).catch(() => undefined);
+		if (st?.isFile() && st.mtimeMs < limit) await rm(p, { force: true }).catch(() => {});
+	}
+}
+
 // Le répertoire est-il toujours celui contrôlé, et pas un lien ?
 async function sameDir(dir: string, was: { dev: number; ino: number }): Promise<void> {
 	const now = await realDir(dir);
@@ -129,7 +150,7 @@ export interface Placed {
  * lié est la copie, sous le répertoire attendu). Le dépôt ne remplace
  * jamais un fichier présent, même ailleurs.
  */
-export async function placeInInbox(cwd: string, f: FileInfo, hooks: { beforeLink?: () => void } = {}): Promise<Placed> {
+export async function placeInInbox(cwd: string, f: FileInfo, hooks: { beforeTemp?: () => void; beforeLink?: () => void } = {}): Promise<Placed> {
 	if (!isAbsolute(cwd)) throw new FileError(Codes.pathRefused, `répertoire de travail relatif : ${cwd}`);
 	if (!f.path) throw new FileError(Codes.unknownFile, "pièce jointe sans chemin local");
 	const root = await realpath(cwd);
@@ -142,7 +163,10 @@ export async function placeInInbox(cwd: string, f: FileInfo, hooks: { beforeLink
 	}
 	const inbox = join(dot, INBOX_DIR);
 	const inboxId = await ensureRealDir(inbox);
+	await sweepIncoming(dot);
 
+	hooks.beforeTemp?.();
+	await sameDir(dot, dotId);
 	const tmp = join(dot, `.incoming-${randomBytes(6).toString("hex")}`);
 	try {
 		const h = createHash("sha256");
