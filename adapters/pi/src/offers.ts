@@ -1,7 +1,7 @@
 // Offres de fichiers de l'agent aux clients : contrôle local du fichier,
 // envoi de l'offre au démon, attente de son résultat.
 
-import { checkOffer, FileError, formatSize } from "./files.ts";
+import { cancelled, checkOffer, FileError, formatSize } from "./files.ts";
 import type { FileInfo, FileOffer, FileOfferResult } from "./protocol.ts";
 
 export interface OfferOptions {
@@ -48,7 +48,10 @@ export class OfferManager {
 	 * travail même quand l'option le permet (appel non approuvé).
 	 */
 	async offer(cwd: string, path: string, caption?: string, signal?: AbortSignal, outside = true): Promise<Offered> {
-		const checked = await checkOffer(cwd, path, { allowOutside: this.opts.allowOutside === true && outside, maxSize: this.opts.maxSize });
+		if (signal?.aborted) throw cancelled();
+		const checked = await checkOffer(cwd, path, { allowOutside: this.opts.allowOutside === true && outside, maxSize: this.opts.maxSize, signal });
+		// Interrompu pendant le calcul d'empreinte : l'offre ne part pas.
+		if (signal?.aborted) throw cancelled();
 		if (!this.opts.connected()) throw new FileError("daemon_unavailable", "démon Teskatl injoignable : fichier non envoyé");
 		const offerId = this.opts.newId?.() ?? `offer-${Date.now().toString(36)}-${++this.n}`;
 		const result = new Promise<FileOfferResult>((resolve) => {

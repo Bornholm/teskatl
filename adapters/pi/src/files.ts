@@ -62,12 +62,25 @@ export function numberedName(name: string, i: number): string {
 	return `${base} (${i})${ext}`;
 }
 
-export async function sha256File(path: string): Promise<{ size: number; sha256: string }> {
+/** Erreur d'un appel interrompu (signal). */
+export function cancelled(): FileError {
+	return new FileError("cancelled", "appel interrompu");
+}
+
+/** Empreinte d'un fichier ; signal interrompt la lecture (FileError cancelled). */
+export async function sha256File(path: string, signal?: AbortSignal): Promise<{ size: number; sha256: string }> {
+	if (signal?.aborted) throw cancelled();
 	const h = createHash("sha256");
 	let size = 0;
-	for await (const chunk of createReadStream(path)) {
-		h.update(chunk as Buffer);
-		size += (chunk as Buffer).length;
+	const stream = createReadStream(path, signal ? { signal } : undefined);
+	try {
+		for await (const chunk of stream) {
+			h.update(chunk as Buffer);
+			size += (chunk as Buffer).length;
+		}
+	} catch (err) {
+		if (signal?.aborted) throw cancelled();
+		throw err;
 	}
 	return { size, sha256: h.digest("hex") };
 }
@@ -192,7 +205,7 @@ export function escapesDir(cwd: string, path: string): boolean {
  * liens, sauf allowOutside, désigner un fichier ordinaire et ne pas
  * dépasser maxSize. Lève une FileError avec le motif.
  */
-export async function checkOffer(cwd: string, path: string, opts: { allowOutside?: boolean; maxSize?: number } = {}): Promise<CheckedOffer> {
+export async function checkOffer(cwd: string, path: string, opts: { allowOutside?: boolean; maxSize?: number; signal?: AbortSignal } = {}): Promise<CheckedOffer> {
 	if (typeof path !== "string" || path.trim() === "" || path.includes("\0")) throw new FileError("bad_request", "chemin vide ou invalide");
 	const root = await realpath(cwd);
 	let real: string;
@@ -209,7 +222,7 @@ export async function checkOffer(cwd: string, path: string, opts: { allowOutside
 	if (!st.isFile()) throw new FileError(Codes.notRegularFile, `${path} n'est pas un fichier ordinaire`);
 	const max = opts.maxSize ?? DEFAULT_MAX_OFFER;
 	if (max >= 0 && st.size > max) throw new FileError(Codes.fileTooLarge, `${path} fait ${st.size} octets, au plus ${max}`);
-	const { size, sha256 } = await sha256File(real);
+	const { size, sha256 } = await sha256File(real, opts.signal);
 	if (size !== st.size) throw new FileError(Codes.checksumMismatch, `${path} a changé pendant la lecture`);
 	return { path: real, name: basename(real), size, sha256 };
 }

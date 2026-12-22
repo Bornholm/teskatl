@@ -127,6 +127,21 @@ describe("OfferManager", () => {
 		assert.equal((await p).file.id, "f-1");
 	});
 
+	it("n'envoie pas une offre interrompue pendant le contrôle du fichier", async () => {
+		const cwd = tmp("tk-cwd-");
+		writeFileSync(join(cwd, "gros.bin"), Buffer.alloc(32 << 20));
+		const sent: FileOffer[] = [];
+		const m = new OfferManager({ send: (o) => (sent.push(o), true), connected: () => true });
+		const ac = new AbortController();
+		const p = m.offer(cwd, "gros.bin", undefined, ac.signal);
+		setTimeout(() => ac.abort(), 1);
+		await assert.rejects(p, (e: FileError) => e.code === "cancelled");
+		// Déjà interrompu avant l'appel : rien n'est lu ni envoyé.
+		await assert.rejects(m.offer(cwd, "gros.bin", undefined, AbortSignal.abort()), (e: FileError) => e.code === "cancelled");
+		await new Promise((r) => setTimeout(r, 20));
+		assert.equal(sent.length, 0);
+	});
+
 	it("ne sort du répertoire de travail qu'avec l'option et l'accord de l'appel", async () => {
 		const cwd = tmp("tk-cwd-");
 		const outside = tmp("tk-out-");
