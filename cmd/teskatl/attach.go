@@ -138,6 +138,9 @@ func runAttach(args []string) int {
 			}
 			out.line(ansiYellow, "en attente d'approbation : demande %s (%s)", ap.ID, name)
 		}
+		if info.LocalPrompt != nil {
+			out.line(ansiYellow, "réponse attendue dans le terminal de l'agent%s", promptTitle(info.LocalPrompt))
+		}
 		if isTerminal(os.Stdin) {
 			out.line(ansiDim, "%s", attachHelp)
 		}

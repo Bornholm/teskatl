@@ -186,6 +186,10 @@ func (r *renderer) record(rec proto.Record) {
 		if ev.Approval != nil {
 			r.approvalRequested(*ev.Approval)
 		}
+	case proto.EventLocalPromptOpened:
+		r.line(ansiBold+ansiYellow, "⌨ réponse attendue dans le terminal de l'agent%s", promptTitle(ev.LocalPrompt))
+	case proto.EventLocalPromptClosed:
+		r.line(ansiDim, "· dialogue du terminal fermé")
 	case proto.EventApprovalResolved:
 		if ev.Approval != nil && ev.Approval.Resolution != nil {
 			r.approvalResolved(*ev.Approval)
@@ -227,6 +231,14 @@ func (r *renderer) record(rec proto.Record) {
 	default:
 		// Type inconnu : ignoré (F20-11).
 	}
+}
+
+// promptTitle rend le titre d'un dialogue local, précédé de sa ponctuation.
+func promptTitle(p *proto.LocalPrompt) string {
+	if p == nil || p.Title == "" {
+		return ""
+	}
+	return " : " + clip(firstLine(p.Title), 160)
 }
 
 func (r *renderer) delta(ev proto.Event) {

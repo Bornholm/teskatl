@@ -177,6 +177,9 @@ func runSessions(args []string) int {
 		if s.State == proto.StateEnded && s.EndReason != "" {
 			state += " (" + s.EndReason + ")"
 		}
+		if s.LocalPrompt != nil && s.State != proto.StateUnavailable {
+			state += " (réponse attendue au terminal)"
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, agent, state, shortPath(s.Cwd), dash(s.Model), since(s.LastActivity), linkLabel(s.Link))
 	}
 	tw.Flush()
