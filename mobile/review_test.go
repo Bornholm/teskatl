@@ -48,3 +48,39 @@ func TestStartTransferDuringClose(t *testing.T) {
 
 // markTransfersClosed fait ce que Close fait sous tmu (l'appelant le tient).
 func markTransfersClosed(c *Core) { c.tclosed = true }
+
+// Une pièce jointe qui disparaît entre la vérification et l'envoi ne
+// laisse pas l'instruction en envoi pour toujours : elle échoue.
+func TestAttachmentGoneWhileSending(t *testing.T) {
+	d := newDaemon(t)
+	rec, tr := newRecorder(), newTransferRecorder()
+	c := openCore(t, t.TempDir(), rec)
+	c.SetTransferListener(tr)
+	m := pair(t, c, d)
+	rec.wait(t, "connexion", func() bool { return connected(rec, m.ID) })
+	note, _ := randomFile(t, t.TempDir(), "note.bin", 1000)
+	js, err := c.SendFile(m.ID, d.session, note, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := decode[transferView](t, js)
+	tr.waitState(t, up.ID, TransferVerified)
+	afterSendingHook = func(id string) {
+		if id == "cmd-gone" {
+			c.tmu.Lock()
+			c.st.deleteTransfers(func(x *transferView) bool { return x.ID == up.ID })
+			c.tmu.Unlock()
+		}
+	}
+	defer func() { afterSendingHook = nil }()
+	if _, err := c.SendInstructionWithFiles(m.ID, d.session, "cmd-gone", "voici", "", "", `["`+up.ID+`"]`); err != nil {
+		t.Fatal(err)
+	}
+	cmd := waitCommand(t, rec, "cmd-gone", CommandFailed)
+	if cmd.Failure == nil || cmd.Failure.Code != CodeAttachmentFailed {
+		t.Fatalf("commande : %+v", cmd)
+	}
+	if err := c.DeleteCommand("cmd-gone"); err != nil {
+		t.Fatalf("commande non supprimable : %v", err)
+	}
+}
