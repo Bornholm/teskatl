@@ -46,6 +46,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.teskatl.app.R
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.CoreHealth
@@ -102,6 +104,9 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
 
     private val local = MutableStateFlow(Local())
     private var adding: Job? = null
+
+    // Un site muet occupe un appel plusieurs secondes : peu à la fois.
+    private val reads = Semaphore(MAX_READS)
 
     val state: StateFlow<RelaysUiState> = combine(repo.settings, local, repo.coreHealth) { s, l, health ->
         RelaysUiState(
@@ -163,7 +168,7 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
         if (address in local.value.checking) return
         local.update { it.copy(checking = it.checking + address) }
         viewModelScope.launch {
-            val r = repo.resolveRelay(address)
+            val r = reads.withPermit { repo.resolveRelay(address) }
             // Ajoutée sans vérification, elle prend la forme que le cœur garde.
             val kept = if (r.checked && !r.malformed) r.address else address
             local.update { it.copy(checking = it.checking - address, infos = it.infos + (kept to r)) }
@@ -176,6 +181,10 @@ class RelaysViewModel(private val repo: TeskatlRepository) : ViewModel() {
 
     fun remove(address: String) {
         viewModelScope.launch { repo.updateSettings { it.copy(relays = it.relays - address, rendezvous = it.rendezvous - address) } }
+    }
+
+    private companion object {
+        const val MAX_READS = 3
     }
 }
 

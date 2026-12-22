@@ -228,6 +228,22 @@ class RelaysTest {
         assertEquals(listOf(site), r.settings.value.relays)
     }
 
+    // Beaucoup de sites jamais lus : quelques lectures à la fois.
+    @Test
+    fun fewSitesAreReadAtOnce() = runTest(main) {
+        val r = repo()
+        val sites = (1..8).map { "https://r$it.example.org" }
+        r.settings.value = Settings(rendezvous = sites, relays = sites)
+        r.answer = failed(FailureCode.RELAY_NO_ANSWER)
+        r.gate = CompletableDeferred()
+        RelaysViewModel(r)
+        settle()
+        assertEquals(3, r.most)
+        r.gate!!.complete(Unit)
+        settle()
+        assertEquals(8, r.asked.size)
+    }
+
     // La démonstration accepte ce que le cœur accepte.
     @Test
     fun demoReadsAddressesLikeTheCore() = runTest(main) {
