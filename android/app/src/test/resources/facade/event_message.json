@@ -1,0 +1,24 @@
+{
+  "machine_id": "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+  "session_id": "s-7f3a",
+  "seq": 41,
+  "time": "2026-12-21T09:30:00Z",
+  "event": {
+    "kind": "message_started",
+    "turn_id": "t-3",
+    "message_id": "m-5",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Lance les tests"
+      }
+    ],
+    "key": "m-5",
+    "origin": {
+      "kind": "client",
+      "command_id": "m-0f1e",
+      "client": "Pixel"
+    }
+  }
+}

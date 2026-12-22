@@ -1,0 +1,9 @@
+{
+  "outcome": "rejected",
+  "resolution": {
+    "outcome": "denied",
+    "decided_by": {
+      "kind": "local_ui"
+    }
+  }
+}
