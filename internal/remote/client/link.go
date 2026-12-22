@@ -34,6 +34,15 @@ type FollowHandler interface {
 }
 
 // Délais de reconnexion : croissants et bornés (F19-07).
+//
+// Une commande renvoyée avec le même identifiant après une coupure reste
+// dédoublonnée quel que soit le délai : le registre de la machine ne la
+// retient pas pour une durée mais par nombre (MaxCommands, puis
+// MaxTombstones identifiants finalisés par session, 512 et 8192 par
+// défaut), sur disque, à travers ses redémarrages. Un renvoi après
+// maxBackoff ne sort de la fenêtre que si des milliers d'autres commandes
+// ont été finalisées dans la même session entre-temps ; aucune borne côté
+// client n'est donc nécessaire.
 var (
 	minBackoff = 500 * time.Millisecond
 	maxBackoff = 30 * time.Second
