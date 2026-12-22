@@ -400,6 +400,41 @@ func TestPlaceInInbox(t *testing.T) {
 	}
 }
 
+// Une suppression pendant l'écriture d'un morceau attend la fin de celle-ci :
+// la description du fichier n'est pas réenregistrée après sa suppression,
+// et le fichier ne revient pas au démarrage suivant.
+func TestRemoveDuringWrite(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "files")
+	var hook func()
+	s := open(t, Options{Dir: dir, Now: func() time.Time {
+		if h := hook; h != nil {
+			hook = nil
+			h()
+		}
+		return time.Now()
+	}})
+	content := []byte("contenu à écrire")
+	info, err := s.Create("s1", proto.FileInfo{Name: "a.txt", Size: int64(len(content)), SHA256: sum(content)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := make(chan struct{})
+	hook = func() {
+		// Appelé par WriteAt après l'écriture, avant l'enregistrement.
+		go func() { s.Remove(info.ID); close(removed) }()
+		select {
+		case <-removed:
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	_, _, _ = s.WriteAt(info.ID, 0, content[:4])
+	<-removed
+	again := open(t, Options{Dir: dir})
+	if got, err := again.Get(info.ID); err == nil {
+		t.Fatalf("fichier supprimé revenu au démarrage : %+v", got)
+	}
+}
+
 // À l'ouverture, les contenus, fichiers partiels et descriptions
 // temporaires sans description valable sont effacés ; le reste demeure.
 func TestOpenSweepsOrphans(t *testing.T) {

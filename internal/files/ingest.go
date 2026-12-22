@@ -119,7 +119,10 @@ func (s *Store) Ingest(sessionID, path string, f proto.FileInfo) (proto.FileInfo
 	s.mu.Unlock()
 
 	fail := func(code, format string, args ...any) (proto.FileInfo, error) {
-		s.Remove(info.ID)
+		// e.io est déjà tenu ici.
+		s.mu.Lock()
+		s.removeLocked(info.ID)
+		s.mu.Unlock()
 		return proto.FileInfo{}, errorf(code, format, args...)
 	}
 	dst, err := os.OpenFile(s.partPath(info.ID), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)

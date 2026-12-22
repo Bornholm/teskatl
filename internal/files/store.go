@@ -97,7 +97,8 @@ type Store struct {
 }
 
 type entry struct {
-	// io sérialise les écritures et la vérification d'un fichier.
+	// io sérialise les écritures, la vérification et la suppression d'un
+	// fichier.
 	io      sync.Mutex
 	info    proto.FileInfo
 	touched time.Time
@@ -585,11 +586,22 @@ func (s *Store) List(sessionID string) []proto.FileInfo {
 	return out
 }
 
-// Remove supprime un fichier et sa description.
+// Remove supprime un fichier et sa description. Il attend la fin d'une
+// écriture ou d'une vérification en cours : sinon celle-ci pourrait
+// réenregistrer la description d'un fichier supprimé, qui reviendrait au
+// prochain démarrage.
 func (s *Store) Remove(id string) {
+	e, err := s.lookup(id)
+	if err != nil {
+		return
+	}
+	e.io.Lock()
+	defer e.io.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.removeLocked(id)
+	if s.files[id] == e {
+		s.removeLocked(id)
+	}
 }
 
 func (s *Store) removeLocked(id string) {
@@ -614,6 +626,13 @@ func (s *Store) Cleanup(alive func(sessionID string) bool) {
 	s.expireLocked(s.opts.Now(), alive)
 }
 
+// expireLocked applique la conservation sous s.mu. L'ordre des verrous est
+// e.io puis s.mu : sous s.mu, un fichier dont e.io est pris ne peut pas
+// être attendu, il est passé. Ce n'est pas un refus de quota à tort : e.io
+// n'est tenu que le temps d'écrire un morceau ou de vérifier un fichier
+// complet, donc par un fichier actif (annoncé, en cours, ou qui devient
+// vérifié à l'instant), qu'aucune règle ne retirerait ; la conservation
+// suivante le verra.
 func (s *Store) expireLocked(now time.Time, alive func(string) bool) {
 	for id, e := range s.files {
 		if !e.io.TryLock() {
