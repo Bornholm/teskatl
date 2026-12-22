@@ -211,3 +211,25 @@ func TestThirdPartyDataIsBounded(t *testing.T) {
 	}
 	checkFold(t, r, s.ID)
 }
+
+// Le modèle et le titre sont bornés comme les autres textes, dans une
+// annonce comme dans un événement.
+func TestModelAndTitleAreBounded(t *testing.T) {
+	r := newRegistry(t, Options{})
+	long := "\x1b]0;" + strings.Repeat("é", 5000)
+	check := func(what, v string) {
+		t.Helper()
+		if n := len([]rune(v)); n == 0 || n > maxLine || strings.ContainsRune(v, '\x1b') {
+			t.Errorf("%s : %d caractères", what, n)
+		}
+	}
+	s, a := attach(t, r, "s1", func(h *proto.Hello) { h.Model, h.Title = long, long })
+	check("modèle annoncé", s.Model)
+	check("titre annoncé", s.Title)
+	must(t, r.Publish(s.ID, a, proto.Event{Kind: proto.EventSessionUpdated, Model: "b" + long, Title: "b" + long}))
+	got, _ := r.Get(s.ID)
+	check("modèle", got.Model)
+	check("titre", got.Title)
+	recs, _ := r.opts.Store.Read(s.ID, 0, 1000)
+	check("modèle au journal", recs[len(recs)-1].Event.Model)
+}

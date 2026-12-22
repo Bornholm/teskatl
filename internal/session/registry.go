@@ -248,6 +248,7 @@ func (r *Registry) Close() {
 		if e.timer != nil {
 			e.timer.Stop()
 		}
+		e.endModels(e.models, nil, errorf(proto.CodeSessionUnavailable, "le démon s'arrête"))
 		for s := range e.subs {
 			r.dropSub(e, s, nil)
 		}

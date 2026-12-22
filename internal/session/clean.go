@@ -68,6 +68,7 @@ func cleanEvent(ev proto.Event) (proto.Event, error) {
 	}
 	switch ev.Kind {
 	case proto.EventSessionUpdated:
+		ev.Model, ev.Title = line(ev.Model), line(ev.Title)
 		if ev.Reasoning != nil {
 			if ev.Reasoning = cleanReasoning(ev.Reasoning); ev.Reasoning == nil {
 				ev.Reasoning = &proto.Reasoning{Levels: []string{}}
