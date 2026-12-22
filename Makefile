@@ -91,7 +91,7 @@ lint: neutral
 # Le démon, le contrat, le CLI et la façade mobile ne connaissent aucun agent (PF-09) : aucun
 # nom d'agent ni de mécanisme propre à un agent dans leur code.
 NEUTRAL_DIRS := cmd internal proto mobile
-NEUTRAL_PATTERN := \b[Pp]i\b|pi-coding-agent|earendil|sendUserMessage|deliverAs|agent_settled|agent_end|session_shutdown|session_start|message_update|tool_execution
+NEUTRAL_PATTERN := (?<![\p{L}\w])[Pp]i(?![\p{L}\w])|pi-coding-agent|earendil|sendUserMessage|deliverAs|agent_settled|agent_end|session_shutdown|session_start|message_update|tool_execution
 
 neutral:
 	@if LC_ALL=C.UTF-8 grep -rnIP '$(NEUTRAL_PATTERN)' $(NEUTRAL_DIRS); then \
