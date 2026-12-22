@@ -11,11 +11,22 @@
     "follow_up",
     "cancel",
     "approvals",
-    "questions"
+    "questions",
+    "models",
+    "reasoning",
+    "images"
   ],
   "cwd": "/home/dev/projet",
   "agent_session_id": "a-19",
-  "model": "modele-x",
+  "model": "acme/large",
+  "reasoning": {
+    "level": "medium",
+    "levels": [
+      "off",
+      "medium",
+      "high"
+    ]
+  },
   "title": "Refonte",
   "state": "running",
   "turn_id": "t-3",

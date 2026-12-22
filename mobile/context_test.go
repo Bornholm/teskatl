@@ -349,3 +349,22 @@ func BenchmarkOpenPage(b *testing.B) {
 		}
 	}
 }
+
+// Les exemples du schéma sont recopiés dans les ressources de test de
+// l'application : une copie oubliée la ferait valider une forme périmée.
+func TestAndroidCopies(t *testing.T) {
+	res := filepath.Join("..", "android", "app", "src", "test", "resources")
+	for _, dir := range []string{"facade", "journal"} {
+		list, err := os.ReadDir(filepath.Join(res, dir))
+		if err != nil || len(list) == 0 {
+			t.Fatalf("%s : %v", dir, err)
+		}
+		for _, e := range list {
+			ours, err1 := os.ReadFile(filepath.Join("testdata", e.Name()))
+			theirs, err2 := os.ReadFile(filepath.Join(res, dir, e.Name()))
+			if err1 != nil || err2 != nil || string(ours) != string(theirs) {
+				t.Errorf("%s/%s diffère de mobile/testdata : à recopier (%v, %v)", dir, e.Name(), err1, err2)
+			}
+		}
+	}
+}
