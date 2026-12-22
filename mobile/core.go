@@ -91,6 +91,11 @@ type Core struct {
 	// running.
 	tmu     sync.Mutex
 	running map[string]*runningTransfer
+	// tclosed : Close a relevé les transferts à arrêter ; aucun ne
+	// démarre plus. Protégé par tmu, pour que l'enregistrement d'un
+	// transfert (et son wg.Add) précède toujours ce relevé ou n'ait pas
+	// lieu.
+	tclosed bool
 }
 
 // Open ouvre le cœur. stateDir est un répertoire privé de l'application,
@@ -198,6 +203,9 @@ func (c *Core) Close() error {
 	c.mu.Unlock()
 	// Les transferts s'arrêtent en gardant leur état : ils reprendront à
 	// la prochaine ouverture.
+	c.tmu.Lock()
+	c.tclosed = true
+	c.tmu.Unlock()
 	c.stopTransfers(func(*transferView) bool { return true }, stopClosing)
 	// Ce qui est reçu est gardé avant l'arrêt des suivis.
 	c.wr.flush(c)

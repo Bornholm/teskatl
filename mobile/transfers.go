@@ -484,11 +484,8 @@ func (c *Core) resumeTransfers() {
 
 // startTransfer lance un transfert dans sa goroutine, s'il n'y est pas.
 func (c *Core) startTransfer(id string) {
-	c.mu.Lock()
-	closed := c.closed
-	c.mu.Unlock()
 	c.tmu.Lock()
-	if closed || c.running[id] != nil {
+	if c.tclosed || c.running[id] != nil {
 		c.tmu.Unlock()
 		return
 	}
