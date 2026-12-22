@@ -250,9 +250,10 @@ class RelaysTest {
         val demo = FakeTeskatlRepository(backgroundScope, clock = { t0 })
         for ((typed, kept) in listOf(
             "HTTPS://Relay.example.org/" to site, "relay.example.org" to site,
-            "https://host.example:8443/x" to "https://host.example:8443/x",
+            "https://host.example:8443/x" to "https://host.example:8443/x", "relay.example.org:443" to site,
+            "localhost" to "https://localhost", "https://[2001:DB8::1]:8443" to "https://[2001:db8::1]:8443",
         )) assertEquals(kept, demo.resolveRelay(typed).address)
-        for (typed in listOf("", "http://relay.example.org", "relais", "https://a b", "https://x.example?q=1")) assertTrue(typed, demo.resolveRelay(typed).malformed)
+        for (typed in listOf("", "http://relay.example.org", "relais", "https://a b", "https://x.example?q=1", "https://x.example:0", "https://x.example:70000")) assertTrue(typed, demo.resolveRelay(typed).malformed)
     }
 
     @Test

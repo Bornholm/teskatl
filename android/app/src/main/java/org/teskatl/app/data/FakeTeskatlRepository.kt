@@ -816,20 +816,23 @@ class FakeTeskatlRepository(
 
     override val settings: Flow<Settings> = settingsState
 
+    private fun malformedRelay(address: String) = RelayAddress(address, site = false, failure = Failure.Known(FailureCode.RELAY_BAD_ADDRESS))
+
     // Un site de démonstration répond toujours comme un relais.
     override suspend fun resolveRelay(address: String): RelayAddress {
         val a = address.trim().trimEnd('/')
         if (a.startsWith("/")) return RelayAddress(a, site = false, relays = listOf(a), rendezvous = listOf(a))
         // Comme le cœur : https implicite, port et chemin permis, un mot seul
         // refusé. Le http de la boucle locale n'est pas imité.
-        val m = Regex("(https://)?([^\\s/?#@:]+)(:\\d{1,5})?(/[^\\s?#]*)?", RegexOption.IGNORE_CASE).matchEntire(a)
-        val host = m?.groupValues?.get(2).orEmpty().lowercase()
-        if (m == null || m.groupValues[1].isEmpty() && m.groupValues[3].isEmpty() && '.' !in host) {
-            return RelayAddress(address, site = false, failure = Failure.Known(FailureCode.RELAY_BAD_ADDRESS))
-        }
+        val m = Regex("(https://)?(\\[[0-9a-f:]+]|[^\\s/?#@:]+)(?::(\\d{1,5}))?(/[^\\s?#]*)?", RegexOption.IGNORE_CASE).matchEntire(a)
+        val (scheme, name, port, path) = m?.destructured ?: return malformedRelay(address)
+        val word = scheme.isEmpty() && port.isEmpty() && '.' !in name && !name.equals("localhost", ignoreCase = true)
+        if (word || port.isNotEmpty() && port.toInt() !in 1..65535) return malformedRelay(address)
+        val host = name.lowercase()
+        val at = if (port.isEmpty() || port == "443") "" else ":$port"
         delay(600)
         val found = listOf("/dns4/$host/udp/4002/quic-v1", "/dns4/$host/tcp/4002")
-        return RelayAddress("https://$host${m.groupValues[3]}${m.groupValues[4]}", site = true, relays = found, rendezvous = found, fetchedAt = Instant.now(), checkedAt = Instant.now())
+        return RelayAddress("https://$host$at$path", site = true, relays = found, rendezvous = found, fetchedAt = Instant.now(), checkedAt = Instant.now())
     }
 
     override suspend fun relays(): List<RelayAddress> = emptyList()
