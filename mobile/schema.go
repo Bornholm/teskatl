@@ -396,6 +396,9 @@ type relayView struct {
 	// du dernier essai.
 	FetchedAt *time.Time `json:"fetched_at,omitempty"`
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
+	// ServedBy : URL qui a servi la dernière bonne réponse, si le site a
+	// redirigé vers un autre hôte.
+	ServedBy string `json:"served_by,omitempty"`
 	// Failure : échec du dernier essai.
 	Failure *failure `json:"failure,omitempty"`
 }

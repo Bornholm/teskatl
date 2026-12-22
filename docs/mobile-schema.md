@@ -191,6 +191,7 @@ What a relay address gives. Examples: [`relay_resolved.json`](../mobile/testdata
 | `rendezvous` | strings | Multiaddrs of the rendezvous servers. |
 | `fetched_at` | date | When the site last gave a valid document. Missing for a multiaddr, or if it never did. |
 | `checked_at` | date | When the core last asked the site. |
+| `served_by` | string | URL that gave the last valid answer, if the site redirected to another host. That host then chooses the relay, so show it. Example: [`relay_delegated.json`](../mobile/testdata/relay_delegated.json). |
 | `failure` | object | Why the last attempt failed. Missing if it succeeded. |
 
 `relays` and `rendezvous` always hold the last valid answer. With a `failure` and a `fetched_at`, the core keeps using that older answer; without `fetched_at` it has nothing to use. The app has no address to cache. The core stores the last valid answer of each site set through `open` or `setRelays`, and uses it offline. Other sites passed to `resolveRelay` are not written to disk.

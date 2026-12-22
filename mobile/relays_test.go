@@ -84,6 +84,18 @@ func TestResolveRelay(t *testing.T) {
 	}
 }
 
+// Une redirection vers un autre hôte se voit : c'est lui qui choisit le relais.
+func TestResolveRelayShowsDelegation(t *testing.T) {
+	c := openCore(t, t.TempDir(), nil)
+	e := relayurl.Entry{Relays: []string{relayAddr}, FetchedAt: time.Now(), ServedBy: "https://www.example.org/relay.json"}
+	if v := siteView("https://example.org", e); v.ServedBy != e.ServedBy {
+		t.Fatalf("%+v", v)
+	}
+	if v := resolve(t, c, relaySite(t).URL); v.ServedBy != "" {
+		t.Fatalf("%+v", v)
+	}
+}
+
 func TestOpenNamesTheBadList(t *testing.T) {
 	for field, want := range map[string]string{"relays": "options : relais", "rendezvous": "options : rendez-vous"} {
 		_, err := Open(t.TempDir(), "Pixel", fmt.Sprintf(`{%q:["none"]}`, field), nil)

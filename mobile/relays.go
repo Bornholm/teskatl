@@ -107,7 +107,7 @@ func (c *Core) Relays() (string, error) {
 }
 
 func siteView(address string, e relayurl.Entry) relayView {
-	v := relayView{Address: address, Kind: RelayURL, Relays: nonNil(e.Relays), Rendezvous: nonNil(e.Rendezvous), FetchedAt: datep(e.FetchedAt), CheckedAt: datep(e.CheckedAt)}
+	v := relayView{Address: address, Kind: RelayURL, Relays: nonNil(e.Relays), Rendezvous: nonNil(e.Rendezvous), FetchedAt: datep(e.FetchedAt), CheckedAt: datep(e.CheckedAt), ServedBy: e.ServedBy}
 	if e.Code != "" {
 		v.Failure = &failure{Code: e.Code, Message: e.Error}
 	}

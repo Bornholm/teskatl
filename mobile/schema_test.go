@@ -179,10 +179,15 @@ func TestSchema(t *testing.T) {
 		"storage":           storageView{HistoryBytes: 182044, Events: 950, DatabaseBytes: 524288},
 		"status":            statusView{SchemaVersion: SchemaVersion, Version: Version, DeviceID: "12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB", DeviceName: "Pixel", NetworkAvailable: true, Foreground: true, Machines: 1},
 		"relay_resolved":    sampleRelay(),
-		"relay_failed":      sampleRelayFailed(),
-		"failure":           failure{Code: CodeMachineUnreachable, Message: "lien non établi"},
-		"options":           options{Rendezvous: []string{"/dns4/rdv.example.org/tcp/4001/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"}, MDNS: func() *bool { b := true; return &b }(), SessionPollMillis: 5000, AppVersion: "0.1.0", LogLevel: "info"},
-		"command_deleted":   func() commandView { c := sampleCommand(CommandQueued, nil); c.Deleted = true; return c }(),
+		"relay_delegated": func() relayView {
+			v := sampleRelay()
+			v.Address, v.ServedBy = "https://example.org", "https://www.example.org/.well-known/teskatl.json"
+			return v
+		}(),
+		"relay_failed":    sampleRelayFailed(),
+		"failure":         failure{Code: CodeMachineUnreachable, Message: "lien non établi"},
+		"options":         options{Rendezvous: []string{"/dns4/rdv.example.org/tcp/4001/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"}, MDNS: func() *bool { b := true; return &b }(), SessionPollMillis: 5000, AppVersion: "0.1.0", LogLevel: "info"},
+		"command_deleted": func() commandView { c := sampleCommand(CommandQueued, nil); c.Deleted = true; return c }(),
 		"command_with_files": func() commandView {
 			c := sampleCommand(CommandQueued, nil)
 			c.Text, c.Attachments = "", []string{"t-5b1c0e9a"}

@@ -1,0 +1,14 @@
+{
+  "address": "https://example.org",
+  "kind": "url",
+  "relays": [
+    "/dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB",
+    "/dns4/relay.example.org/tcp/4002/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"
+  ],
+  "rendezvous": [
+    "/dns4/relay.example.org/udp/4002/quic-v1/p2p/12D3KooWMwj8MJgBpGPDyTWaeVhhBdNH8HLfyVm9Na8TNZwqGAhB"
+  ],
+  "fetched_at": "2026-12-21T09:30:00Z",
+  "checked_at": "2026-12-21T09:30:00Z",
+  "served_by": "https://www.example.org/.well-known/teskatl.json"
+}
