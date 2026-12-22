@@ -38,6 +38,8 @@ jobs:
         run: make lint
       - name: Tests
         run: go test -race ./...
+      - name: Tests des versions de release
+        run: make test-release
       # Compile toutes les plateformes publiées, sans rien publier.
       - name: Archives de release
         run: make dist VERSION=v0.0.0-rc.1
@@ -92,3 +94,7 @@ jobs:
       - name: APK debug et tests JVM
         working-directory: android
         run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
+      # APK release non signé puis signé par un keystore jetable, et contrôle
+      # de signature de la release : aucun secret.
+      - name: Signature release
+        run: make test-release-apk

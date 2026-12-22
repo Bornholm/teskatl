@@ -1,4 +1,4 @@
-.PHONY: all build relay dist test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service install-relay uninstall uninstall-relay
+.PHONY: all build relay dist test-release test-release-apk test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service install-relay uninstall uninstall-relay
 
 all: lint test
 
@@ -23,6 +23,15 @@ ifeq ($(origin VERSION),file)
 else
 	sh scripts/dist.sh '$(VERSION)'
 endif
+
+# Tests des scripts de release : versions tirées des tags (rapide), puis
+# signature de l'APK release avec un keystore jetable (SDK Android, JDK et
+# archive android/app/libs/teskatl.aar requis).
+test-release:
+	bash scripts/test-release-version.sh
+
+test-release-apk:
+	bash scripts/test-release-apk.sh
 
 # Installation pour l'utilisateur courant, sans droits d'administration :
 # binaire dans $(PREFIX)/bin (~/.local/bin par défaut), unité systemd
