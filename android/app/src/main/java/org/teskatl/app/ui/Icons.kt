@@ -42,6 +42,7 @@ object TkIcons {
     // Lignes coupées à la largeur, lignes entières qui défilent.
     val WrapLines = stroke("wrap-lines", "M3 6h18M3 12h15a3 3 0 1 1 0 6h-5M15 15l-3 3 3 3M3 18h5")
     val WholeLines = stroke("whole-lines", "M3 5h18M3 19h18M3 12h18M7 9l-4 3 4 3M17 9l4 3-4 3")
+    val Search = stroke("search", "M18 11a7 7 0 0 1 -14 0a7 7 0 0 1 14 0zM16 16l5 5")
     val Code = stroke("code", "M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16")
     val Copy = stroke("copy", "M9 9h11v11H9zM5 15H4V4h11v1")
     val Dots = stroke("dots", "M6 12h.01M12 12h.01M18 12h.01")

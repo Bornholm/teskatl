@@ -44,12 +44,14 @@ import org.teskatl.app.data.core.CoreException
 import org.teskatl.app.data.core.CoreListener
 import org.teskatl.app.data.core.WireAnswer
 import org.teskatl.app.data.core.WireApprovalResult
+import org.teskatl.app.data.core.WireChangeResult
 import org.teskatl.app.data.core.WireCommand
 import org.teskatl.app.data.core.WireFailure
 import org.teskatl.app.data.core.WireHistoryPage
 import org.teskatl.app.data.core.WireInterruptResult
 import org.teskatl.app.data.core.WireJson
 import org.teskatl.app.data.core.WireMachine
+import org.teskatl.app.data.core.WireModelsPage
 import org.teskatl.app.data.core.WirePairResult
 import org.teskatl.app.data.core.WirePendingApproval
 import org.teskatl.app.data.core.WireQuestionAnswer
@@ -68,6 +70,7 @@ import org.teskatl.app.data.core.toCommand
 import org.teskatl.app.data.core.toEvent
 import org.teskatl.app.data.core.toFailure
 import org.teskatl.app.data.core.toMachine
+import org.teskatl.app.data.core.toModel
 import org.teskatl.app.data.core.toProgress
 import org.teskatl.app.data.core.toReply
 import org.teskatl.app.data.core.toRequest
@@ -81,6 +84,7 @@ import org.teskatl.app.model.ApprovalReplyResult
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
 import org.teskatl.app.model.AttachmentSource
+import org.teskatl.app.model.ChangeResult
 import org.teskatl.app.model.CommandState
 import org.teskatl.app.model.CoreHealth
 import org.teskatl.app.model.DeliveryMode
@@ -91,6 +95,8 @@ import org.teskatl.app.model.Features
 import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.Machine
+import org.teskatl.app.model.ModelInfo
+import org.teskatl.app.model.ModelPage
 import org.teskatl.app.model.NetworkState
 import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.PairingInput
@@ -844,6 +850,28 @@ class GoTeskatlRepository(
             decode(it.answerQuestions(ref.machineId, ref.sessionId, id, WireJson.encodeToString(WireQuestionAnswer.serializer(), body), command), WireQuestionResult.serializer())
         }.fold({ it.toResult() }, { QuestionReplyResult.Failed(failureOf(it)) })
     }
+
+    override suspend fun models(ref: SessionRef, query: String, offset: Int): Result<ModelPage> =
+        call { decode(it.models(ref.machineId, ref.sessionId, query, offset.toLong(), 0), WireModelsPage.serializer()) }
+            .map { p -> ModelPage(p.models.filter { it.id.isNotBlank() }.map { it.toModel() }, p.total) }
+
+    override suspend fun setModel(ref: SessionRef, model: ModelInfo): ChangeResult {
+        val r = change { api, id -> api.setModel(ref.machineId, ref.sessionId, model.id, id) }
+        val agent = sessionWire.value[ref.machineId]?.firstOrNull { it.id == ref.sessionId }?.agent?.name
+        if (r == ChangeResult.Applied && agent != null) store.addRecentModel(ref.machineId, agent, StoredModel(model.id, model.name, model.provider))
+        return r
+    }
+
+    override suspend fun setReasoning(ref: SessionRef, level: String): ChangeResult =
+        change { api, id -> api.setReasoning(ref.machineId, ref.sessionId, level, id) }
+
+    private suspend fun change(send: (CoreApi, String) -> String): ChangeResult {
+        val id = newDecision()
+        return call { decode(send(it, id), WireChangeResult.serializer()) }.fold({ it.toResult() }, { ChangeResult.Refused(failureOf(it)) })
+    }
+
+    override fun recentModels(machineId: String, agent: String): Flow<List<ModelInfo>> =
+        store.recentModels(machineId, agent).map { l -> l.map { ModelInfo(it.id, it.name, it.provider) } }
 
     override suspend fun refreshSession(ref: SessionRef): Boolean =
         call {

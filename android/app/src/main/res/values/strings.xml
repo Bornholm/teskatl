@@ -613,4 +613,44 @@
         <item quantity="many">%1$d envois en attente</item>
         <item quantity="other">%1$d envois en attente</item>
     </plurals>
+    <string name="failure_unknown_model">L\'agent ne connaît pas ce modèle.</string>
+    <string name="failure_model_unavailable">L\'agent n\'a pas d\'accès à ce modèle. Connectez-le à ce fournisseur sur la machine.</string>
+    <string name="failure_unknown_level">Le modèle n\'accepte pas ce niveau de raisonnement.</string>
+    <string name="model_no_images">Une image est jointe, et %1$s ne lit pas les images.</string>
+    <string name="cd_model">Modèle : %1$s</string>
+    <string name="model_change">Changer de modèle</string>
+    <string name="model_changed">Modèle : %1$s</string>
+    <string name="reasoning_changed">Raisonnement : %1$s</string>
+    <string name="model_and_reasoning_changed">Modèle : %1$s, raisonnement : %2$s</string>
+    <string name="model_changed_origin">%1$s. %2$s · %3$s</string>
+    <string name="models_title">Modèle</string>
+    <string name="models_search">Chercher un modèle</string>
+    <string name="models_search_clear">Effacer la recherche</string>
+    <string name="models_reasoning">Niveau de raisonnement</string>
+    <string name="models_current">Modèle courant</string>
+    <string name="models_recent">Récents</string>
+    <string name="models_favorites">Retenus dans l\'agent</string>
+    <string name="models_other_provider">Autres</string>
+    <string name="models_none">Aucun modèle ne correspond.</string>
+    <string name="models_loading">Demande à la machine</string>
+    <string name="models_slow">La machine tarde à répondre.</string>
+    <string name="models_failed">La liste des modèles n\'est pas arrivée</string>
+    <string name="models_timeout">La machine n\'a pas répondu à temps. Son démon Teskatl est peut-être trop ancien pour changer de modèle.</string>
+    <string name="models_turn">Un tour est en cours : la réponse qui s\'écrit garde le modèle actuel, la requête suivante prendra le nouveau.</string>
+    <string name="models_changing">Changement en cours</string>
+    <string name="models_changed">Modèle changé pour cette session. Le niveau de raisonnement a pu revenir à son défaut.</string>
+    <string name="models_level_changed">Niveau de raisonnement changé pour cette session.</string>
+    <string name="models_refused">Changement refusé</string>
+    <string name="models_unsure">Issue inconnue</string>
+    <string name="models_unsure_help">Modèle en vigueur d\'après la machine : %1$s. Rien n\'a été renvoyé.</string>
+    <string name="models_unsure_offline">La machine ne répond pas. Vérifiez le modèle à la reconnexion.</string>
+    <string name="models_readonly">Le modèle ne peut pas être changé pour l\'instant.</string>
+    <string name="model_images">images</string>
+    <string name="model_context">%1$s jetons</string>
+    <string name="model_reasoning">raisonnement</string>
+    <plurals name="models_total">
+        <item quantity="one">%1$d modèle</item>
+        <item quantity="many">%1$d modèles</item>
+        <item quantity="other">%1$d modèles</item>
+    </plurals>
 </resources>

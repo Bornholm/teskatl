@@ -12,21 +12,24 @@ import org.teskatl.app.model.ApprovalReplyResult
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalSource
 import org.teskatl.app.model.ApprovalState
+import org.teskatl.app.model.AttachmentRef
 import org.teskatl.app.model.Capability
+import org.teskatl.app.model.ChangeResult
 import org.teskatl.app.model.CommandState
 import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.Decider
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.Failure
 import org.teskatl.app.model.InterruptResult
+import org.teskatl.app.model.LocalPrompt
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.MessageRole
 import org.teskatl.app.model.MessageStatus
+import org.teskatl.app.model.ModelInfo
 import org.teskatl.app.model.Origin
 import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.PairingProgress
 import org.teskatl.app.model.PairingStep
-import org.teskatl.app.model.LocalPrompt
 import org.teskatl.app.model.PromptKind
 import org.teskatl.app.model.Question
 import org.teskatl.app.model.QuestionAnswer
@@ -35,21 +38,21 @@ import org.teskatl.app.model.QuestionOutcome
 import org.teskatl.app.model.QuestionReplyResult
 import org.teskatl.app.model.QuestionResolution
 import org.teskatl.app.model.Questionnaire
-import org.teskatl.app.model.Task
-import org.teskatl.app.model.TaskStatus
+import org.teskatl.app.model.Reasoning
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionLink
 import org.teskatl.app.model.SessionRelation
 import org.teskatl.app.model.SessionState
 import org.teskatl.app.model.StorageUsage
+import org.teskatl.app.model.Task
+import org.teskatl.app.model.TaskStatus
 import org.teskatl.app.model.ToolCall
 import org.teskatl.app.model.ToolStatus
-import org.teskatl.app.model.TurnEndReason
-import org.teskatl.app.model.AttachmentRef
 import org.teskatl.app.model.Transfer
 import org.teskatl.app.model.TransferDirection
 import org.teskatl.app.model.TransferState
+import org.teskatl.app.model.TurnEndReason
 
 // Traduction des objets de la façade vers le modèle de l'application. Les
 // valeurs inconnues ont toujours une issue sûre : un événement inconnu
@@ -133,6 +136,7 @@ fun WireSession.toSession(machine: String = machineId): Session = Session(
     extra = extraOf(extra),
     questions = questions.filter { it.id.isNotBlank() && it.questions.isNotEmpty() }.map { it.toQuestionnaire() },
     tasks = tasks?.toTasks(),
+    reasoning = reasoning?.takeIf { it.levels.isNotEmpty() }?.let { Reasoning(it.level, it.levels) },
     localPrompt = localPrompt?.let { p ->
         val kind = when (p.kind) {
             "confirm" -> PromptKind.CONFIRM
@@ -177,6 +181,13 @@ fun WireTaskList.toTasks(): List<Task> = items.map { t ->
     }
     Task(t.id, t.title, status, t.activity?.takeIf { it.isNotBlank() }, t.dependsOn)
 }
+
+fun WireModelInfo.toModel() = ModelInfo(
+    id, name?.takeIf { it.isNotBlank() } ?: id, provider.orEmpty(), images, reasoning, context?.takeIf { it > 0 }, current, favorite,
+)
+
+fun WireChangeResult.toResult(): ChangeResult =
+    if (outcome == "applied") ChangeResult.Applied else ChangeResult.Refused(failure?.toFailure() ?: Failure.of("internal"))
 
 fun WireQuestionResult.toResult(): QuestionReplyResult = when (outcome) {
     "applied" -> QuestionReplyResult.Applied
@@ -374,6 +385,12 @@ fun WireRecord.toEvent(mine: (String) -> Boolean = { false }, cwd: String? = nul
                 ),
             )
         } ?: unknown
+        // Le titre et les capacités se lisent dans la session.
+        "session_updated" -> {
+            val level = e.reasoning?.level?.takeIf { it.isNotBlank() }
+            if (e.origin == null || (e.model.isNullOrBlank() && level == null)) unknown
+            else SessionEvent.ModelChanged(seq, at, e.model?.takeIf { it.isNotBlank() }, level, e.origin.toOrigin(MessageRole.USER, mine))
+        }
         "question_asked" -> e.questionnaire?.takeIf { it.id.isNotBlank() }?.let {
             SessionEvent.QuestionAsked(seq, at, it.copy(resolution = null).toQuestionnaire())
         } ?: unknown

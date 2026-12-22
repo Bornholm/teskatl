@@ -162,6 +162,13 @@ class FakeCore : CoreApi {
         lastReplyId = commandId
         return replyJson
     }
+    var change: () -> String = { """{"outcome":"applied"}""" }
+    override fun models(machineId: String, sessionId: String, query: String, offset: Long, limit: Long): String {
+        calls += "models:$query:$offset:$limit"
+        return """{"models":[{"id":"acme/large","name":"Large","provider":"acme"}],"total":551,"offset":$offset}"""
+    }
+    override fun setModel(machineId: String, sessionId: String, modelId: String, commandId: String): String { calls += "model:$modelId"; return change() }
+    override fun setReasoning(machineId: String, sessionId: String, level: String, commandId: String): String { calls += "level:$level"; return change() }
     var answer: () -> String = { """{"outcome":"applied"}""" }
     override fun answerQuestions(machineId: String, sessionId: String, questionnaireId: String, answerJson: String, commandId: String): String {
         calls += "answer:$sessionId:$questionnaireId:$answerJson"
@@ -355,6 +362,31 @@ class GoRepositoryTest {
         assertEquals(listOf(6L, 7L), s.repo.eventsBefore(ref, 8, 2)!!.events.map { it.seq })
         assertEquals(emptyList<SessionEvent>(), s.repo.openBefore(ref, 8))
         job.cancel()
+    }
+
+    // Un changement part une fois ; appliqué, le modèle entre dans les récents.
+    @Test
+    fun modelChangeIsSentOnceAndRemembered() = runTest(dispatcher) {
+        val s = setup()
+        s.repo.sessions(M).first()
+        runCurrent()
+        val page = s.repo.models(ref, "acme large", 100).getOrThrow()
+        assertEquals(551, page.total)
+        assertTrue("models:acme large:100:0" in s.core.calls)
+        val agent = s.repo.session(ref).first()!!.agent.name
+        val large = page.models.single()
+        s.core.change = { """{"outcome":"refused","failure":{"code":"unknown_model"}}""" }
+        assertTrue(s.repo.setModel(ref, large) is org.teskatl.app.model.ChangeResult.Refused)
+        assertTrue(s.repo.recentModels(M, agent).first().isEmpty())
+        s.core.change = { """{"outcome":"applied"}""" }
+        (1..6).forEach { s.repo.setModel(ref, large.copy(id = "acme/$it")) }
+        s.repo.setModel(ref, large.copy(id = "acme/4"))
+        assertEquals(listOf("acme/4", "acme/6", "acme/5", "acme/3", "acme/2"), s.repo.recentModels(M, agent).first().map { it.id })
+        assertTrue(s.repo.recentModels(M, "autre").first().isEmpty())
+        assertEquals(org.teskatl.app.model.ChangeResult.Applied, s.repo.setReasoning(ref, "high"))
+        assertEquals(8, s.core.calls.count { it.startsWith("model:") })
+        s.repo.forgetMachine(M, requestRevocation = false)
+        assertTrue(s.repo.recentModels(M, agent).first().isEmpty())
     }
 
     // Une réponse part une fois ; ni une coupure ni un refus ne la renvoient.

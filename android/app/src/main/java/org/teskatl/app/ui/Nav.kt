@@ -42,6 +42,7 @@ import org.teskatl.app.ui.conversation.ToolDetailRoute
 import org.teskatl.app.ui.files.FilesRoute
 import org.teskatl.app.ui.machines.AccessDeniedRoute
 import org.teskatl.app.ui.machines.MachinesRoute
+import org.teskatl.app.ui.models.ModelsRoute
 import org.teskatl.app.ui.pairing.PairingRoute
 import org.teskatl.app.ui.questions.QuestionsRoute
 import org.teskatl.app.ui.queue.QueueRoute
@@ -56,6 +57,7 @@ import org.teskatl.app.ui.theme.Teskatl
 //   Machines ──► Sessions ──► Conversation ──► Détail d'un appel d'outil
 //      │             │              ├────────► Approbation
 //      │             │              ├────────► Questions de l'agent
+//      │             │              ├────────► Modèle et raisonnement
 //      │             │              └────────► Fichiers de la session
 //      ├──► Appairage
 //      └──► Réglages ──► File d'envoi, Réglages d'une machine
@@ -69,6 +71,7 @@ sealed interface Screen {
     data class ToolDetail(val ref: SessionRef, val callId: String) : Screen
     data class Approval(val ref: SessionRef, val approvalId: String) : Screen
     data class Questions(val ref: SessionRef, val id: String) : Screen
+    data class Models(val ref: SessionRef) : Screen
     data class Files(val ref: SessionRef) : Screen
     data object Queue : Screen
     data object Settings : Screen
@@ -271,6 +274,7 @@ internal class ScreenCodec(private val outgoing: File? = null) {
         is Screen.ToolDetail -> listOf("tool") + ref(s.ref) + s.callId
         is Screen.Approval -> listOf("approval") + ref(s.ref) + s.approvalId
         is Screen.Questions -> listOf("questions") + ref(s.ref) + s.id
+        is Screen.Models -> listOf("models") + ref(s.ref)
         is Screen.Files -> listOf("files") + ref(s.ref)
         Screen.Queue -> listOf("queue")
         Screen.Settings -> listOf("settings")
@@ -289,6 +293,7 @@ internal class ScreenCodec(private val outgoing: File? = null) {
             "tool" -> Screen.ToolDetail(ref(f), f[2])
             "approval" -> Screen.Approval(ref(f), f[2])
             "questions" -> Screen.Questions(ref(f), f[2])
+            "models" -> Screen.Models(ref(f))
             "files" -> Screen.Files(ref(f))
             "queue" -> Screen.Queue
             "settings" -> Screen.Settings
@@ -356,6 +361,7 @@ private fun Route(screen: Screen, repo: TeskatlRepository, nav: Navigator) {
         is Screen.ToolDetail -> ToolDetailRoute(repo, nav, screen.ref, screen.callId)
         is Screen.Approval -> ApprovalDetailRoute(repo, nav, screen.ref, screen.approvalId)
         is Screen.Questions -> QuestionsRoute(repo, nav, screen.ref, screen.id)
+        is Screen.Models -> ModelsRoute(repo, nav, screen.ref)
         is Screen.Files -> FilesRoute(repo, nav, screen.ref)
         Screen.Queue -> QueueRoute(repo, nav)
         Screen.Settings -> SettingsRoute(repo, nav)

@@ -42,7 +42,17 @@ data class AppData(
     // après un redémarrage reste « de ce téléphone ».
     @SerialName("own_decisions") val ownDecisions: List<String> = emptyList(),
     // Réponses en cours de saisie, par session et questionnaire.
+    // Modèles choisis depuis ce téléphone, par machine et agent.
+    @SerialName("recent_models") val recentModels: Map<String, List<StoredModel>> = emptyMap(),
     @SerialName("question_drafts") val questionDrafts: Map<String, QuestionDraft> = emptyMap(),
+)
+
+// De quoi montrer un modèle récent avant que la machine ait répondu.
+@Serializable
+data class StoredModel(
+    @SerialName("id") val id: String,
+    @SerialName("name") val name: String = id,
+    @SerialName("provider") val provider: String = "",
 )
 
 @Serializable
@@ -103,6 +113,7 @@ data class StoredSettings(
 private const val SEP = '\n'
 
 private const val MAX_QUESTION_DRAFTS = 20
+private const val MAX_RECENT_MODELS = 5
 
 fun key(ref: SessionRef) = ref.machineId + SEP + ref.sessionId
 
@@ -143,6 +154,16 @@ class AppStore(private val store: DataStore<AppData>) {
     fun questionDraft(ref: SessionRef, id: String): Flow<QuestionDraft> =
         store.data.map { it.questionDrafts[key(ref) + SEP + id] ?: QuestionDraft() }.distinctUntilChanged()
 
+    fun recentModels(machineId: String, agent: String): Flow<List<StoredModel>> =
+        store.data.map { it.recentModels[machineId + SEP + agent].orEmpty() }.distinctUntilChanged()
+
+    suspend fun addRecentModel(machineId: String, agent: String, model: StoredModel) {
+        val k = machineId + SEP + agent
+        store.updateData { d ->
+            d.copy(recentModels = d.recentModels + (k to (listOf(model) + d.recentModels[k].orEmpty().filterNot { it.id == model.id }).take(MAX_RECENT_MODELS)))
+        }
+    }
+
     // Un brouillon vide est retiré ; seuls les derniers sont gardés, un
     // questionnaire clos sans être rouvert laisse le sien.
     suspend fun saveQuestionDraft(ref: SessionRef, id: String, draft: QuestionDraft?) {
@@ -170,6 +191,7 @@ class AppStore(private val store: DataStore<AppData>) {
         store.updateData { d ->
             d.copy(
                 drafts = d.drafts.filterKeys { refOf(it)?.machineId != machineId },
+                recentModels = d.recentModels.filterKeys { it.substringBefore(SEP) != machineId },
                 questionDrafts = d.questionDrafts.filterKeys { refOf(it)?.machineId != machineId },
                 mutedMachines = d.mutedMachines - machineId,
                 settings = d.settings.copy(mutedSessions = d.settings.mutedSessions.filterTo(HashSet()) { refOf(it)?.machineId != machineId }),

@@ -52,7 +52,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.time.Duration
 import org.teskatl.app.R
-import org.teskatl.app.ui.failureText
 import org.teskatl.app.conversation.TimelineItem
 import org.teskatl.app.conversation.TimelineRow
 import org.teskatl.app.conversation.failureReason
@@ -72,6 +71,7 @@ import org.teskatl.app.model.ToolStatus
 import org.teskatl.app.model.Transfer
 import org.teskatl.app.model.TransferState
 import org.teskatl.app.model.TurnEndReason
+import org.teskatl.app.model.shortModel
 import org.teskatl.app.ui.CardBox
 import org.teskatl.app.ui.LabeledDivider
 import org.teskatl.app.ui.LocalNow
@@ -80,10 +80,11 @@ import org.teskatl.app.ui.TextAction
 import org.teskatl.app.ui.TkIcons
 import org.teskatl.app.ui.atTime
 import org.teskatl.app.ui.dayTime
-import org.teskatl.app.ui.gapTime
 import org.teskatl.app.ui.duration
 import org.teskatl.app.ui.eventTime
+import org.teskatl.app.ui.failureText
 import org.teskatl.app.ui.fileSize
+import org.teskatl.app.ui.gapTime
 import org.teskatl.app.ui.hhmm
 import org.teskatl.app.ui.theme.Mono
 import org.teskatl.app.ui.theme.Teskatl
@@ -589,6 +590,16 @@ fun GapView(item: TimelineItem.Gap) {
     }
 }
 
+
+@Composable
+fun ModelChangedView(item: TimelineItem.ModelChanged) {
+    val what = when {
+        item.model == null -> stringResource(R.string.reasoning_changed, item.level.orEmpty())
+        item.level == null -> stringResource(R.string.model_changed, shortModel(item.model))
+        else -> stringResource(R.string.model_and_reasoning_changed, shortModel(item.model), item.level)
+    }
+    LabeledDivider(stringResource(R.string.model_changed_origin, what, originLabel(item.origin), eventTime(item.at)), TkIcons.Agent)
+}
 
 @Composable
 fun HistoryStartView(whole: Boolean) = LabeledDivider(stringResource(if (whole) R.string.history_start_whole else R.string.history_start), TkIcons.Clock)

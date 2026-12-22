@@ -100,6 +100,8 @@ class JournalWriter(
     fun resolve(at: Instant, approvalId: String, state: ApprovalState, decider: Decider) =
         add(SessionEvent.ApprovalResolved(next(), at, approvalId, state, decider))
 
+    fun modelChanged(at: Instant, model: String?, level: String?, origin: Origin) = add(SessionEvent.ModelChanged(next(), at, model, level, origin))
+
     fun asked(at: Instant, q: Questionnaire) = add(SessionEvent.QuestionAsked(next(), at, q))
 
     fun questionClosed(at: Instant, q: Questionnaire) = add(SessionEvent.QuestionClosed(next(), at, q))

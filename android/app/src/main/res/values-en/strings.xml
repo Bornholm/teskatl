@@ -604,4 +604,43 @@
         <item quantity="one">%1$d item waiting to be sent</item>
         <item quantity="other">%1$d items waiting to be sent</item>
     </plurals>
+    <string name="failure_unknown_model">The agent does not know this model.</string>
+    <string name="failure_model_unavailable">The agent has no access to this model. Sign in to its provider on the machine.</string>
+    <string name="failure_unknown_level">The model does not accept this reasoning level.</string>
+    <string name="model_no_images">An image is attached, and %1$s does not read images.</string>
+    <string name="cd_model">Model: %1$s</string>
+    <string name="model_change">Change the model</string>
+    <string name="model_changed">Model: %1$s</string>
+    <string name="reasoning_changed">Reasoning: %1$s</string>
+    <string name="model_and_reasoning_changed">Model: %1$s, reasoning: %2$s</string>
+    <string name="model_changed_origin">%1$s. %2$s · %3$s</string>
+    <string name="models_title">Model</string>
+    <string name="models_search">Search for a model</string>
+    <string name="models_search_clear">Clear the search</string>
+    <string name="models_reasoning">Reasoning level</string>
+    <string name="models_current">Current model</string>
+    <string name="models_recent">Recent</string>
+    <string name="models_favorites">Picked in the agent</string>
+    <string name="models_other_provider">Others</string>
+    <string name="models_none">No model matches.</string>
+    <string name="models_loading">Asking the machine</string>
+    <string name="models_slow">The machine is slow to respond.</string>
+    <string name="models_failed">The list of models did not arrive</string>
+    <string name="models_timeout">The machine did not respond in time. Its Teskatl daemon may be too old to change the model.</string>
+    <string name="models_turn">A turn is running. The answer being written keeps the current model, and the next request uses the new one.</string>
+    <string name="models_changing">Changing</string>
+    <string name="models_changed">Model changed for this session. The reasoning level may have gone back to its default.</string>
+    <string name="models_level_changed">Reasoning level changed for this session.</string>
+    <string name="models_refused">Change refused</string>
+    <string name="models_unsure">Unknown result</string>
+    <string name="models_unsure_help">Model in use according to the machine: %1$s. Nothing was sent again.</string>
+    <string name="models_unsure_offline">The machine does not respond. Check the model once connected.</string>
+    <string name="models_readonly">The model cannot be changed right now.</string>
+    <string name="model_images">images</string>
+    <string name="model_context">%1$s tokens</string>
+    <string name="model_reasoning">reasoning</string>
+    <plurals name="models_total">
+        <item quantity="one">%1$d model</item>
+        <item quantity="other">%1$d models</item>
+    </plurals>
 </resources>

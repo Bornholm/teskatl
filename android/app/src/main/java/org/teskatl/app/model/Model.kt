@@ -63,7 +63,9 @@ enum class Capability(val wire: String) {
     TOOL_DETAILS("tool_details"),
     LOCAL_UI("local_ui"),
     SESSION_LINKS("session_links"),
-    QUESTIONS("questions");
+    QUESTIONS("questions"),
+    MODELS("models"),
+    REASONING("reasoning");
 
     companion object {
         // Lit une liste de capacités du contrat, en ignorant les inconnues.
@@ -107,6 +109,8 @@ data class Session(
     val tasks: List<Task>? = null,
     // Dialogue ouvert dans le terminal, auquel ce téléphone ne peut répondre.
     val localPrompt: LocalPrompt? = null,
+    // Réglage du raisonnement ; null si le modèle n'en a pas.
+    val reasoning: Reasoning? = null,
 ) {
     // L'agent attend quelqu'un : une question, ou un dialogue du terminal.
     // Une session indisponible n'attend personne : son agent n'écoute plus.
@@ -125,6 +129,36 @@ data class Session(
     fun can(c: Capability) = c in capabilities
 
     val isActive get() = state != SessionState.ENDED
+}
+
+// --- Modèle et raisonnement -------------------------------------------------
+
+// Niveau de raisonnement du modèle courant, et ceux qu'il accepte, du plus
+// bas au plus haut. L'agent les nomme : ils s'affichent tels quels.
+data class Reasoning(val level: String, val levels: List<String>)
+
+data class ModelInfo(
+    // Opaque.
+    val id: String,
+    val name: String = id,
+    val provider: String = "",
+    val images: Boolean = false,
+    val reasoning: Boolean = false,
+    // Taille du contexte, en jetons.
+    val context: Long? = null,
+    val current: Boolean = false,
+    // Retenu dans les réglages de l'agent.
+    val favorite: Boolean = false,
+)
+
+data class ModelPage(val models: List<ModelInfo>, val total: Int)
+
+// Nom court d'un modèle dont on n'a que l'identifiant.
+fun shortModel(id: String) = id.trimEnd('/').substringAfterLast('/').ifEmpty { id }
+
+sealed interface ChangeResult {
+    data object Applied : ChangeResult
+    data class Refused(val reason: Failure) : ChangeResult
 }
 
 // --- Questions, tâches, dialogue du terminal ---------------------------------
@@ -290,6 +324,9 @@ sealed interface SessionEvent {
         override val dated: Boolean = true,
     ) : SessionEvent
 
+    // Changement de modèle ou de niveau de raisonnement ; null : inchangé.
+    data class ModelChanged(override val seq: Long, override val at: Instant, val model: String?, val level: String?, val origin: Origin) : SessionEvent
+
     data class QuestionAsked(override val seq: Long, override val at: Instant, val questionnaire: Questionnaire) : SessionEvent
 
     // [questionnaire] porte sa résolution.
@@ -430,6 +467,9 @@ enum class FailureCode(val wire: String) {
     // La demande d'approbation est déjà tranchée.
     APPROVAL_RESOLVED("approval_resolved"),
     UNKNOWN_QUESTION("unknown_question"),
+    UNKNOWN_MODEL("unknown_model"),
+    MODEL_UNAVAILABLE("model_unavailable"),
+    UNKNOWN_LEVEL("unknown_level"),
     QUESTION_CLOSED("question_closed"),
     // La purge du journal de la machine a rattrapé une relecture.
     CURSOR_EXPIRED("cursor_expired"),

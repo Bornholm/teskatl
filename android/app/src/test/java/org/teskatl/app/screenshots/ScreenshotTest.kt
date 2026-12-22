@@ -482,6 +482,71 @@ class ScreenshotTest {
         rule.onNodeWithText("Début de la session").assertDoesNotExist()
     }
 
+    // --- Modèle ------------------------------------------------------------
+
+    private val models = Demo.MODELS
+    private fun withModel(change: (Session) -> Session = { it }) = change(
+        asking().session!!.copy(
+            state = SessionState.IDLE, model = "acme/large-3", reasoning = org.teskatl.app.model.Reasoning("medium", Demo.LEVELS),
+            capabilities = asking().session!!.capabilities + setOf(Capability.MODELS, Capability.REASONING, Capability.IMAGES),
+        ),
+    )
+    private fun modelsState(
+        list: org.teskatl.app.ui.models.ModelList = org.teskatl.app.ui.models.ModelList(models = models.take(100), total = models.size, loading = false),
+        session: Session = withModel(), change: org.teskatl.app.ui.models.Change = org.teskatl.app.ui.models.Change.Idle, link: Link = Link.OK, text: String = "",
+    ) = org.teskatl.app.ui.models.ModelsUiState(session, asking().machine, link, text, list, listOf(models[70], models[131]), change)
+
+    private fun modelsShot(name: String, state: org.teskatl.app.ui.models.ModelsUiState) =
+        capture(rule, name) { org.teskatl.app.ui.models.ModelsScreen(state, org.teskatl.app.ui.models.ModelsActions()) }
+
+    @Test
+    fun modelsList() = modelsShot("models", modelsState())
+
+    @Test
+    fun modelsDuringTurn() = modelsShot("models_turn", modelsState(session = withModel { it.copy(state = SessionState.RUNNING) }))
+
+    @Test
+    fun modelsSearch() {
+        val found = models.filter { "5" in it.name }
+        modelsShot("models_search", modelsState(org.teskatl.app.ui.models.ModelList("5", found, found.size, loading = false), text = "5"))
+    }
+
+    @Test
+    fun modelsRefused() = modelsShot("models_refused", modelsState(change = org.teskatl.app.ui.models.Change.Refused(Failure.Known(FailureCode.MODEL_UNAVAILABLE))))
+
+    @Test
+    fun modelsTimeout() = modelsShot("models_timeout", modelsState(org.teskatl.app.ui.models.ModelList(loading = false, failure = Failure.Known(FailureCode.RESULT_UNKNOWN))))
+
+    @Test
+    fun modelsOffline() = modelsShot("models_offline", modelsState(link = Link.OFFLINE))
+
+    // Modèle sous le fil, changement dans le fil, image que le modèle ne lit
+    // pas ; petit écran et grande police : la ligne passe sur deux.
+    private fun modelConversation(link: NetworkState = NetworkState.ONLINE): org.teskatl.app.ui.conversation.ConversationUiState {
+        val b = org.teskatl.app.conversation.TimelineBuilder()
+        LongTools.events(now.minusSeconds(3600)).forEach(b::apply)
+        b.apply(SessionEvent.ModelChanged(999, now, "acme/small-3", null, Origin.Device("Pixel", thisDevice = true)))
+        val image = Transfer("i", TransferDirection.TO_AGENT, "m", "s", "capture.png", 482_000, "image/png", state = TransferState.VERIFIED, progress = 1f, createdAt = now)
+        return asking().copy(
+            session = withModel { it.copy(model = "acme/small-3", reasoning = null, capabilities = it.capabilities - Capability.IMAGES) },
+            timeline = b.build(emptyList(), emptyList()), attachments = listOf(image), network = link,
+        )
+    }
+
+    @Test
+    fun conversationModel() = conv("conversation_model", modelConversation())
+
+    @Test
+    fun conversationModelOffline() = conv("conversation_model_offline", modelConversation(NetworkState.OFFLINE))
+
+    @Test
+    @Config(qualifiers = "fr-w320dp-h568dp-xhdpi", fontScale = 1.6f)
+    fun conversationModelSmallLargeFont() = conv("conversation_model_small_large_font", asking().copy(session = withModel()))
+
+    @Test
+    @Config(qualifiers = "fr-w320dp-h568dp-xhdpi", fontScale = 1.6f)
+    fun modelsSmallLargeFont() = modelsShot("models_small_large_font", modelsState())
+
     @Test
     fun settingsAbout() {
         app(rule, "settings_about", Screen.Machines, Screen.Settings)

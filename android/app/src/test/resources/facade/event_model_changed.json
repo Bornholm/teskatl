@@ -1,0 +1,28 @@
+{
+  "machine_id": "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+  "session_id": "s-7f3a",
+  "seq": 43,
+  "time": "2026-12-21T09:31:30Z",
+  "event": {
+    "kind": "session_updated",
+    "model": "acme/large",
+    "reasoning": {
+      "level": "medium",
+      "levels": [
+        "off",
+        "medium",
+        "high"
+      ]
+    },
+    "capabilities": [
+      "models",
+      "reasoning",
+      "images"
+    ],
+    "origin": {
+      "kind": "client",
+      "command_id": "m-81",
+      "client": "Pixel"
+    }
+  }
+}

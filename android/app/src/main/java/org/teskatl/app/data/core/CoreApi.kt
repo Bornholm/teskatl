@@ -40,6 +40,9 @@ interface CoreApi {
     fun retryCommand(commandId: String, newCommandId: String): String
     fun replyApproval(machineId: String, sessionId: String, approvalId: String, decision: String, commandId: String): String
     fun answerQuestions(machineId: String, sessionId: String, questionnaireId: String, answerJson: String, commandId: String): String
+    fun models(machineId: String, sessionId: String, query: String, offset: Long, limit: Long): String
+    fun setModel(machineId: String, sessionId: String, modelId: String, commandId: String): String
+    fun setReasoning(machineId: String, sessionId: String, level: String, commandId: String): String
     fun interrupt(machineId: String, sessionId: String, turnId: String, commandId: String): String
     fun interrupting(machineId: String, sessionId: String): String
     fun storageUsage(): String
@@ -148,6 +151,12 @@ private class AarCore(private val c: Core) : CoreApi {
     override fun retryCommand(commandId: String, newCommandId: String): String = call { c.retryCommand(commandId, newCommandId) }
     override fun replyApproval(machineId: String, sessionId: String, approvalId: String, decision: String, commandId: String): String =
         call { c.replyApproval(machineId, sessionId, approvalId, decision, commandId) }
+    override fun models(machineId: String, sessionId: String, query: String, offset: Long, limit: Long): String =
+        call { c.models(machineId, sessionId, query, offset, limit) }
+    override fun setModel(machineId: String, sessionId: String, modelId: String, commandId: String): String =
+        call { c.setModel(machineId, sessionId, modelId, commandId) }
+    override fun setReasoning(machineId: String, sessionId: String, level: String, commandId: String): String =
+        call { c.setReasoning(machineId, sessionId, level, commandId) }
     override fun answerQuestions(machineId: String, sessionId: String, questionnaireId: String, answerJson: String, commandId: String): String =
         call { c.answerQuestions(machineId, sessionId, questionnaireId, answerJson, commandId) }
     override fun interrupt(machineId: String, sessionId: String, turnId: String, commandId: String): String =

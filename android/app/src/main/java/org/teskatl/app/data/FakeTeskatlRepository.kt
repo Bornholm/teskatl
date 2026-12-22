@@ -24,6 +24,8 @@ import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
 import org.teskatl.app.model.AttachmentRef
 import org.teskatl.app.model.AttachmentSource
+import org.teskatl.app.model.Capability
+import org.teskatl.app.model.ChangeResult
 import org.teskatl.app.model.CommandState
 import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.Decider
@@ -34,6 +36,8 @@ import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.MessageStatus
+import org.teskatl.app.model.ModelInfo
+import org.teskatl.app.model.ModelPage
 import org.teskatl.app.model.NetworkState
 import org.teskatl.app.model.Origin
 import org.teskatl.app.model.OutgoingCommand
@@ -45,6 +49,7 @@ import org.teskatl.app.model.QuestionOutcome
 import org.teskatl.app.model.QuestionReplyResult
 import org.teskatl.app.model.QuestionResolution
 import org.teskatl.app.model.Questionnaire
+import org.teskatl.app.model.Reasoning
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionRef
@@ -549,6 +554,46 @@ class FakeTeskatlRepository(
     }
 
     override suspend fun refreshSession(ref: SessionRef): Boolean = canDeliver(ref)
+
+    private val recents = MutableStateFlow<List<ModelInfo>>(emptyList())
+
+    override fun recentModels(machineId: String, agent: String): Flow<List<ModelInfo>> = recents
+
+    override suspend fun models(ref: SessionRef, query: String, offset: Int): Result<ModelPage> {
+        if (!canDeliver(ref)) return Result.failure(org.teskatl.app.data.core.CoreException(FailureCode.MACHINE_UNREACHABLE.wire, null))
+        delay(300)
+        val now = sessionState.value[ref]?.model
+        val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
+        val found = Demo.MODELS.filter { m -> words.all { it in "${m.id} ${m.name} ${m.provider}".lowercase() } }.map { it.copy(current = it.id == now) }
+            .sortedBy { if (it.current) 0 else if (it.favorite) 1 else 2 }
+        return Result.success(ModelPage(found.drop(offset).take(100), found.size))
+    }
+
+    override suspend fun setModel(ref: SessionRef, model: ModelInfo): ChangeResult {
+        if (!canDeliver(ref)) return ChangeResult.Refused(UNREACHABLE)
+        delay(300)
+        val m = Demo.MODELS.firstOrNull { it.id == model.id } ?: return ChangeResult.Refused(Failure.Known(FailureCode.UNKNOWN_MODEL))
+        update(ref, m.id, if (m.reasoning) Reasoning("medium", Demo.LEVELS) else null, m.images)
+        recents.update { l -> (listOf(m) + l.filterNot { it.id == m.id }).take(5) }
+        return ChangeResult.Applied
+    }
+
+    override suspend fun setReasoning(ref: SessionRef, level: String): ChangeResult {
+        if (!canDeliver(ref)) return ChangeResult.Refused(UNREACHABLE)
+        val s = sessionState.value[ref] ?: return ChangeResult.Refused(Failure.Known(FailureCode.UNKNOWN_SESSION))
+        val r = s.reasoning?.takeIf { level in it.levels } ?: return ChangeResult.Refused(Failure.Known(FailureCode.UNKNOWN_LEVEL))
+        delay(300)
+        update(ref, s.model, r.copy(level = level), s.can(Capability.IMAGES))
+        return ChangeResult.Applied
+    }
+
+    private fun update(ref: SessionRef, model: String?, reasoning: Reasoning?, images: Boolean) {
+        write(ref) { modelChanged(clock(), model, reasoning?.level, Origin.Device("Ce téléphone", thisDevice = true)) }
+        sessionState.update { all ->
+            val s = all[ref] ?: return@update all
+            all + (ref to s.copy(model = model, reasoning = reasoning, capabilities = if (images) s.capabilities + Capability.IMAGES else s.capabilities - Capability.IMAGES))
+        }
+    }
 
     private fun resolution(events: List<SessionEvent>, approvalId: String): Pair<ApprovalState, Decider?>? =
         events.filterIsInstance<SessionEvent.ApprovalResolved>().firstOrNull { it.approvalId == approvalId }?.let { it.state to it.decider }

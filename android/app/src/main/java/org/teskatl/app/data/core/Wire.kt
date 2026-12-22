@@ -121,7 +121,39 @@ data class WireSession(
     @SerialName("local_prompt") val localPrompt: WireLocalPrompt? = null,
     @SerialName("questions") val questions: List<WireQuestionnaire> = emptyList(),
     @SerialName("tasks") val tasks: WireTaskList? = null,
+    @SerialName("reasoning") val reasoning: WireReasoning? = null,
     @SerialName("extra") val extra: JsonElement? = null,
+)
+
+@Serializable
+data class WireReasoning(
+    @SerialName("level") val level: String = "",
+    @SerialName("levels") val levels: List<String> = emptyList(),
+)
+
+@Serializable
+data class WireModelInfo(
+    @SerialName("id") val id: String = "",
+    @SerialName("name") val name: String? = null,
+    @SerialName("provider") val provider: String? = null,
+    @SerialName("images") val images: Boolean = false,
+    @SerialName("reasoning") val reasoning: Boolean = false,
+    @SerialName("context") val context: Long? = null,
+    @SerialName("current") val current: Boolean = false,
+    @SerialName("favorite") val favorite: Boolean = false,
+)
+
+@Serializable
+data class WireModelsPage(
+    @SerialName("models") val models: List<WireModelInfo> = emptyList(),
+    @SerialName("total") val total: Int = 0,
+    @SerialName("offset") val offset: Int = 0,
+)
+
+@Serializable
+data class WireChangeResult(
+    @SerialName("outcome") val outcome: String = "",
+    @SerialName("failure") val failure: WireFailure? = null,
 )
 
 @Serializable
@@ -261,6 +293,7 @@ data class WireEvent(
     @SerialName("file") val file: WireFileInfo? = null,
     @SerialName("questionnaire") val questionnaire: WireQuestionnaire? = null,
     @SerialName("tasks") val tasks: WireTaskList? = null,
+    @SerialName("reasoning") val reasoning: WireReasoning? = null,
 )
 
 @Serializable

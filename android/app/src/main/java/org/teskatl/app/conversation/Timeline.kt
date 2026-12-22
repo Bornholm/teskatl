@@ -76,6 +76,10 @@ sealed interface TimelineItem {
         val missing: Long? = null,
     ) : TimelineItem
 
+    // Changement de modèle ou de raisonnement, avec son origine ; null :
+    // inchangé.
+    data class ModelChanged(override val key: String, val at: Instant, val model: String?, val level: String?, val origin: Origin) : TimelineItem
+
     data class AgentDisconnected(override val key: String, val at: Instant) : TimelineItem
 
     data class SessionEnded(override val key: String, val at: Instant) : TimelineItem
@@ -145,6 +149,7 @@ class TimelineBuilder {
     private val files = mutableMapOf<String, Transfer>()
     private val questions = mutableMapOf<String, TimelineItem.Asked>()
     private var tasks: List<Task>? = null
+    private var lastModel: String? = null
     private val turnStarts = mutableMapOf<String, Instant>()
 
     var lastSeq = 0L
@@ -228,6 +233,13 @@ class TimelineBuilder {
                         tools[c.id] = c.copy(status = if (e.state == ApprovalState.ACCEPTED) ToolStatus.IN_PROGRESS else ToolStatus.REFUSED)
                     }
                 }
+            }
+            is SessionEvent.ModelChanged -> {
+                // Un adaptateur peut répéter le modèle quand seul le niveau
+                // change.
+                val model = e.model?.takeIf { it != lastModel }
+                e.model?.let { lastModel = it }
+                if (model != null || e.level != null) entries += Entry.Plain(TimelineItem.ModelChanged("model-${e.seq}", e.at, model, e.level, e.origin))
             }
             is SessionEvent.QuestionAsked -> ask(e.questionnaire, e.at)
             is SessionEvent.QuestionClosed -> ask(e.questionnaire, e.at)

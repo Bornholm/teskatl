@@ -3,8 +3,6 @@ package org.teskatl.app.data
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
-import org.teskatl.app.model.Failure
-import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.Agent
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
@@ -13,7 +11,10 @@ import org.teskatl.app.model.CommandState
 import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.Decider
 import org.teskatl.app.model.DeliveryMode
+import org.teskatl.app.model.Failure
+import org.teskatl.app.model.FailureCode
 import org.teskatl.app.model.Machine
+import org.teskatl.app.model.ModelInfo
 import org.teskatl.app.model.Origin
 import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.Session
@@ -56,6 +57,16 @@ object Demo {
 
     // Toutes les capacités : une session qui sait tout faire.
     val FULL = Capability.entries.toSet()
+
+    val LEVELS = listOf("off", "low", "medium", "high")
+
+    // Modèles inventés, assez nombreux pour que la liste se pagine.
+    val MODELS = listOf(
+        ModelInfo("acme/large-3", "Large 3", "acme", images = true, reasoning = true, context = 200_000, favorite = true),
+        ModelInfo("acme/small-3", "Small 3", "acme", context = 32_000, favorite = true),
+    ) + listOf("borealis", "cumulus", "delta", "estuaire").flatMap { p ->
+        (1..60).map { ModelInfo("$p/modele-$it", "Modèle $it", p, images = it % 3 == 0, reasoning = it % 2 == 0, context = it * 8_000L) }
+    }
 
     // Une session qui ne déclare ni la réorientation ni l'historique.
     val NO_STEER = setOf(

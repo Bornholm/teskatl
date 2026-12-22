@@ -39,6 +39,9 @@ fun failureRes(code: FailureCode): Int = when (code) {
         FailureCode.UNAUTHORIZED -> R.string.failure_unauthorized
         FailureCode.APPROVAL_RESOLVED -> R.string.failure_approval_resolved
         FailureCode.UNKNOWN_QUESTION -> R.string.failure_unknown_question
+        FailureCode.UNKNOWN_MODEL -> R.string.failure_unknown_model
+        FailureCode.MODEL_UNAVAILABLE -> R.string.failure_model_unavailable
+        FailureCode.UNKNOWN_LEVEL -> R.string.failure_unknown_level
         FailureCode.QUESTION_CLOSED -> R.string.failure_question_closed
         FailureCode.CURSOR_EXPIRED -> R.string.failure_cursor_expired
         FailureCode.PAIRING_BUSY -> R.string.failure_pairing_busy

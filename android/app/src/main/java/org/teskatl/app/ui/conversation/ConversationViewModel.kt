@@ -185,6 +185,12 @@ data class ConversationUiState(
             return s.questions.filterNot { it.id in closed }
         }
 
+    // Une image est jointe et le modèle courant ne les lit pas : `images` suit
+    // le modèle là où il peut changer.
+    val imageIgnored: Boolean
+        get() = session != null && session.can(Capability.MODELS) && !session.can(Capability.IMAGES) &&
+            attachments.any { it.mimeType?.startsWith("image/") == true && it.state != TransferState.FAILED }
+
     // Tâches : le journal suivi en direct, sinon la liste des sessions.
     val tasks: List<Task> get() = (timeline.tasks ?: session?.tasks).orEmpty()
 

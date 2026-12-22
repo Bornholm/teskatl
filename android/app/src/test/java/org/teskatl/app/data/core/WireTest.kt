@@ -60,9 +60,32 @@ class WireTest {
     }
 
     @Test
+    fun modelsAndTheirChanges() {
+        val page = WireJson.decodeFromString(WireModelsPage.serializer(), read("models_page.json"))
+        val large = page.models[0].toModel()
+        assertEquals(listOf("Large", "acme", 200_000L), listOf(large.name, large.provider, large.context))
+        assertTrue(large.current && large.favorite && large.images && large.reasoning)
+        // Sans nom, l'identifiant.
+        assertEquals("a/b", WireModelInfo("a/b").toModel().name)
+        val refused = WireJson.decodeFromString(WireChangeResult.serializer(), read("change_refused.json")).toResult()
+        assertEquals(org.teskatl.app.model.FailureCode.MODEL_UNAVAILABLE, ((refused as org.teskatl.app.model.ChangeResult.Refused).reason as org.teskatl.app.model.Failure.Known).kind)
+        val record = WireJson.decodeFromString(WireRecord.serializer(), read("event_model_changed.json"))
+        val e = record.toEvent({ it == "m-81" }) as org.teskatl.app.model.SessionEvent.ModelChanged
+        assertEquals("acme/large" to "medium", e.model to e.level)
+        assertEquals(org.teskatl.app.model.Origin.Device("Pixel", thisDevice = true), e.origin)
+        // Un titre, ou des capacités seules, ne disent rien du modèle.
+        val title = record.copy(event = WireEvent("session_updated", title = "Refonte", origin = record.event.origin))
+        assertTrue(title.toEvent() is org.teskatl.app.model.SessionEvent.Unknown)
+        // Aucun niveau : le modèle n'a pas ce réglage.
+        val wire = WireJson.decodeFromString(WireSession.serializer(), read("session_questions.json"))
+        assertNull(wire.copy(reasoning = WireReasoning("", emptyList())).toSession().reasoning)
+        assertEquals("low", wire.copy(reasoning = WireReasoning("low", listOf("off", "low"))).toSession().reasoning!!.level)
+    }
+
+    @Test
     fun everyExampleDecodes() {
         val all = javaClass.classLoader!!.getResource("facade")!!.let { java.io.File(it.toURI()).list()!!.sorted() }
-        assertEquals(30, all.size)
+        assertEquals(34, all.size)
         val decoders: Map<String, (String) -> Any> = mapOf(
             "approval_applied.json" to { s -> WireJson.decodeFromString(WireApprovalResult.serializer(), s) },
             "approval_rejected.json" to { s -> WireJson.decodeFromString(WireApprovalResult.serializer(), s) },
@@ -77,6 +100,10 @@ class WireTest {
             "transfer_verified.json" to { s -> WireJson.decodeFromString(WireTransfer.serializer(), s) },
             "event_gap.json" to { s -> WireJson.decodeFromString(WireRecord.serializer(), s) },
             "event_message.json" to { s -> WireJson.decodeFromString(WireRecord.serializer(), s) },
+            "models_page.json" to { s -> WireJson.decodeFromString(WireModelsPage.serializer(), s) },
+            "change_applied.json" to { s -> WireJson.decodeFromString(WireChangeResult.serializer(), s) },
+            "change_refused.json" to { s -> WireJson.decodeFromString(WireChangeResult.serializer(), s) },
+            "event_model_changed.json" to { s -> WireJson.decodeFromString(WireRecord.serializer(), s) },
             "question_answer.json" to { s -> WireJson.decodeFromString(WireQuestionAnswer.serializer(), s) },
             "question_applied.json" to { s -> WireJson.decodeFromString(WireQuestionResult.serializer(), s) },
             "question_rejected.json" to { s -> WireJson.decodeFromString(WireQuestionResult.serializer(), s) },

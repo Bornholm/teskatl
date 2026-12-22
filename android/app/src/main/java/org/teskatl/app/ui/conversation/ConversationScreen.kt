@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -51,6 +52,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -82,10 +84,12 @@ import org.teskatl.app.model.Capability
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.OutgoingCommand
+import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.SessionState
 import org.teskatl.app.model.Transfer
 import org.teskatl.app.model.TransferState
+import org.teskatl.app.model.shortModel
 import org.teskatl.app.ui.BtnKind
 import org.teskatl.app.ui.IconBtn
 import org.teskatl.app.ui.LocalNow
@@ -137,6 +141,7 @@ class ConversationActions(
     val dismiss: () -> Unit = {},
     val loadOlder: () -> Unit = {},
     val questions: (String) -> Unit = {},
+    val models: () -> Unit = {},
 )
 
 @Composable
@@ -189,6 +194,7 @@ fun ConversationRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, 
             dismiss = vm::dismissMessage,
             loadOlder = vm::loadOlder,
             questions = { nav.push(Screen.Questions(ref, it)) },
+            models = { nav.push(Screen.Models(ref)) },
         ),
     )
 }
@@ -482,6 +488,7 @@ private fun TimelineRowView(
                 onDownload = { actions.download(item.transfer) }, onCancel = { actions.cancelTransfer(item.transfer) }, onDelete = null,
             )
             is TimelineItem.TurnEnd -> TurnEndView(item)
+            is TimelineItem.ModelChanged -> ModelChangedView(item)
             is TimelineItem.Gap -> GapView(item)
             is TimelineItem.AgentDisconnected -> AgentDisconnectedView(item)
             is TimelineItem.SessionEnded -> SessionEndedView(item)
@@ -623,7 +630,18 @@ private fun Composer(state: ConversationUiState, m: ComposerModel, machineName: 
         Modifier.fillMaxWidth().background(c.surface).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        DestinationLine(machineName, session.displayName)
+        // Destination et modèle sur la même ligne, ou sur deux si la place
+        // manque.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+            DestinationLine(machineName, session.displayName)
+            session.model?.let { ModelButton(session, enabled = m.link == Link.OK, actions.models) }
+        }
+        if (state.imageIgnored) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(TkIcons.Warning, null, Modifier.size(16.dp), tint = c.attention)
+                Text(stringResource(R.string.model_no_images, shortModel(session.model.orEmpty())), style = Teskatl.type.label, color = c.onSurface)
+            }
+        }
         if (m.showModeSelector) {
             ModeSelector(m.modes, m.mode, actions.choose)
             Hint(stringResource(if (m.mode == DeliveryMode.STEER) R.string.mode_steer_help else R.string.mode_follow_up_help))
@@ -702,6 +720,30 @@ private fun Composer(state: ConversationUiState, m: ComposerModel, machineName: 
 @Composable
 private fun Hint(text: String) {
     Text(text, style = Teskatl.type.label, color = Teskatl.colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+}
+
+// Modèle courant et son niveau de raisonnement. Un appui ouvre le choix ;
+// hors ligne, ou si la session ne permet pas d'en changer, il se lit seulement.
+@Composable
+private fun ModelButton(session: Session, enabled: Boolean, onOpen: () -> Unit) {
+    val c = Teskatl.colors
+    val text = listOfNotNull(shortModel(session.model.orEmpty()), session.reasoning?.level).joinToString(" · ")
+    val can = enabled && (session.can(Capability.MODELS) || (session.can(Capability.REASONING) && session.reasoning != null))
+    val desc = stringResource(R.string.cd_model, text)
+    Row(
+        Modifier
+            .then(if (can) Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).clickable(role = Role.Button, onClickLabel = stringResource(R.string.model_change), onClick = onOpen) else Modifier)
+            .semantics(mergeDescendants = true) { contentDescription = desc }
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(TkIcons.Agent, null, Modifier.size(14.dp), tint = if (can) c.primary else c.onSurfaceVariant)
+        Text(
+            text, style = Teskatl.type.labelStrong, color = if (can) c.primary else c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 200.dp),
+        )
+        if (can) Icon(TkIcons.ChevronDown, null, Modifier.size(14.dp), tint = c.primary)
+    }
 }
 
 // « Vers Station de travail › atlas-api », visible avant tout envoi (F08-02).

@@ -1,0 +1,7 @@
+{
+  "outcome": "refused",
+  "failure": {
+    "code": "model_unavailable",
+    "message": "pas d'authentification pour acme"
+  }
+}

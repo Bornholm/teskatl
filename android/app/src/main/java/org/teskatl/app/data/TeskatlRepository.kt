@@ -9,6 +9,7 @@ import org.teskatl.app.model.ApprovalDecision
 import org.teskatl.app.model.ApprovalReplyResult
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.AttachmentSource
+import org.teskatl.app.model.ChangeResult
 import org.teskatl.app.model.CoreHealth
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.DeviceIdentity
@@ -17,6 +18,8 @@ import org.teskatl.app.model.Features
 import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.Machine
+import org.teskatl.app.model.ModelInfo
+import org.teskatl.app.model.ModelPage
 import org.teskatl.app.model.NetworkState
 import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.PairingInput
@@ -211,6 +214,24 @@ interface TeskatlRepository {
      * inconnue, [refreshSession] dit s'il attend encore.
      */
     suspend fun answerQuestions(ref: SessionRef, id: String, answers: List<QuestionAnswer>?, note: String?): QuestionReplyResult
+
+    /**
+     * Page des modèles utilisables dans la session : le courant, ceux retenus
+     * dans l'agent, puis les autres. [query] est cherchée par la machine.
+     * Rien n'est gardé hors ligne.
+     */
+    suspend fun models(ref: SessionRef, query: String, offset: Int): Result<ModelPage>
+
+    /**
+     * Change le modèle de la session, et d'elle seule. Jamais mis en file ni
+     * renvoyé. Un changement appliqué entre dans [recentModels].
+     */
+    suspend fun setModel(ref: SessionRef, model: ModelInfo): ChangeResult
+
+    suspend fun setReasoning(ref: SessionRef, level: String): ChangeResult
+
+    /** Modèles choisis depuis ce téléphone pour cet agent, les derniers d'abord. */
+    fun recentModels(machineId: String, agent: String): Flow<List<ModelInfo>>
 
     /** Relève l'état d'une session auprès de sa machine ; faux si elle ne répond pas. */
     suspend fun refreshSession(ref: SessionRef): Boolean
