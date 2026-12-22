@@ -33,6 +33,9 @@ type Entry struct {
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	Code      string    `json:"code,omitempty"`
 	Error     string    `json:"error,omitempty"`
+	// ServedBy : URL qui a servi la dernière bonne réponse, si le site
+	// délègue à un autre hôte par une redirection.
+	ServedBy string `json:"served_by,omitempty"`
 
 	RetiredRelays     []Retired `json:"retired_relays,omitempty"`
 	RetiredRendezvous []Retired `json:"retired_rendezvous,omitempty"`
@@ -135,7 +138,7 @@ func (d *Directory) Refresh(ctx context.Context, site string) (Entry, error) {
 	} else {
 		e.RetiredRelays = retire(e.RetiredRelays, e.Relays, doc.Relays, now)
 		e.RetiredRendezvous = retire(e.RetiredRendezvous, e.Rendezvous, doc.Rendezvous, now)
-		e.Relays, e.Rendezvous, e.FetchedAt = doc.Relays, doc.Rendezvous, now
+		e.Relays, e.Rendezvous, e.FetchedAt, e.ServedBy = doc.Relays, doc.Rendezvous, now, doc.servedBy
 	}
 	d.entries[site] = e
 	if slices.Contains(d.kept, site) {

@@ -27,6 +27,11 @@ type Resolver struct {
 }
 
 // Fetch lit le document d'un site, sous sa forme rendue par Parse.
+//
+// Une redirection vers un autre hôte est suivie : le site authentifié la
+// sert lui-même, il délègue comme il pourrait publier d'autres adresses
+// (example.org vers www.example.org). Chaque hôte traversé présente un
+// certificat valable pour son nom, et ServedBy dit lequel a répondu.
 func (r *Resolver) Fetch(ctx context.Context, site string) (Document, error) {
 	timeout := r.Timeout
 	if timeout <= 0 {
@@ -82,5 +87,10 @@ func (r *Resolver) Fetch(ctx context.Context, site string) (Document, error) {
 	if len(b) > maxDocument {
 		return Document{}, errorf(CodeInvalidDocument, "document de plus de %d Kio", maxDocument>>10)
 	}
-	return parseDocument(b, isLoopback(u.Hostname()))
+	final := resp.Request.URL
+	d, err := parseDocument(b, isLoopback(u.Hostname()) && isLoopback(final.Hostname()))
+	if err == nil && final.Host != u.Host {
+		d.servedBy = final.String()
+	}
+	return d, err
 }

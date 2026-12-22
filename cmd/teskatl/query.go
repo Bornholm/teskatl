@@ -107,6 +107,11 @@ func printRemoteStatus(r *proto.RemoteStatus) {
 
 // siteState décrit la lecture d'un site de relais.
 func siteState(s proto.RelaySite) string {
+	if s.ServedBy != "" {
+		to := s.ServedBy
+		s.ServedBy = ""
+		return siteState(s) + " ; redirige vers " + to
+	}
 	switch {
 	case s.Error != "" && s.FetchedAt != nil:
 		return "dernière réponse gardée, " + since(*s.FetchedAt) + " ; échec depuis : " + s.Error

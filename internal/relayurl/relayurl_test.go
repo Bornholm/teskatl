@@ -186,6 +186,41 @@ func TestFetchRedirect(t *testing.T) {
 	}
 }
 
+// Rediriger, c'est déléguer : la réponse dit quel site l'a servie. Chaque
+// saut présente son propre certificat, valable pour son propre nom.
+func TestRedirectIsDelegation(t *testing.T) {
+	target := newSite(t, reply(doc(addrB)))
+	s := newSite(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/ailleurs/teskatl.json", http.StatusFound)
+	})
+	target.handler.Store(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, doc(addrB)) }))
+	dir := NewDirectory("", s.resolver())
+	e, err := dir.Refresh(t.Context(), s.URL)
+	if err != nil || e.ServedBy != target.URL+"/ailleurs/teskatl.json" {
+		t.Fatalf("%+v %v", e, err)
+	}
+	// Même hôte : rien à signaler.
+	s.handler.Store(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == WellKnownPath {
+			http.Redirect(w, r, "/autre.json", http.StatusFound)
+			return
+		}
+		fmt.Fprint(w, doc(addrB))
+	}))
+	if e, err = dir.Refresh(t.Context(), s.URL); err != nil || e.ServedBy != "" {
+		t.Fatalf("%+v %v", e, err)
+	}
+	// La cible n'a pas de certificat pour le nom vers lequel on redirige,
+	// ou l'autorité de son certificat est inconnue : refus, même si celui du
+	// premier site est bon.
+	s.handler.Store(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, strings.Replace(target.URL, "127.0.0.1", "localhost", 1), http.StatusFound)
+	}))
+	if _, err := dir.Refresh(t.Context(), s.URL); CodeOf(err) != CodeCertificate {
+		t.Fatalf("certificat du second saut non vérifié : %v", err)
+	}
+}
+
 // Un site distant ne fait pas appeler la machine par elle-même.
 func TestDocumentLocalAddrs(t *testing.T) {
 	loop := "/ip4/127.0.0.1/tcp/4002/p2p/" + idA

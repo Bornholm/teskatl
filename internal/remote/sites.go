@@ -249,7 +249,7 @@ func (n *Node) siteStatus() []proto.RelaySite {
 
 // SiteStatus décrit ce qu'on sait d'un site, sous la forme du contrat.
 func SiteStatus(e relayurl.Entry) proto.RelaySite {
-	s := proto.RelaySite{URL: e.URL, Relays: e.Relays, Rendezvous: e.Rendezvous, Code: e.Code, Error: e.Error}
+	s := proto.RelaySite{URL: e.URL, Relays: e.Relays, Rendezvous: e.Rendezvous, Code: e.Code, Error: e.Error, ServedBy: e.ServedBy}
 	if !e.FetchedAt.IsZero() {
 		s.FetchedAt = &e.FetchedAt
 	}

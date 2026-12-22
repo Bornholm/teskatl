@@ -185,6 +185,9 @@ type RelaySite struct {
 	// Relays et Rendezvous : dernière bonne réponse.
 	Relays     []string `json:"relays,omitempty"`
 	Rendezvous []string `json:"rendezvous,omitempty"`
+	// ServedBy : URL qui a servi cette réponse, si le site a redirigé vers
+	// un autre hôte.
+	ServedBy string `json:"served_by,omitempty"`
 	// Retired : adresses que le site ne donne plus, encore utilisées
 	// quelques jours pour les appareils qui ne connaissent qu'elles.
 	Retired []string `json:"retired,omitempty"`

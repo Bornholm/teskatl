@@ -27,7 +27,15 @@ type Document struct {
 	Relays []string `json:"relays"`
 	// Rendezvous : serveurs de rendez-vous, mêmes formes.
 	Rendezvous []string `json:"rendezvous"`
+
+	// servedBy est l'URL qui a servi le document, si une redirection a mené
+	// à un autre hôte.
+	servedBy string
 }
+
+// ServedBy rend l'URL qui a servi le document lu par Fetch, si le site a
+// redirigé vers un autre hôte ; sinon "".
+func (d Document) ServedBy() string { return d.servedBy }
 
 // parseDocument valide un document comme une saisie. Une adresse qu'une
 // autre machine ne peut pas joindre (boucle locale, pont virtuel) est

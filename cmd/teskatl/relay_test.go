@@ -356,6 +356,9 @@ func TestRelaySite(t *testing.T) {
 	}))
 	defer site.Close()
 	c := newRelayCLI(t)
+	if s := siteState(proto.RelaySite{URL: "https://example.org", ServedBy: "https://www.example.org/x.json"}); !strings.Contains(s, "redirige vers https://www.example.org/x.json") {
+		t.Fatal(s)
+	}
 
 	// Sans document : refus. Sans réponse : écrit, avec un avertissement.
 	status.Store(http.StatusNotFound)

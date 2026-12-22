@@ -164,7 +164,11 @@ func checkSites(sites []string) error {
 		case err != nil:
 			return fmt.Errorf("%s : %w", s, err)
 		}
-		fmt.Printf("%s désigne :\n", s)
+		if to := doc.ServedBy(); to != "" {
+			fmt.Printf("%s redirige vers %s, qui désigne :\n", s, to)
+		} else {
+			fmt.Printf("%s désigne :\n", s)
+		}
 		for _, l := range []addrList{{"relais", doc.Relays}, {"rendez-vous", doc.Rendezvous}} {
 			for _, a := range l.addrs {
 				fmt.Printf("  %-12s %s\n", l.what, a)
