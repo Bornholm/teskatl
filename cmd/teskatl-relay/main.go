@@ -68,7 +68,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 		fmt.Fprintln(fs.Output(), "Relais Circuit v2 et rendez-vous publics pour Teskatl.")
 		fs.PrintDefaults()
 	}
-	dataDir := fs.String("data", defaultDataDir(), "répertoire de l'identité du relais (identity.key)")
+	dataDir := fs.String("data", defaultDataDir(), "répertoire de l'identité du relais, identity.key (défaut : teskatl-relay dans le répertoire de configuration de l'utilisateur)")
 	port := fs.Int("port", relayserver.DefaultPort, "port d'écoute QUIC et TCP, IPv4 et IPv6")
 	var listen listFlag
 	fs.Var(&listen, "listen", "adresse d'écoute libp2p (répétable ; remplace --port)")
@@ -95,6 +95,10 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 	if *showVersion {
 		fmt.Println(version)
 		return exitOK
+	}
+	if *dataDir == "" {
+		fmt.Fprintln(stderr, "teskatl-relay : répertoire de configuration de l'utilisateur introuvable : préciser --data")
+		return exitUsage
 	}
 	var lvl slog.Level
 	if err := lvl.UnmarshalText([]byte(*level)); err != nil {
@@ -129,9 +133,12 @@ func run(ctx context.Context, args []string, stderr io.Writer, started func(*rel
 	return exitOK
 }
 
+// defaultDataDir rend le répertoire de l'identité par défaut, vide si le
+// répertoire de configuration de l'utilisateur est inconnu ($HOME absent) :
+// --data est alors exigé, plutôt qu'un chemin relatif au répertoire courant.
 func defaultDataDir() string {
 	if dir, err := os.UserConfigDir(); err == nil {
 		return filepath.Join(dir, "teskatl-relay")
 	}
-	return "teskatl-relay"
+	return ""
 }

@@ -157,6 +157,10 @@ func TestUsage(t *testing.T) {
 	if code := run(context.Background(), []string{"en-trop"}, &out, nil); code != exitUsage {
 		t.Fatalf("argument en trop : %d", code)
 	}
+	var noData syncBuffer
+	if code := run(context.Background(), []string{"--data", ""}, &noData, nil); code != exitUsage || !strings.Contains(noData.String(), "--data") {
+		t.Fatalf("sans répertoire : %d\n%s", code, noData.String())
+	}
 	var help syncBuffer
 	if code := run(context.Background(), []string{"-h"}, &help, nil); code != exitOK || !strings.Contains(help.String(), "-listen") {
 		t.Fatalf("aide : %d\n%s", code, help.String())
