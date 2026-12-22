@@ -60,6 +60,7 @@ type Listener interface {
 // fil principal.
 type Core struct {
 	opts  options
+	dir   string
 	name  string
 	log   *slog.Logger
 	cl    *client.Client
@@ -80,8 +81,13 @@ type Core struct {
 	foreground bool
 	pairCancel context.CancelFunc
 
-	// cmdMu sérialise les changements d'état des commandes.
+	// cmdMu sérialise les changements d'état des commandes. Pris avant
+	// tmu quand il faut les deux.
 	cmdMu sync.Mutex
+	// tmu sérialise les changements d'état des transferts et protège
+	// running.
+	tmu     sync.Mutex
+	running map[string]*runningTransfer
 }
 
 // Open ouvre le cœur. stateDir est un répertoire privé de l'application,
@@ -138,8 +144,9 @@ func Open(stateDir, deviceName, optionsJSON string, listener Listener) (*Core, e
 		return nil, coded(err)
 	}
 	c := &Core{
-		opts: o, name: deviceName, log: log, cl: cl, st: st,
-		poll: 5 * time.Second, cmdTO: 60 * time.Second,
+		opts: o, dir: stateDir, name: deviceName, log: log, cl: cl, st: st,
+		running: map[string]*runningTransfer{},
+		poll:    5 * time.Second, cmdTO: 60 * time.Second,
 		links: map[string]*machineLink{}, network: true, foreground: true,
 	}
 	if o.SessionPollMillis > 0 {
@@ -159,6 +166,7 @@ func Open(stateDir, deviceName, optionsJSON string, listener Listener) (*Core, e
 	for _, m := range cl.Machines() {
 		c.ensureLink(m.ID)
 	}
+	c.resumeTransfers()
 	return c, nil
 }
 
@@ -181,6 +189,9 @@ func (c *Core) Close() error {
 		c.pairCancel()
 	}
 	c.mu.Unlock()
+	// Les transferts s'arrêtent en gardant leur état : ils reprendront à
+	// la prochaine ouverture.
+	c.stopTransfers(func(*transferView) bool { return true }, stopClosing)
 	// Ce qui est reçu est gardé avant l'arrêt des suivis.
 	c.wr.flush(c)
 	for _, ml := range links {
@@ -397,6 +408,7 @@ func (c *Core) ForgetMachine(machineID string) error {
 	ml := c.links[machineID]
 	delete(c.links, machineID)
 	c.mu.Unlock()
+	c.stopTransfers(func(t *transferView) bool { return t.MachineID == machineID }, stopForgotten)
 	if ml != nil {
 		ml.close()
 	}
@@ -649,6 +661,7 @@ func (c *Core) StorageUsage() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	u.FilesBytes = c.filesBytes()
 	return mustJSON(u), nil
 }
 
@@ -693,36 +706,15 @@ func (c *Core) purge(machine string, links []*machineLink) error {
 	return err
 }
 
-// --- Fichiers (pas encore pris en charge) ------------------------------------
-
-// SendFile enverra un fichier vers une session. Non pris en charge.
-func (c *Core) SendFile(machineID, sessionID, path, name, mimeType string) (string, error) {
-	return "", errorf(CodeNotSupported, "envoi de fichiers : non pris en charge")
-}
-
-// DownloadFile téléchargera un fichier offert par l'agent. Non pris en
-// charge.
-func (c *Core) DownloadFile(machineID, transferID, destDir string) (string, error) {
-	return "", errorf(CodeNotSupported, "réception de fichiers : non prise en charge")
-}
-
-// CancelTransfer annulera un transfert. Non pris en charge.
-func (c *Core) CancelTransfer(transferID string) error {
-	return errorf(CodeNotSupported, "transferts : non pris en charge")
-}
-
-// Transfers rendra les transferts d'une session. Non pris en charge.
-func (c *Core) Transfers(machineID, sessionID string) (string, error) {
-	return "", errorf(CodeNotSupported, "transferts : non pris en charge")
-}
-
 // --- Rappels -----------------------------------------------------------------
 
-// dispatcher appelle le Listener depuis une seule goroutine, dans l'ordre.
+// dispatcher appelle le Listener et le TransferListener depuis une seule
+// goroutine, dans l'ordre.
 type dispatcher struct {
 	mu       sync.Mutex
 	listener Listener
-	queue    []func(Listener)
+	transfer TransferListener
+	queue    []func()
 	wake     chan struct{}
 	stop     chan struct{}
 	done     chan struct{}
@@ -740,7 +732,37 @@ func (d *dispatcher) setListener(l Listener) {
 	d.mu.Unlock()
 }
 
+func (d *dispatcher) setTransferListener(l TransferListener) {
+	d.mu.Lock()
+	d.transfer = l
+	d.mu.Unlock()
+}
+
+// post met en file un rappel du Listener, ignoré s'il n'y en a pas.
 func (d *dispatcher) post(f func(Listener)) {
+	d.enqueue(func() {
+		d.mu.Lock()
+		l := d.listener
+		d.mu.Unlock()
+		if l != nil {
+			f(l)
+		}
+	})
+}
+
+// postTransfer met en file un rappel du TransferListener.
+func (d *dispatcher) postTransfer(f func(TransferListener)) {
+	d.enqueue(func() {
+		d.mu.Lock()
+		l := d.transfer
+		d.mu.Unlock()
+		if l != nil {
+			f(l)
+		}
+	})
+}
+
+func (d *dispatcher) enqueue(f func()) {
 	d.mu.Lock()
 	d.queue = append(d.queue, f)
 	d.mu.Unlock()
@@ -764,13 +786,11 @@ func (d *dispatcher) run() {
 				d.mu.Unlock()
 				break
 			}
-			f, l := d.queue[0], d.listener
+			f := d.queue[0]
 			d.queue[0] = nil
 			d.queue = d.queue[1:]
 			d.mu.Unlock()
-			if l != nil {
-				f(l)
-			}
+			f()
 			select {
 			case <-d.stop:
 				return

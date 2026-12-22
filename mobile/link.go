@@ -433,6 +433,10 @@ func (sub *followSub) OnRecord(rec proto.Record) {
 	sub.cursor = rec.Seq
 	sub.mu.Unlock()
 	fo.ml.c.wr.push(pendingEvent{machine: fo.ml.id, session: fo.session, sub: sub, ev: storedEvent{Seq: rec.Seq, Time: rec.Time, Event: rec.Event}})
+	if rec.Event.Kind == proto.EventFileOffered && rec.Event.File != nil {
+		// Un fichier offert devient un transfert à récupérer.
+		fo.ml.c.offered(fo.ml.id, fo.session, *rec.Event.File, rec.Time)
+	}
 	switch rec.Event.Kind {
 	case proto.EventStateChanged, proto.EventSessionEnded, proto.EventApprovalRequested,
 		proto.EventApprovalResolved, proto.EventTurnStarted, proto.EventTurnEnded, proto.EventSessionUpdated:

@@ -155,7 +155,82 @@ type commandView struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	// Order est le rang de la commande dans la file du téléphone.
 	Order uint64 `json:"order"`
+	// Attachments : transferts vers l'agent joints à l'instruction
+	// (identifiants de transfer). L'instruction ne part qu'une fois tous
+	// vérifiés par la machine (F14-11).
+	Attachments []string `json:"attachments,omitempty"`
 	// Deleted : la commande vient d'être retirée (rappel OnCommand
+	// seulement).
+	Deleted bool `json:"deleted,omitempty"`
+}
+
+// États d'un transfert de fichier (SPEC 10.5).
+const (
+	// TransferOffered : fichier offert par l'agent, pas encore récupéré.
+	TransferOffered = "offered"
+	// TransferQueued : transfert demandé, en attente de la machine.
+	TransferQueued = "queued"
+	// TransferInProgress : octets en cours d'envoi ou de réception.
+	TransferInProgress = "in_progress"
+	// TransferSuspended : lien coupé en route ; le transfert reprendra seul
+	// où il en était, au retour de la connexion.
+	TransferSuspended = "suspended"
+	// TransferVerified : fichier complet, taille et empreinte vérifiées
+	// (par la machine pour un envoi, par le téléphone pour une
+	// récupération). Terminal.
+	TransferVerified = "verified"
+	// TransferFailed : refusé ou échoué, avec son motif (taille, quota,
+	// empreinte, fichier expiré…). Terminal ; ResumeTransfer le relance.
+	TransferFailed = "failed"
+	// TransferCancelled : annulé par CancelTransfer. Terminal ;
+	// ResumeTransfer le relance.
+	TransferCancelled = "cancelled"
+)
+
+// Sens d'un transfert : ceux du contrat.
+const (
+	// DirectionToAgent : du téléphone vers l'agent.
+	DirectionToAgent = proto.DirectionToAgent
+	// DirectionToClient : de la machine (l'agent) vers le téléphone.
+	DirectionToClient = proto.DirectionToClient
+)
+
+// transferView est un transfert de fichier, dans un sens ou dans l'autre
+// (SPEC 13.9). Il est gardé sur le téléphone avec son état et sa
+// progression, et survit à la fermeture du cœur.
+type transferView struct {
+	// ID est l'identifiant du transfert sur le téléphone.
+	ID        string `json:"id"`
+	MachineID string `json:"machine_id"`
+	SessionID string `json:"session_id"`
+	// Direction vaut "to_agent" ou "to_client".
+	Direction string `json:"direction"`
+	// FileID est l'identifiant du fichier sur la machine, connu dès
+	// l'annonce d'un envoi ou l'offre de l'agent.
+	FileID   string `json:"file_id,omitempty"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	MimeType string `json:"mime_type,omitempty"`
+	// SHA256 est l'empreinte du contenu, en hexadécimal.
+	SHA256  string `json:"sha256,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	State   string `json:"state"`
+	// Transferred : octets envoyés et reçus par la machine, ou reçus par
+	// le téléphone.
+	Transferred int64    `json:"transferred"`
+	Failure     *failure `json:"failure,omitempty"`
+	// SourcePath : fichier local envoyé (envoi).
+	SourcePath string `json:"source_path,omitempty"`
+	// DestPath : destination demandée d'une récupération (répertoire ou
+	// chemin de fichier).
+	DestPath string `json:"dest_path,omitempty"`
+	// LocalPath : fichier écrit par une récupération vérifiée.
+	LocalPath string `json:"local_path,omitempty"`
+	// CommandID : instruction à laquelle l'envoi est joint.
+	CommandID string    `json:"command_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	// Deleted : le transfert vient d'être retiré (rappel OnTransfer
 	// seulement).
 	Deleted bool `json:"deleted,omitempty"`
 }
@@ -231,8 +306,8 @@ type storageView struct {
 	// DatabaseBytes : taille du fichier de l'historique, pages libres
 	// comprises.
 	DatabaseBytes int64 `json:"database_bytes"`
-	// FilesBytes : fichiers reçus (toujours 0 tant que les fichiers ne
-	// sont pas pris en charge).
+	// FilesBytes : fichiers récupérés par le cœur et encore présents, et
+	// récupérations partielles.
 	FilesBytes int64 `json:"files_bytes"`
 }
 

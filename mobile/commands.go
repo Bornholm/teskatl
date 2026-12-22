@@ -40,6 +40,28 @@ func pendingState(s string) bool {
 // réorientation hors ligne) est rendue en état failed, avec son motif :
 // son texte reste disponible.
 func (c *Core) SendInstruction(machineID, sessionID, commandID, text, delivery, targetTurn string) (string, error) {
+	return c.sendInstruction(machineID, sessionID, commandID, text, delivery, targetTurn, nil)
+}
+
+// SendInstructionWithFiles fait comme SendInstruction avec des pièces
+// jointes : transferIDsJSON est un tableau JSON d'identifiants de
+// transferts créés par SendFile pour la même session. Le texte peut être
+// vide : l'instruction ne porte alors que les fichiers (un fichier envoyé
+// seul). L'instruction est gardée en file comme les autres et ne part
+// qu'une fois toutes ses pièces jointes vérifiées par la machine (F14-11),
+// dans l'ordre de la file ; si l'une échoue ou est annulée, l'instruction
+// est rendue failed (attachment_failed). Une réorientation (steer) exige
+// des pièces jointes déjà vérifiées (attachment_pending sinon). Un
+// transfert ne se joint qu'à une instruction à la fois (transfer_in_use).
+func (c *Core) SendInstructionWithFiles(machineID, sessionID, commandID, text, delivery, targetTurn, transferIDsJSON string) (string, error) {
+	ids, err := parseTransferIDs(transferIDsJSON)
+	if err != nil {
+		return "", err
+	}
+	return c.sendInstruction(machineID, sessionID, commandID, text, delivery, targetTurn, ids)
+}
+
+func (c *Core) sendInstruction(machineID, sessionID, commandID, text, delivery, targetTurn string, attachments []string) (string, error) {
 	ml, err := c.linkOf(machineID)
 	if err != nil {
 		return "", err
@@ -47,7 +69,7 @@ func (c *Core) SendInstruction(machineID, sessionID, commandID, text, delivery, 
 	if sessionID == "" {
 		return "", errorf(CodeBadRequest, "session manquante")
 	}
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(text) == "" && len(attachments) == 0 {
 		return "", errorf(CodeBadRequest, "instruction vide")
 	}
 	switch delivery {
@@ -74,7 +96,13 @@ func (c *Core) SendInstruction(machineID, sessionID, commandID, text, delivery, 
 	cmd := &commandView{
 		ID: commandID, MachineID: machineID, SessionID: sessionID, Text: text,
 		Delivery: delivery, TargetTurn: targetTurn, State: CommandQueued,
-		CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now, Attachments: attachments,
+	}
+	c.tmu.Lock()
+	defer c.tmu.Unlock()
+	ready, err := c.checkAttachments(machineID, sessionID, commandID, attachments)
+	if err != nil {
+		return "", err
 	}
 	if sv, ok := ml.session(sessionID); ok && (sv.Gone || sv.State == proto.StateEnded) {
 		cmd.State, cmd.Undeliverable = CommandFailed, true
@@ -82,11 +110,21 @@ func (c *Core) SendInstruction(machineID, sessionID, commandID, text, delivery, 
 	} else if delivery == proto.DeliverySteer && !ml.connected() {
 		cmd.State = CommandFailed
 		cmd.Failure = &failure{Code: CodeMachineUnreachable, Message: "une réorientation n'est pas mise en file"}
+	} else if delivery == proto.DeliverySteer && !ready {
+		cmd.State = CommandFailed
+		cmd.Failure = &failure{Code: CodeAttachmentPending, Message: "une réorientation ne part qu'avec des pièces jointes vérifiées"}
 	}
 	if err := c.st.putCommand(cmd); err != nil {
 		return "", err
 	}
+	var bound []*transferView
+	if cmd.State == CommandQueued {
+		bound = c.bindAttachments(attachments, commandID)
+	}
 	c.emitCommand(cmd)
+	for _, t := range bound {
+		c.emitTransfer(t)
+	}
 	ml.poke()
 	return mustJSON(cmd), nil
 }
@@ -147,6 +185,7 @@ func (c *Core) DeleteCommand(commandID string) error {
 	if err := c.st.deleteCommands(func(x *commandView) bool { return x.ID == commandID }); err != nil {
 		return err
 	}
+	c.releaseAttachments(cmd)
 	cmd.Deleted = true
 	c.emitCommand(cmd)
 	return nil
@@ -192,11 +231,12 @@ func (c *Core) RetryCommand(commandID, newCommandID string) (string, error) {
 		c.cmdMu.Unlock()
 		return "", err
 	}
+	c.releaseAttachments(cmd)
 	old := *cmd
 	old.Deleted = true
 	c.emitCommand(&old)
 	c.cmdMu.Unlock()
-	return c.SendInstruction(cmd.MachineID, cmd.SessionID, newCommandID, cmd.Text, cmd.Delivery, cmd.TargetTurn)
+	return c.sendInstruction(cmd.MachineID, cmd.SessionID, newCommandID, cmd.Text, cmd.Delivery, cmd.TargetTurn, cmd.Attachments)
 }
 
 // flushOutbox transmet les commandes de la machine, une à une, dans
@@ -240,9 +280,20 @@ func (ml *machineLink) deliver(id string) bool {
 		case cmd.Delivery == proto.DeliverySteer && cmd.TargetTurn != "" && sv.TurnID != cmd.TargetTurn:
 			f = &failure{Code: proto.CodeTurnEnded}
 		}
+		if f == nil && len(cmd.Attachments) > 0 {
+			// Les pièces jointes d'abord : l'instruction attend leur
+			// vérification, à son rang dans la file.
+			_, ready, af := c.attachmentContent(cmd)
+			if af != nil {
+				f = af
+			} else if !ready {
+				c.cmdMu.Unlock()
+				return false
+			}
+		}
 		if f != nil {
 			cmd.State, cmd.Failure, cmd.UpdatedAt = CommandFailed, f, time.Now().UTC()
-			cmd.Undeliverable = f.Code != proto.CodeTurnEnded
+			cmd.Undeliverable = f.Code != proto.CodeTurnEnded && f.Code != CodeAttachmentFailed
 			err := c.st.putCommand(cmd)
 			c.cmdMu.Unlock()
 			c.emitCommand(cmd)
@@ -259,9 +310,22 @@ func (ml *machineLink) deliver(id string) bool {
 	c.cmdMu.Unlock()
 	c.emitCommand(cmd)
 
+	var content []proto.Content
+	if strings.TrimSpace(cmd.Text) != "" {
+		content = proto.TextContent(cmd.Text)
+	}
+	if len(cmd.Attachments) > 0 {
+		files, ready, _ := c.attachmentContent(cmd)
+		if !ready {
+			// Pièce jointe retirée depuis le premier envoi : la commande
+			// reste en l'état, comme après une coupure.
+			return false
+		}
+		content = append(content, files...)
+	}
 	prompt := proto.Prompt{
 		CommandID: cmd.ID, SessionID: cmd.SessionID,
-		Content: proto.TextContent(cmd.Text), Delivery: cmd.Delivery,
+		Content: content, Delivery: cmd.Delivery,
 	}
 	ctx, cancel := context.WithTimeout(ml.ctx, c.cmdTO)
 	defer cancel()

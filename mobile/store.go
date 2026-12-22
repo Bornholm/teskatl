@@ -20,6 +20,7 @@ import (
 //	sessions/<machine>/<session>                   → sessionView
 //	commands/<rang sur 8 octets>                   → commandView
 //	command_ids/<identifiant de commande>          → rang
+//	transfers/<identifiant de transfert>           → transferView
 //
 // Les numéros de séquence sont ceux de la machine : un événement n'est
 // gardé qu'une fois, et la reprise repart du plus grand numéro gardé.
@@ -35,6 +36,7 @@ var (
 	bucketSessions   = []byte("sessions")
 	bucketCommands   = []byte("commands")
 	bucketCommandIDs = []byte("command_ids")
+	bucketTransfers  = []byte("transfers")
 )
 
 func openStore(path string) (*store, error) {
@@ -51,7 +53,7 @@ func openBolt(path string) (*bolt.DB, error) {
 		return nil, errorf(CodeStorage, "historique local %s : %v", path, err)
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketEvents, bucketSessions, bucketCommands, bucketCommandIDs} {
+		for _, b := range [][]byte{bucketEvents, bucketSessions, bucketCommands, bucketCommandIDs, bucketTransfers} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -455,7 +457,86 @@ func (s *store) forgetMachine(machine string) error {
 	if err != nil {
 		return err
 	}
-	return s.deleteCommands(func(c *commandView) bool { return c.MachineID == machine })
+	if err := s.deleteCommands(func(c *commandView) bool { return c.MachineID == machine }); err != nil {
+		return err
+	}
+	return s.deleteTransfers(func(t *transferView) bool { return t.MachineID == machine })
+}
+
+// putTransfer enregistre un transfert.
+func (s *store) putTransfer(t *transferView) error {
+	return s.update(func(tx *bolt.Tx) error {
+		v, err := json.Marshal(t)
+		if err != nil {
+			return err
+		}
+		return tx.Bucket(bucketTransfers).Put([]byte(t.ID), v)
+	})
+}
+
+// transfer rend un transfert, nil s'il est inconnu.
+func (s *store) transfer(id string) (*transferView, error) {
+	var out *transferView
+	err := s.view(func(tx *bolt.Tx) error {
+		v := tx.Bucket(bucketTransfers).Get([]byte(id))
+		if v == nil {
+			return nil
+		}
+		out = &transferView{}
+		return json.Unmarshal(v, out)
+	})
+	return out, err
+}
+
+// transfers rend les transferts qui satisfont keep, par date de création.
+func (s *store) transfers(keep func(*transferView) bool) ([]transferView, error) {
+	out := []transferView{}
+	err := s.view(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketTransfers).ForEach(func(_, v []byte) error {
+			var t transferView
+			if err := json.Unmarshal(v, &t); err != nil {
+				return err
+			}
+			if keep(&t) {
+				out = append(out, t)
+			}
+			return nil
+		})
+	})
+	slices.SortStableFunc(out, func(a, b transferView) int {
+		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+			return c
+		}
+		return bytes.Compare([]byte(a.ID), []byte(b.ID))
+	})
+	return out, err
+}
+
+// deleteTransfers retire les transferts qui satisfont drop.
+func (s *store) deleteTransfers(drop func(*transferView) bool) error {
+	return s.update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketTransfers)
+		var keys [][]byte
+		err := b.ForEach(func(k, v []byte) error {
+			var t transferView
+			if err := json.Unmarshal(v, &t); err != nil {
+				return err
+			}
+			if drop(&t) {
+				keys = append(keys, bytes.Clone(k))
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		for _, k := range keys {
+			if err := b.Delete(k); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // usage mesure la place occupée.

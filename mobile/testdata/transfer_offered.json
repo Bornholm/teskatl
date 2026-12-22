@@ -1,0 +1,16 @@
+{
+  "id": "t-9e2d7a11",
+  "machine_id": "12D3KooWHhp1f7UoXcvbZ14RNSZms68AhVGZcMp7FbyLc6byVW9u",
+  "session_id": "s-7f3a",
+  "direction": "to_client",
+  "file_id": "f-77aa",
+  "name": "rapport.md",
+  "size": 2048,
+  "mime_type": "text/markdown",
+  "sha256": "1d3f5b7a9c2e4f6a8b0c1d3e5f7a9b2c4d6e8f0a1b3c5d7e9f2a4b6c8d0e1f3a",
+  "caption": "le rapport demandé",
+  "state": "offered",
+  "transferred": 0,
+  "created_at": "2026-12-21T09:30:00Z",
+  "updated_at": "2026-12-21T09:31:30Z"
+}

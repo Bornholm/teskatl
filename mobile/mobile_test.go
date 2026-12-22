@@ -31,6 +31,8 @@ type daemon struct {
 	addr    string
 	node    *remote.Node
 	session string
+	// cwd est le répertoire de travail de la session.
+	cwd string
 }
 
 // freePort rend un port TCP libre de la boucle locale, pour qu'une machine
@@ -47,7 +49,18 @@ func freePort(t *testing.T) int {
 
 func newDaemon(t *testing.T) *daemon {
 	t.Helper()
+	return newDaemonWith(t, 0)
+}
+
+// newDaemonWith monte une machine dont les fichiers peuvent atteindre
+// maxFile octets (0 : la borne de la suite de conformance).
+func newDaemonWith(t *testing.T, maxFile int64) *daemon {
+	t.Helper()
 	env := conformance.NewEnv(t)
+	if maxFile > 0 {
+		env.FileOptions.MaxSize = maxFile
+		env.Restart(t)
+	}
 	devices, err := pairing.NewDevices(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +69,7 @@ func newDaemon(t *testing.T) *daemon {
 		env: env, devices: devices,
 		key:  filepath.Join(t.TempDir(), "identity.key"),
 		addr: fmt.Sprintf("/ip4/127.0.0.1/tcp/%d", freePort(t)),
+		cwd:  t.TempDir(),
 	}
 	d.start(t)
 	t.Cleanup(func() { d.stop() })
@@ -64,7 +78,7 @@ func newDaemon(t *testing.T) *daemon {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		testadapter.Serve(ctx, testadapter.Config{Socket: env.Socket, Cwd: "/w", Step: 20 * time.Millisecond}, func(a *testadapter.Adapter) { ready <- a })
+		testadapter.Serve(ctx, testadapter.Config{Socket: env.Socket, Cwd: d.cwd, Step: 20 * time.Millisecond}, func(a *testadapter.Adapter) { ready <- a })
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	select {
@@ -81,7 +95,7 @@ func newDaemon(t *testing.T) *daemon {
 func (d *daemon) start(t *testing.T) {
 	t.Helper()
 	n := remote.New(remote.Options{
-		Registry: d.env.Registry, Devices: d.devices, Name: "poste",
+		Registry: d.env.Registry, Files: d.env.Files, Devices: d.devices, Name: "poste",
 		ListenAddrs: []string{d.addr}, PublicReachable: true, KeyFile: d.key,
 	})
 	var err error
@@ -92,7 +106,7 @@ func (d *daemon) start(t *testing.T) {
 		// Le port peut rester pris un instant après un arrêt.
 		time.Sleep(100 * time.Millisecond)
 		n = remote.New(remote.Options{
-			Registry: d.env.Registry, Devices: d.devices, Name: "poste",
+			Registry: d.env.Registry, Files: d.env.Files, Devices: d.devices, Name: "poste",
 			ListenAddrs: []string{d.addr}, PublicReachable: true, KeyFile: d.key,
 		})
 	}
@@ -880,16 +894,23 @@ func TestGapIsRecorded(t *testing.T) {
 // Fichiers et révocation demandée par le téléphone : une erreur typée.
 func TestNotSupported(t *testing.T) {
 	c := openCore(t, t.TempDir(), nil)
+	if err := c.RequestRevocation("m"); err == nil || CodeOf(err.Error()) != CodeNotSupported {
+		t.Errorf("RequestRevocation : %v", err)
+	}
+	// Les fichiers sont pris en charge : leurs refus portent leur propre
+	// code.
 	calls := map[string]error{}
 	_, calls["SendFile"] = c.SendFile("m", "s", "/tmp/x", "x", "text/plain")
 	_, calls["DownloadFile"] = c.DownloadFile("m", "t", "/tmp")
-	_, calls["Transfers"] = c.Transfers("m", "s")
 	calls["CancelTransfer"] = c.CancelTransfer("t")
-	calls["RequestRevocation"] = c.RequestRevocation("m")
+	want := map[string]string{"SendFile": CodeUnknownMachine, "DownloadFile": CodeUnknownTransfer, "CancelTransfer": CodeUnknownTransfer}
 	for name, err := range calls {
-		if err == nil || CodeOf(err.Error()) != CodeNotSupported {
+		if err == nil || CodeOf(err.Error()) != want[name] {
 			t.Errorf("%s : %v", name, err)
 		}
+	}
+	if js, err := c.Transfers("m", "s"); err != nil || js != "[]" {
+		t.Errorf("Transfers : %s %v", js, err)
 	}
 	st := decode[statusView](t, c.Status())
 	if st.SchemaVersion != SchemaVersion || st.DeviceID != c.DeviceID() || st.DeviceName != "Pixel" || !st.NetworkAvailable {

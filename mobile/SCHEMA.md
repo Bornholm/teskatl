@@ -27,7 +27,7 @@ Les codes du contrat du démon (`proto`, constantes `Code*`) passent tels quels 
 | `machine_unreachable` | Machine injoignable ou téléphone hors ligne. La commande n'est pas partie. |
 | `result_unknown` | La connexion est tombée après l'envoi et avant l'accusé final. Rien n'est renvoyé seul. |
 | `unknown_machine` | Aucune machine appairée ne porte cet identifiant. |
-| `not_supported` | Fonction prévue mais pas encore prise en charge (fichiers, révocation demandée par le téléphone). |
+| `not_supported` | Fonction prévue mais pas encore prise en charge (révocation demandée par le téléphone). |
 | `closed` | Le cœur est fermé. |
 | `unknown_command` | Aucune commande de ce téléphone ne porte cet identifiant. |
 | `command_in_flight` | Commande en cours de transmission : ni suppression ni nouvel essai. |
@@ -37,6 +37,14 @@ Les codes du contrat du démon (`proto`, constantes `Code*`) passent tels quels 
 | `pairing_busy` | La machine a déjà une procédure d'appairage en cours. |
 | `pairing_refused` | La machine a refusé l'appairage. |
 | `pairing_failed` | Échange d'appairage interrompu ou invalide. |
+| `unknown_transfer` | Aucun transfert de ce téléphone ne porte cet identifiant. |
+| `source_unavailable` | Fichier local à envoyer illisible, absent ou modifié. |
+| `destination_refused` | Destination d'une récupération impossible : fichier existant (rien n'est écrasé), répertoire absent. |
+| `transfer_in_use` | Transfert joint à une instruction pas encore partie : ni retrait, ni second rattachement. |
+| `attachment_failed` | Une pièce jointe de l'instruction a échoué, a été annulée ou retirée : l'instruction ne part pas. |
+| `attachment_pending` | Réorientation (`steer`) avec une pièce jointe pas encore vérifiée. |
+
+Les refus de la machine sur un fichier passent tels quels : `file_too_large`, `quota_exceeded`, `no_space`, `checksum_mismatch`, `size_mismatch`, `unknown_file`, `file_unavailable`, `capability_missing`…
 
 ## API
 
@@ -79,12 +87,17 @@ Le paquet Java est `org.teskatl.core.mobile`. Les fonctions de paquet sont des m
 | `(*Core) StorageUsage() (string, error)` | `storageUsage()` | `storage` |
 | `(*Core) PurgeMachineHistory(machineID string) error` | `purgeMachineHistory(String)` | |
 | `(*Core) PurgeHistory() error` | `purgeHistory()` | |
-| `(*Core) SendFile(machineID, sessionID, path, name, mimeType string) (string, error)` | `sendFile(String ×5)` | toujours `not_supported` |
-| `(*Core) DownloadFile(machineID, transferID, destDir string) (string, error)` | `downloadFile(String ×3)` | toujours `not_supported` |
-| `(*Core) CancelTransfer(transferID string) error` | `cancelTransfer(String)` | toujours `not_supported` |
-| `(*Core) Transfers(machineID, sessionID string) (string, error)` | `transfers(String, String)` | toujours `not_supported` |
+| `(*Core) SendFile(machineID, sessionID, path, name, mimeType string) (string, error)` | `sendFile(String ×5)` | `transfer` (envoi, `queued`) |
+| `(*Core) SendInstructionWithFiles(machineID, sessionID, commandID, text, delivery, targetTurn, transferIDsJSON string) (string, error)` | `sendInstructionWithFiles(String ×7)` | `command` |
+| `(*Core) DownloadFile(machineID, transferID, destDir string) (string, error)` | `downloadFile(String ×3)` | `transfer` (récupération, `queued`) |
+| `(*Core) CancelTransfer(transferID string) error` | `cancelTransfer(String)` | |
+| `(*Core) ResumeTransfer(transferID string) (string, error)` | `resumeTransfer(String)` | `transfer` |
+| `(*Core) RemoveTransfer(transferID string, deleteLocalFile bool) error` | `removeTransfer(String, boolean)` | |
+| `(*Core) Transfers(machineID, sessionID string) (string, error)` | `transfers(String, String)` | tableau de `transfer` |
+| `(*Core) Transfer(transferID string) (string, error)` | `transfer(String)` | `transfer` |
+| `(*Core) SetTransferListener(l TransferListener)` | `setTransferListener(TransferListener)` | |
 
-Les arguments vides valent : `commandID` (tiré au hasard), `delivery` (`standard`), `sessionID` de `replyApproval` (cherché parmi les demandes en attente), `turnID` d'`interrupt` (tour en cours connu). `limit` vaut 100 s'il est nul, 1000 au plus.
+Les arguments vides valent : `commandID` (tiré au hasard), `delivery` (`standard`), `sessionID` de `replyApproval` (cherché parmi les demandes en attente), `turnID` d'`interrupt` (tour en cours connu), `name` de `sendFile` (nom de base du chemin), `mimeType` (déduit du nom), `transferIDsJSON` (aucune pièce jointe), `machineID` de `downloadFile` (celle du transfert), `machineID` et `sessionID` de `transfers` (tous). `limit` vaut 100 s'il est nul, 1000 au plus.
 
 ### Rappels (`Listener`)
 
@@ -100,6 +113,21 @@ Les rappels arrivent sur un seul fil Go du cœur, dans l'ordre des changements. 
 | `onCommand(commandJSON)` | Une commande sortante a changé d'état, ou a été retirée (`deleted`). |
 | `onInterrupting(machineID, sessionID, turnID)` | Interruption demandée (`turnID`) ou constatée (`""`). |
 | `onPairingStep(step)` | Étape de l'appairage en cours : `code_read`, `machine_found`, `secure_exchange`, `registration`. |
+
+Les transferts ont leur propre interface de rappel, `TransferListener`, réglée par `setTransferListener` : ainsi `Listener` ne change pas, et une implémentation Kotlin existante compile toujours. Ses rappels passent par le même fil, dans l'ordre, avec ceux de `Listener`.
+
+| Méthode | Quand |
+|---|---|
+| `onTransfer(transferJSON)` | Un transfert a été créé (envoi, fichier offert par l'agent), a changé d'état ou de progression (au plus quatre fois par seconde), ou a été retiré (`deleted`). |
+
+### Fichiers
+
+1. Envoi vers l'agent : `sendFile(m, s, path, name, mime)` calcule taille et empreinte, crée un transfert `to_agent` et l'envoie dès que la machine est connectée. Le fichier ne parvient à l'agent que joint à une instruction : `sendInstructionWithFiles(m, s, commandID, text, delivery, targetTurn, "[\"t-…\"]")`, texte vide pour un fichier seul. L'instruction attend dans la file que ses pièces jointes soient vérifiées par la machine (F14-11), puis part avec elles ; si l'une échoue ou est annulée, elle est rendue `failed` (`attachment_failed`) et `retryCommand` la relance avec ses pièces jointes. `path` doit rester lisible et inchangé jusqu'à la vérification : une copie privée de l'application convient.
+2. Réception : un fichier offert dans une session suivie (`follow`) devient un transfert `to_client` en état `offered` (`onTransfer`). `downloadFile(m, t, dest)` le récupère vers `dest`, un répertoire existant (nom du fichier assaini, suffixé ` (1)` s'il est pris) ou un chemin de fichier nouveau dans un répertoire existant. Rien n'est écrasé. Le contenu est écrit à part dans le répertoire d'état, vérifié (taille et empreinte), puis mis en place : `local_path` n'est rempli qu'après vérification.
+3. Coupure : un transfert en cours passe à `suspended` et reprend seul à la reconnexion, là où il en était (octet reçu par la machine pour un envoi, octets déjà écrits pour une récupération). Fermer le cœur arrête les transferts sans changer leur état : ils reprennent à l'ouverture suivante.
+4. `cancelTransfer` arrête un transfert en cours (`cancelled`, partiel effacé). `resumeTransfer` relance un transfert `failed` ou `cancelled`. `removeTransfer(t, deleteLocalFile)` le retire de la liste, et efface le fichier récupéré si demandé.
+
+Les octets passent par le flux de fichiers de la machine (`/teskatl/file/1`), à part du flux de session : un gros transfert ne retarde ni les événements ni les commandes. Les limites (taille, quota, capacité `file_upload` de la session) sont celles de la machine.
 
 ### Suivre une session sans perte ni doublon
 
@@ -179,6 +207,7 @@ Une lacune vient de deux sources. La machine peut la journaliser elle-même : `k
 | `attempts` | entier | Écritures vers la machine, renvois après coupure compris. |
 | `created_at`, `updated_at` | date | |
 | `order` | entier | Rang dans la file du téléphone. |
+| `attachments` | chaînes ? | Transferts joints (identifiants de `transfer`). L'instruction ne part qu'une fois tous vérifiés. |
 | `deleted` | booléen | Seulement dans `onCommand` : la commande vient d'être retirée. |
 
 | État | Terminal | Sens |
@@ -200,7 +229,39 @@ Règles de la file d'envoi :
 - `retryCommand` remplace une commande `rejected`, `failed` ou `unknown` par une nouvelle, avec un nouvel identifiant, en fin de file. Ce n'est jamais automatique.
 - `deleteCommand` retire une commande `queued` ou terminale. Une commande `sending` ou `received` ne peut pas l'être.
 
-Exemples : `testdata/command_queued.json`, `testdata/command_rejected.json`, `testdata/command_deleted.json`.
+Exemples : `testdata/command_queued.json`, `testdata/command_rejected.json`, `testdata/command_deleted.json`, `testdata/command_with_files.json`.
+
+### `transfer`
+
+| Champ | Type | Sens |
+|---|---|---|
+| `id` | chaîne | Identifiant du transfert sur le téléphone. |
+| `machine_id`, `session_id` | chaîne | |
+| `direction` | chaîne | `to_agent` (envoi du téléphone) ou `to_client` (fichier offert par l'agent). |
+| `file_id` | chaîne ? | Identifiant du fichier sur la machine : dès l'annonce d'un envoi, dès l'offre d'une récupération. |
+| `name`, `size`, `mime_type`, `sha256` | | Nom, taille en octets, type, empreinte SHA-256 en hexadécimal. Le nom vient de la machine pour un fichier offert : il n'est pas sûr. |
+| `caption` | chaîne ? | Légende donnée par l'agent. |
+| `state` | chaîne | Voir ci-dessous. |
+| `transferred` | entier | Octets reçus par la machine (envoi) ou par le téléphone (récupération). Progression : `transferred / size`. |
+| `failure` | `failure` ? | Motif d'un échec, ou cause d'une suspension (diagnostic). |
+| `source_path` | chaîne ? | Fichier local envoyé. |
+| `dest_path` | chaîne ? | Destination demandée d'une récupération. |
+| `local_path` | chaîne ? | Fichier écrit par une récupération vérifiée. |
+| `command_id` | chaîne ? | Instruction à laquelle l'envoi est joint. |
+| `created_at`, `updated_at` | date | |
+| `deleted` | booléen | Seulement dans `onTransfer` : le transfert vient d'être retiré. |
+
+| État | Terminal | Sens |
+|---|:---:|---|
+| `offered` | non | Fichier offert par l'agent, pas encore demandé. |
+| `queued` | non | Demandé, en attente de la machine. |
+| `in_progress` | non | Octets en route. |
+| `suspended` | non | Lien coupé : reprise automatique à la reconnexion. |
+| `verified` | oui | Complet, taille et empreinte vérifiées. |
+| `failed` | oui | Refusé ou échoué (`failure`). `resumeTransfer` le relance. |
+| `cancelled` | oui | Annulé par `cancelTransfer`. `resumeTransfer` le relance. |
+
+Correspondance avec `TransferState` de l'application : `offered` → `PROPOSED`, `queued` et `in_progress` → `IN_PROGRESS`, `suspended` → `SUSPENDED`, `verified` → `VERIFIED`, `failed` et `cancelled` → `FAILED` (ou `EXPIRED` si `failure.code` vaut `unknown_file`). Exemples : `testdata/transfer_*.json`.
 
 ### `pair_result`
 
@@ -232,7 +293,7 @@ Exemples : `testdata/pair_*.json`.
 
 ### `storage`
 
-`history_bytes` (taille des événements gardés), `events` (leur nombre), `database_bytes` (taille du fichier, pages libres comprises) et `files_bytes` (0 tant que les fichiers ne sont pas pris en charge). Exemple : `testdata/storage.json`.
+`history_bytes` (taille des événements gardés), `events` (leur nombre), `database_bytes` (taille du fichier, pages libres comprises) et `files_bytes` (fichiers récupérés encore présents à leur `local_path`, et récupérations partielles). Exemple : `testdata/storage.json`.
 
 ## Correspondance avec `TeskatlRepository`
 
@@ -249,11 +310,18 @@ Exemples : `testdata/pair_*.json`.
 | `sessions`, `session` | `sessions()`, `onSessions`, `refreshSessions` |
 | `events(ref, afterSeq)` | `history` puis `follow`, `onEvent`, `onFollowEnded` |
 | `pendingApprovals` | `pendingApprovals()`, à relire sur `onSessions` |
-| `sendInstruction`, `commands`, `outbox`, `deleteCommand`, `retryCommand` | méthodes du même nom, `onCommand` |
+| `sendInstruction` | `sendInstruction`, ou `sendInstructionWithFiles` avec `attachments` |
+| `commands`, `outbox`, `deleteCommand`, `retryCommand` | méthodes du même nom, `onCommand` |
 | `interrupt`, `interrupting` | `interrupt`, `interrupting`, `onInterrupting` |
 | `replyApproval` | `replyApproval` |
 | `draft`, `saveDraft`, `settings`, `updateSettings` | données de l'application |
-| `attach`, `removeAttachment`, `transfers`, `download`, `cancelTransfer`, `deleteReceivedFile`, `localFile` | `not_supported` pour l'instant |
+| `attach` | `sendFile` |
+| `removeAttachment` | `removeTransfer(t, false)` (`transfer_in_use` si l'instruction n'est pas partie) |
+| `transfers` | `transfers(m, s)` puis `onTransfer` |
+| `download` | `downloadFile(m, t, dest)` |
+| `cancelTransfer` | `cancelTransfer` |
+| `deleteReceivedFile` | `removeTransfer(t, true)` |
+| `localFile` | `local_path` d'un transfert `verified` (nom à revérifier par `receivedFile`) |
 | `storage`, `purgeLocalData` | `storageUsage`, `purgeHistory` (la file d'envoi est conservée) |
 | `identity` | `deviceID`, `status` |
 | `setVisibleSession` | phase 9 |

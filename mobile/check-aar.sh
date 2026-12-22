@@ -26,11 +26,11 @@ grep -q 'android:minSdkVersion="26"' "$work/AndroidManifest.xml" || fail "minSdk
 
 unzip -q "$work/classes.jar" -d "$work/classes"
 cls="$work/classes/org/teskatl/core/mobile"
-for c in Mobile Core Listener; do
+for c in Mobile Core Listener TransferListener; do
 	[ -f "$cls/$c.class" ] || fail "classe org.teskatl.core.mobile.$c absente"
 done
 
-javap -classpath "$work/classes" org.teskatl.core.mobile.Mobile org.teskatl.core.mobile.Core org.teskatl.core.mobile.Listener |
+javap -classpath "$work/classes" org.teskatl.core.mobile.Mobile org.teskatl.core.mobile.Core org.teskatl.core.mobile.Listener org.teskatl.core.mobile.TransferListener |
 	sed -e 's/ native / /' -e 's/ abstract / /' >"$work/api.txt"
 
 # Méthodes attendues : la façade entière doit passer dans gomobile.
@@ -74,6 +74,12 @@ for m in \
 	'java.lang.String downloadFile(java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception' \
 	'void cancelTransfer(java.lang.String) throws java.lang.Exception' \
 	'java.lang.String transfers(java.lang.String, java.lang.String) throws java.lang.Exception' \
+	'java.lang.String transfer(java.lang.String) throws java.lang.Exception' \
+	'java.lang.String resumeTransfer(java.lang.String) throws java.lang.Exception' \
+	'void removeTransfer(java.lang.String, boolean) throws java.lang.Exception' \
+	'java.lang.String sendInstructionWithFiles(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception' \
+	'void setTransferListener(org.teskatl.core.mobile.TransferListener)' \
+	'void onTransfer(java.lang.String)' \
 	'void onMachines(java.lang.String)' \
 	'void onLinkState(java.lang.String, java.lang.String, java.lang.String)' \
 	'void onSessions(java.lang.String, java.lang.String)' \
@@ -84,7 +90,7 @@ for m in \
 	'void onPairingStep(java.lang.String)'; do
 	grep -qF "$m;" "$work/api.txt" || fail "méthode absente : $m"
 done
-for k in SchemaVersion CodeMachineUnreachable CodeNotSupported CodeResultUnknown CommandQueued LinkRelayed; do
+for k in SchemaVersion CodeMachineUnreachable CodeNotSupported CodeResultUnknown CommandQueued LinkRelayed TransferOffered TransferVerified DirectionToAgent CodeUnknownTransfer CodeAttachmentFailed; do
 	grep -q " $k[ ;]" "$work/api.txt" || fail "constante absente : $k"
 done
 echo "check-aar : $aar conforme (arm64-v8a, x86_64, API 26, pages de 16 Kio, $(grep -c '(' "$work/api.txt") méthodes)"

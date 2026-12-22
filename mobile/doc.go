@@ -3,8 +3,9 @@
 // (paquet Java org.teskatl.core.mobile).
 //
 // gomobile ne lie qu'un petit ensemble de types. L'API n'emploie donc que
-// des chaînes, des entiers 64 bits, des booléens, des erreurs et deux
-// interfaces : Core, rendu par Open, et Listener, que Kotlin implémente.
+// des chaînes, des entiers 64 bits, des booléens, des erreurs et des
+// interfaces : Core, rendu par Open, Listener et TransferListener, que
+// Kotlin implémente.
 // Les données structurées traversent le pont en JSON, selon le schéma
 // décrit dans SCHEMA.md et figé par les fichiers de testdata/.
 //
@@ -20,13 +21,18 @@
 // les événements des sessions suivies dans un historique local (bbolt),
 // relève la liste des sessions des machines connectées et vide une file
 // d'envoi persistante des instructions. Une réponse d'approbation et une
-// interruption ne sont jamais mises en file ni rejouées.
+// interruption ne sont jamais mises en file ni rejouées. Il garde aussi
+// les transferts de fichiers, dans les deux sens, qui reprennent après une
+// coupure ou une fermeture ; leurs octets passent par le flux de fichiers
+// de la machine, à part du flux de session.
 //
 // Le répertoire d'état passé à Open contient :
 //
 //	client/identity.key   identité du téléphone (0600)
 //	client/machines.json  machines appairées
-//	history.db            historique local, sessions connues, commandes
+//	history.db            historique local, sessions connues, commandes,
+//	                      transferts
+//	transfers/<id>.part   récupérations en cours, avant vérification
 //
 // Rien ici n'est propre à un agent : l'agent d'une session et ses
 // capacités sont des données (PF-09).

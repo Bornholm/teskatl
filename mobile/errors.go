@@ -64,6 +64,28 @@ const (
 	// CodePairingFailed : l'échange a échoué pour une autre raison
 	// (connexion perdue en route, réponse invalide).
 	CodePairingFailed = "pairing_failed"
+
+	// Codes des fichiers. Les refus de la machine (file_too_large,
+	// quota_exceeded, checksum_mismatch, unknown_file…) passent tels quels.
+
+	// CodeUnknownTransfer : aucun transfert de ce téléphone ne porte cet
+	// identifiant.
+	CodeUnknownTransfer = "unknown_transfer"
+	// CodeSourceUnavailable : le fichier local à envoyer est illisible ou
+	// a changé depuis sa prise en charge.
+	CodeSourceUnavailable = "source_unavailable"
+	// CodeDestinationRefused : la destination d'une récupération est
+	// impossible (fichier existant, répertoire absent ou en lecture seule).
+	CodeDestinationRefused = "destination_refused"
+	// CodeTransferInUse : le transfert est joint à une instruction pas
+	// encore partie ; il ne peut être ni retiré ni joint à une autre.
+	CodeTransferInUse = "transfer_in_use"
+	// CodeAttachmentFailed : une pièce jointe de l'instruction a échoué ou
+	// a été annulée ; l'instruction ne part pas.
+	CodeAttachmentFailed = "attachment_failed"
+	// CodeAttachmentPending : une réorientation (steer) ne part qu'avec des
+	// pièces jointes déjà vérifiées.
+	CodeAttachmentPending = "attachment_pending"
 )
 
 // codedError porte un code stable. Son texte est « [code] message » : le
@@ -108,6 +130,11 @@ func codeOf(err error) string {
 		return CodeUnknownMachine
 	case errors.Is(err, client.ErrUnreachable), errors.Is(err, context.DeadlineExceeded):
 		return CodeMachineUnreachable
+	}
+	// Erreurs qui portent un code du contrat (fichiers, sessions).
+	var withCode interface{ ErrorCode() string }
+	if errors.As(err, &withCode) {
+		return withCode.ErrorCode()
 	}
 	return CodeInternal
 }
