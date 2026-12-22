@@ -172,6 +172,18 @@
 // appairé ou révoqué reçoit "refused" (code unauthorized) avant toute
 // lecture ; la révocation coupe ses flux ouverts. Les messages
 // d'administration n'y sont pas servis. Les instructions et décisions d'un
-// appareil portent son nom dans "origin" ou "decider". ProtocolFile est
-// réservé au transfert de fichiers.
+// appareil portent son nom dans "origin" ou "decider".
+//
+// Les fichiers d'un appareil passent par des flux ProtocolFile, à part :
+// même accueil ("client_hello", refus d'un appareil non autorisé), puis
+// seulement "file_announce", "file_write", "file_read" et "list_files",
+// avec les mêmes réponses, le même stockage et les mêmes limites (taille,
+// quota, empreinte, reprise) que sur le socket. Les morceaux y voyagent en
+// chaînes d'octets CBOR, sans base64. Sur ProtocolSession, une requête de
+// fichier est refusée (bad_request) : un gros transfert ne doit pas
+// retarder les événements ni les accusés, et des flux libp2p distincts ont
+// chacun leur contrôle de flux. Le flux de fichiers n'est pas ouvert sur un
+// circuit de relais limité (il y serait coupé en route) ; un relais sans
+// limite convient. La révocation d'un appareil coupe aussi ses flux de
+// fichiers et efface ses envois inachevés.
 package proto

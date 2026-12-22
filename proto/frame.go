@@ -28,8 +28,9 @@ const (
 	// ProtocolSession : sessions, abonnements et commandes d'un appareil
 	// appairé.
 	ProtocolSession = "/teskatl/session/1"
-	// ProtocolFile : transfert de fichiers, réservé (phase 4) et pas encore
-	// servi à distance.
+	// ProtocolFile : requêtes de fichiers d'un appareil appairé (annonce,
+	// écriture et lecture par morceaux, liste), sur un flux à part du flux
+	// de session.
 	ProtocolFile = "/teskatl/file/1"
 )
 

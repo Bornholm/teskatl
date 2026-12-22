@@ -79,3 +79,39 @@ func TestFrameTooLarge(t *testing.T) {
 type cborRaw []byte
 
 func (c cborRaw) MarshalCBOR() ([]byte, error) { return c, nil }
+
+// Les morceaux de fichier voyagent en chaînes d'octets CBOR, sans base64 :
+// la trame d'un morceau de n octets en fait à peine plus de n.
+func TestFrameFileChunkIsRawBytes(t *testing.T) {
+	data := bytes.Repeat([]byte{0xff, 0x00, 0x7f}, 1<<16)
+	for _, m := range []Message{
+		&FileWrite{ID: "r1", FileID: "f-1", Offset: 0, Data: data},
+		&FileData{ID: "r2", FileID: "f-1", Offset: 0, Data: data, EOF: true},
+	} {
+		b, err := MarshalCBOR(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b) > len(data)+128 {
+			t.Errorf("%s : trame de %d octets pour %d octets de données", m.MessageType(), len(b), len(data))
+		}
+		var f frame
+		if err := cborDec.Unmarshal(b, &f); err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		if err := cborDec.Unmarshal(f.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := body["data"].([]byte); !ok || !bytes.Equal(got, data) {
+			t.Errorf("%s : data n'est pas une chaîne d'octets (%T)", m.MessageType(), body["data"])
+		}
+		back, err := UnmarshalCBOR(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(back, m) {
+			t.Errorf("%s : aller-retour différent", m.MessageType())
+		}
+	}
+}
