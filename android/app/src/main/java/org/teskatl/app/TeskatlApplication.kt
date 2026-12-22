@@ -90,12 +90,14 @@ open class TeskatlApplication : Application() {
         val store = AppStore.create(File(filesDir, "app-data.json"), CoroutineScope(SupervisorJob() + Dispatchers.IO))
         this.store = store
         val foreground = foreground.onEach { multicast(it) }
+        // Lues une fois, hors du fil principal, à la première ouverture.
+        val options by lazy { coreOptions() }
         return GoTeskatlRepository(
             scope, store, BuildConfig.VERSION_NAME, defaultDeviceName(),
             networkState(this), foreground, filesDir = filesDir,
-            extraReach = { coreOptions().let { Reach(it.rendezvous.orEmpty(), it.relays.orEmpty()) } },
+            extraReach = { Reach(options.rendezvous.orEmpty(), options.relays.orEmpty()) },
         ) { name, reach, listener ->
-            openCore(File(filesDir, "core").absolutePath, name, coreOptions().copy(rendezvous = reach.rendezvous.ifEmpty { null }, relays = reach.relays.ifEmpty { null }), listener)
+            openCore(File(filesDir, "core").absolutePath, name, options.copy(rendezvous = reach.rendezvous.ifEmpty { null }, relays = reach.relays.ifEmpty { null }), listener)
         }.also { it.start() }
     }
 
