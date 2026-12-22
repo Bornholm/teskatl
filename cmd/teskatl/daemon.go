@@ -61,8 +61,8 @@ func runDaemon(args []string) int {
 	configPath := fs.String("config", "", "fichier de configuration de l'accès distant (défaut : config.json à côté du fichier d'état)")
 	name := fs.String("name", "", "nom proposé de la machine aux appareils (défaut : nom d'hôte)")
 	var relays, rendezvous, listen listFlag
-	fs.Var(&relays, "relay", "relais Circuit v2, multiaddr terminée par /p2p/<id> (répétable)")
-	fs.Var(&rendezvous, "rendezvous", "serveur de rendez-vous, multiaddr terminée par /p2p/<id> (répétable)")
+	fs.Var(&relays, "relay", "relais Circuit v2 : site (https://…) ou multiaddr terminée par /p2p/<id> (répétable)")
+	fs.Var(&rendezvous, "rendezvous", "serveur de rendez-vous : site (https://…) ou multiaddr terminée par /p2p/<id> (répétable)")
 	fs.Var(&listen, "listen", "adresse d'écoute libp2p (répétable ; défaut : QUIC et TCP, ports libres)")
 	noRemote := fs.Bool("no-remote", false, "désactiver l'accès distant (socket local seul)")
 	noMDNS := fs.Bool("no-mdns", false, "ne pas annoncer la machine sur le réseau local")
@@ -161,6 +161,7 @@ func runDaemon(args []string) int {
 			ListenAddrs: cfg.Listen,
 			Relays:      cfg.Relays,
 			Rendezvous:  cfg.Rendezvous,
+			RelayCache:  relayCachePath(*statePath),
 			MDNS:        !*noMDNS && (cfg.MDNS == nil || *cfg.MDNS),
 			Registry:    reg,
 			Files:       fstore,

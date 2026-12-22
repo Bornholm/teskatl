@@ -48,8 +48,8 @@ func remoteFlags(fs *flag.FlagSet) *remoteOptions {
 		noMDNS:     fs.Bool("no-mdns", false, "ne pas chercher les machines sur le réseau local"),
 		verbose:    fs.Bool("verbose", false, "journal du client distant sur la sortie d'erreur"),
 	}
-	fs.Var(&o.rendezvous, "rendezvous", "serveur de rendez-vous à interroger, multiaddr terminée par /p2p/<id> (répétable)")
-	fs.Var(&o.relays, "relay", "relais par lequel joindre les machines, en plus des leurs, multiaddr terminée par /p2p/<id> (répétable)")
+	fs.Var(&o.rendezvous, "rendezvous", "serveur de rendez-vous à interroger : site (https://…) ou multiaddr terminée par /p2p/<id> (répétable)")
+	fs.Var(&o.relays, "relay", "relais par lequel joindre les machines, en plus des leurs : site (https://…) ou multiaddr terminée par /p2p/<id> (répétable)")
 	return o
 }
 

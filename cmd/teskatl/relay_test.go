@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -242,7 +245,7 @@ func TestOverridesUnknown(t *testing.T) {
 	if _, unknown := daemonOverrides(-1); !unknown {
 		t.Fatal("ligne de commande illisible non signalée")
 	}
-	l := newRelayListing("config.json", nil, nil, daemonView{running: true, remote: &proto.RemoteStatus{}, overridesUnknown: true})
+	l := newRelayListing("config.json", nil, nil, daemonView{running: true, remote: &proto.RemoteStatus{}, overridesUnknown: true}, nil)
 	if !l.OverridesUnknown || len(l.Warnings) != 1 || !strings.Contains(l.Warnings[0], "ne sont pas lisibles") {
 		t.Fatalf("%+v", l)
 	}
@@ -334,6 +337,79 @@ func TestRelayWithDaemon(t *testing.T) {
 	if l := list(t, c); !slices.Equal(l.Overrides, []string{"--relay"}) {
 		t.Fatalf("%+v", l)
 	}
+}
+
+// L'adresse d'un site : lue à l'ajout, gardée telle quelle dans la
+// configuration, suivie par le démon, montrée avec ce qu'elle a donné.
+func TestRelaySite(t *testing.T) {
+	hub, err := relayserver.Start(relayserver.Options{ListenAddrs: []string{"/ip4/127.0.0.1/tcp/0"}, Limits: relayserver.DefaultLimits()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	addr := hub.Addrs()[0]
+	var status atomic.Int32
+	status.Store(http.StatusOK)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(int(status.Load()))
+		fmt.Fprintf(w, `{"version":1,"relays":[%q],"rendezvous":[%q]}`, addr, addr)
+	}))
+	defer site.Close()
+	c := newRelayCLI(t)
+
+	// Sans document : refus. Sans réponse : écrit, avec un avertissement.
+	status.Store(http.StatusNotFound)
+	contains(t, c.run(t, exitFailure, "relay", "add", site.URL), "pas de document de relais", "rien n'a été écrit")
+	contains(t, c.run(t, exitFailure, "init", "--yes", "--relay", site.URL), "pas de document de relais", "rien n'a été écrit")
+	contains(t, c.run(t, exitUsage, "relay", "add", "http://relay.example.org"), "https obligatoire", "rien n'a été écrit")
+	if fileExists(c.config) {
+		t.Fatal("configuration écrite")
+	}
+	contains(t, c.run(t, exitOK, "relay", "add", "https://127.0.0.1:1"), "le démon réessaiera", "Ajouté aux relais")
+	c.run(t, exitOK, "relay", "remove", "127.0.0.1:1")
+
+	status.Store(http.StatusOK)
+	contains(t, c.run(t, exitOK, "relay", "add", site.URL+"/"), "désigne", addr, "Ajouté aux relais : "+site.URL)
+	contains(t, c.run(t, exitOK, "relay", "add", site.URL), "Déjà présent")
+	if relays, rendezvous := c.lists(t); !slices.Equal(relays, []string{site.URL}) || !slices.Equal(rendezvous, []string{site.URL}) {
+		t.Fatalf("%v %v", relays, rendezvous)
+	}
+
+	cmd := c.command("daemon", "--no-mdns", "--listen", "/ip4/127.0.0.1/tcp/0")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	stop := func() {
+		if !stopped {
+			stopped = true
+			cmd.Process.Signal(syscall.SIGTERM)
+			cmd.Wait()
+		}
+	}
+	defer stop()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		l := list(t, c)
+		if l.DaemonRunning && len(l.Rendezvous[0].Resolved) == 1 && len(l.Relays) == 1 && len(l.Relays[0].Resolved) == 1 {
+			r, v := l.Relays[0].Resolved[0], l.Rendezvous[0].Resolved[0]
+			if !l.Pending && r.Addr == addr && r.Relay != nil && r.Relay.Connected && v.Registration != nil && v.Registration.Registered {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			b, _ := json.MarshalIndent(l, "", " ")
+			t.Fatalf("site non suivi : %s", b)
+		}
+	}
+	out := c.run(t, exitOK, "relay", "list")
+	contains(t, out, site.URL, "lu il y a", "→ "+addr, "connecté", "inscrite")
+	t.Log("\n" + out)
+	contains(t, c.run(t, exitOK, "status"), "Sites      : "+site.URL)
+	contains(t, c.run(t, exitOK, "doctor"), "site "+site.URL+" : lu il y a", "1 relais, 1 rendez-vous")
+	contains(t, c.run(t, exitFailure, "relay", "remove", hub.ID()), "se retire par l'adresse du site")
+	stop()
+	contains(t, c.run(t, exitOK, "relay", "list"), "démon arrêté ; site lu il y a", "→ "+addr)
+	contains(t, c.run(t, exitOK, "relay", "remove", site.URL), "Retiré des relais", "Retiré des rendez-vous", "dernier relais")
 }
 
 func list(t *testing.T, c *relayCLI) relayListing {

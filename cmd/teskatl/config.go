@@ -41,10 +41,10 @@ type daemonConfig struct {
 	// Listen : adresses d'écoute libp2p (QUIC et TCP sur des ports libres
 	// par défaut).
 	Listen []string `json:"listen,omitempty"`
-	// Relays : relais Circuit v2, multiaddrs terminées par /p2p/<id>.
+	// Relays : relais Circuit v2, multiaddrs terminées par /p2p/<id> ou
+	// sites (https://) qui les donnent.
 	Relays []string `json:"relays,omitempty"`
-	// Rendezvous : serveurs de rendez-vous, multiaddrs terminées par
-	// /p2p/<id>.
+	// Rendezvous : serveurs de rendez-vous, mêmes formes.
 	Rendezvous []string `json:"rendezvous,omitempty"`
 	// MDNS : annonce sur le réseau local (vrai par défaut).
 	MDNS *bool `json:"mdns,omitempty"`
@@ -60,6 +60,12 @@ func stateDir(statePath string) string { return filepath.Dir(statePath) }
 // fichier d'état.
 func defaultConfigPath(statePath string) string {
 	return filepath.Join(stateDir(statePath), "config.json")
+}
+
+// relayCachePath rend le fichier où le démon garde les réponses des sites de
+// relais.
+func relayCachePath(statePath string) string {
+	return filepath.Join(stateDir(statePath), "relays.json")
 }
 
 // loadConfig lit un fichier de configuration ; un fichier absent donne une

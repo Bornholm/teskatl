@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 	manet "github.com/multiformats/go-multiaddr/net"
 
 	"github.com/bornholm/teskatl/internal/local"
-	"github.com/bornholm/teskatl/internal/p2p/libp2p"
+	"github.com/bornholm/teskatl/internal/relayurl"
 	"github.com/bornholm/teskatl/internal/remote"
 	"github.com/bornholm/teskatl/internal/store"
 	"github.com/bornholm/teskatl/proto"
@@ -33,8 +34,8 @@ func runInit(args []string) int {
 	configPath := fs.String("config", "", "fichier de configuration à écrire (défaut : config.json à côté du fichier d'état)")
 	name := fs.String("name", "", "nom de la machine proposé aux appareils (défaut : nom d'hôte)")
 	var relays, rendezvous, listen listFlag
-	fs.Var(&relays, "relay", "relais Circuit v2, multiaddr terminée par /p2p/<id> (répétable ; \"none\" : aucun)")
-	fs.Var(&rendezvous, "rendezvous", "serveur de rendez-vous, multiaddr terminée par /p2p/<id> (répétable ; \"none\" : aucun)")
+	fs.Var(&relays, "relay", "relais Circuit v2 : site (https://…) ou multiaddr terminée par /p2p/<id> (répétable ; \"none\" : aucun)")
+	fs.Var(&rendezvous, "rendezvous", "serveur de rendez-vous : site (https://…) ou multiaddr terminée par /p2p/<id> (répétable ; \"none\" : aucun)")
 	fs.Var(&listen, "listen", "adresse d'écoute libp2p (répétable ; défaut : QUIC et TCP, ports libres)")
 	noMDNS := fs.Bool("no-mdns", false, "ne pas annoncer la machine sur le réseau local")
 	yes := fs.Bool("yes", false, "ne rien demander : garder les valeurs actuelles pour ce qui n'est pas donné")
@@ -46,13 +47,6 @@ func runInit(args []string) int {
 		path = defaultConfigPath(*statePath)
 	}
 	ask := !*yes && isTerminal(os.Stdin)
-	if !ask {
-		unlock, err := lockConfig(path)
-		if err != nil {
-			return fail(err)
-		}
-		defer unlock()
-	}
 	cfg, err := loadConfig(path, false)
 	if err != nil {
 		return fail(err)
@@ -77,7 +71,7 @@ func runInit(args []string) int {
 	if relays.set {
 		cfg.Relays = noneList(relays.values)
 	} else if ask {
-		cfg.Relays = splitAddrs(prompt(in, "Relais (multiaddrs terminées par /p2p/<id>, séparées par des virgules ; \"none\" : aucun)", strings.Join(cfg.Relays, ",")))
+		cfg.Relays = splitAddrs(prompt(in, "Relais (https://<site>, ou multiaddrs terminées par /p2p/<id>, séparés par des virgules ; \"none\" : aucun)", strings.Join(cfg.Relays, ",")))
 	}
 	if rendezvous.set {
 		cfg.Rendezvous = noneList(rendezvous.values)
@@ -96,29 +90,36 @@ func runInit(args []string) int {
 		f := false
 		cfg.MDNS = &f
 	}
-	lists := []addrList{{what: "relais", addrs: cfg.Relays}, {what: "rendez-vous", addrs: cfg.Rendezvous}}
-	for _, l := range lists {
-		if err := checkAddrs(l.what, l.addrs); err != nil {
+	var sites []string
+	for _, l := range []struct {
+		what        string
+		list, known *[]string
+	}{{"relais", &cfg.Relays, &read.Relays}, {"rendez-vous", &cfg.Rendezvous, &read.Rendezvous}} {
+		addrs, err := checkAddrs(l.what, *l.list)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "teskatl : %v\n", err)
 			return exitUsage
 		}
-	}
-	for _, l := range lists {
-		for _, a := range l.addrs {
+		*l.list = addrs
+		for _, a := range addrs {
 			warnUnreachable(l.what, a)
+			if relayurl.IsURL(a) && !slices.Contains(*l.known, a) && !slices.Contains(sites, a) {
+				sites = append(sites, a)
+			}
 		}
 	}
-	if ask {
-		// Pas de verrou pendant les questions : on vérifie que le fichier
-		// n'a pas changé entre-temps.
-		unlock, err := lockConfig(path)
-		if err != nil {
-			return fail(err)
-		}
-		defer unlock()
-		if now, err := loadConfig(path, false); err != nil || !reflect.DeepEqual(now, read) {
-			return fail(fmt.Errorf("%s a changé pendant les questions ; relancer teskatl init, rien n'a été écrit", path))
-		}
+	if err := checkSites(sites); err != nil {
+		return fail(fmt.Errorf("%w ; rien n'a été écrit", err))
+	}
+	// Pas de verrou pendant les questions ni la lecture des sites : on
+	// vérifie que le fichier n'a pas changé entre-temps.
+	unlock, err := lockConfig(path)
+	if err != nil {
+		return fail(err)
+	}
+	defer unlock()
+	if now, err := loadConfig(path, false); err != nil || !reflect.DeepEqual(now, read) {
+		return fail(fmt.Errorf("%s a changé entre-temps ; relancer teskatl init, rien n'a été écrit", path))
 	}
 	if err := writeJSONFile(path, cfg); err != nil {
 		return fail(err)
@@ -138,11 +139,41 @@ func printApply(w io.Writer) {
 	fmt.Fprintln(w, "Puis vérifier : teskatl doctor")
 }
 
-// checkAddrs refuse une adresse qui n'est pas une multiaddr terminée par
+// checkAddrs rend la forme canonique d'adresses de relais, sans doublon, ou
+// refuse la première qui n'est ni un site ni une multiaddr terminée par
 // /p2p/<id>.
-func checkAddrs(what string, addrs []string) error {
-	if _, err := libp2p.PeerInfos(addrs); err != nil {
-		return fmt.Errorf("%s : %w (attendu : multiaddr terminée par /p2p/<id>)", what, err)
+func checkAddrs(what string, addrs []string) ([]string, error) {
+	out, err := relayurl.ParseList(addrs)
+	if err != nil {
+		return nil, fmt.Errorf("%s : %w (attendu : https://<site> ou multiaddr terminée par /p2p/<id>)", what, err)
+	}
+	return out, nil
+}
+
+// checkSites lit les sites ajoutés et affiche ce qu'ils donnent. Un site
+// sans document valable est refusé. Un site qui ne répond pas est accepté,
+// avec un avertissement : la machine est peut-être hors ligne, et le démon
+// réessaiera.
+func checkSites(sites []string) error {
+	for _, s := range sites {
+		doc, err := (&relayurl.Resolver{}).Fetch(context.Background(), s)
+		switch {
+		case relayurl.Transient(err):
+			attention("%s : %v. Vérifier l'adresse ; le démon réessaiera", s, err)
+			continue
+		case err != nil:
+			return fmt.Errorf("%s : %w", s, err)
+		}
+		fmt.Printf("%s désigne :\n", s)
+		for _, l := range []addrList{{"relais", doc.Relays}, {"rendez-vous", doc.Rendezvous}} {
+			for _, a := range l.addrs {
+				fmt.Printf("  %-12s %s\n", l.what, a)
+				warnUnreachable(l.what, a)
+			}
+			if len(l.addrs) == 0 {
+				attention("%s ne donne pas de %s", s, l.what)
+			}
+		}
 	}
 	return nil
 }
@@ -324,8 +355,8 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 		what  string
 		addrs []string
 	}{{"relais", cfg.Relays}, {"rendez-vous", cfg.Rendezvous}} {
-		if _, err := libp2p.PeerInfos(l.addrs); err != nil {
-			c.fail("corriger avec teskatl init", "%s mal formé : %v", l.what, err)
+		if _, err := checkAddrs(l.what, l.addrs); err != nil {
+			c.fail("corriger avec teskatl init", "%v", err)
 		}
 		for _, a := range l.addrs {
 			if why := remote.PhoneUnreachable(a); why != "" {
@@ -394,8 +425,20 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 	if cfg.Name != "" && cfg.Name != r.Name {
 		c.warn("redémarrer le démon pour appliquer la configuration", "nom configuré %q, nom utilisé %q", cfg.Name, r.Name)
 	}
-	if !sameList(cfg.Relays, relayAddrs(r.Relays)) || !sameList(cfg.Rendezvous, r.Rendezvous) {
+	if (daemonView{running: true, remote: r}).pending(cfg.Relays, cfg.Rendezvous) {
 		c.warn("redémarrer le démon pour appliquer la configuration", "relais ou rendez-vous configurés différents de ceux du démon")
+	}
+	for _, s := range r.RelaySites {
+		switch {
+		case s.Error != "" && s.FetchedAt == nil:
+			c.fail("vérifier l'adresse et le réseau ; le site doit servir "+relayurl.WellKnownPath+" (docs/relay.md)", "site %s : %s", s.URL, siteState(s))
+		case s.Error != "":
+			c.warn("rien à faire si la panne est passagère : le démon garde la dernière réponse et réessaie", "site %s : %s", s.URL, siteState(s))
+		case s.FetchedAt == nil:
+			c.info("site %s : %s", s.URL, siteState(s))
+		default:
+			c.ok("site %s : %s, %d relais, %d rendez-vous", s.URL, siteState(s), len(s.Relays), len(s.Rendezvous))
+		}
 	}
 	circuits, public := 0, 0
 	for _, a := range r.Addrs {
@@ -411,8 +454,10 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 		c.ok("joignable hors du réseau local par %d circuit(s) de relais", circuits)
 	case public > 0:
 		c.ok("adresse publique annoncée : joignable hors du réseau local si le pare-feu l'autorise")
+	case len(r.Relays) == 0 && len(r.ConfiguredRelays) > 0:
+		c.warn("voir le site ci-dessus", "joignable seulement sur le réseau local : aucun site n'a encore donné de relais")
 	case len(r.Relays) == 0:
-		c.warn("configurer un relais et un rendez-vous : teskatl relay add <multiaddr>", "joignable seulement sur le réseau local : ni relais ni adresse publique")
+		c.warn("configurer un relais et un rendez-vous : teskatl relay add <https://site ou multiaddr>", "joignable seulement sur le réseau local : ni relais ni adresse publique")
 	default:
 		c.warn("attendre la réservation, ou vérifier le relais ci-dessous", "aucun circuit de relais annoncé pour l'instant")
 	}
@@ -426,8 +471,8 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 			c.fail("vérifier l'adresse, le réseau et que le relais tourne", "relais %s : injoignable", rs.Addr)
 		}
 	}
-	if len(r.Rendezvous) == 0 && len(r.Relays) > 0 {
-		c.warn("ajouter un rendez-vous (teskatl relay add --rendezvous-only <multiaddr>), sinon un téléphone hors du réseau local ne retrouve pas une machine qui change d'adresse", "aucun rendez-vous")
+	if len(r.Rendezvous) == 0 && len(r.ConfiguredRendezvous) == 0 && len(r.Relays) > 0 {
+		c.warn("ajouter un rendez-vous (teskatl relay add --rendezvous-only <https://site ou multiaddr>), sinon un téléphone hors du réseau local ne retrouve pas une machine qui change d'adresse", "aucun rendez-vous")
 	}
 	for _, rs := range r.RendezvousStatus {
 		switch {
@@ -493,18 +538,6 @@ func relayAddrs(l []proto.RelayStatus) []string {
 		out = append(out, r.Addr)
 	}
 	return out
-}
-
-func sameList(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // isPublic dit si une multiaddr porte une IP publique.

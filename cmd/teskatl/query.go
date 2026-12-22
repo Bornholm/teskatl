@@ -69,7 +69,14 @@ func printRemoteStatus(r *proto.RemoteStatus) {
 		}
 		fmt.Printf("%s %s\n", label, a)
 	}
-	if len(r.Relays) == 0 {
+	for i, s := range r.RelaySites {
+		label := "Sites      :"
+		if i > 0 {
+			label = "            "
+		}
+		fmt.Printf("%s %s (%s)\n", label, s.URL, siteState(s))
+	}
+	if len(r.Relays)+len(r.RelaySites) == 0 {
 		fmt.Println("Relais     : aucun configuré (--relay)")
 	}
 	for i, rs := range r.Relays {
@@ -79,7 +86,7 @@ func printRemoteStatus(r *proto.RemoteStatus) {
 		}
 		fmt.Printf("%s %s (%s)\n", label, rs.Addr, relayState(rs))
 	}
-	if len(r.Rendezvous) == 0 {
+	if len(r.Rendezvous)+len(r.RelaySites) == 0 {
 		fmt.Println("Rendez-vous: aucun configuré (--rendezvous)")
 	}
 	for i, rs := range r.RendezvousStatus {
@@ -96,6 +103,19 @@ func printRemoteStatus(r *proto.RemoteStatus) {
 	for _, d := range r.Connected {
 		fmt.Printf("             %s (%s), %s\n", d.Name, d.ID, deviceState(d))
 	}
+}
+
+// siteState décrit la lecture d'un site de relais.
+func siteState(s proto.RelaySite) string {
+	switch {
+	case s.Error != "" && s.FetchedAt != nil:
+		return "dernière réponse gardée, " + since(*s.FetchedAt) + " ; échec depuis : " + s.Error
+	case s.Error != "":
+		return "jamais lu : " + s.Error
+	case s.FetchedAt == nil:
+		return "pas encore lu"
+	}
+	return "lu " + since(*s.FetchedAt)
 }
 
 // relayState décrit la réservation chez un relais.
