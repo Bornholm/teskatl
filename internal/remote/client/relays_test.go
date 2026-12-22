@@ -62,7 +62,9 @@ func TestCloseWaitsForResolveSite(t *testing.T) {
 // Une recherche en cours s'arrête avec le client, sans attendre ses 10 s.
 func TestCloseEndsPairSearch(t *testing.T) {
 	site, asked := silentSite(t)
-	c := newTestClient(t, site)
+	// Un rendez-vous mort, en plus : sans lui, la recherche n'a rien à
+	// attendre une fois le site abandonné.
+	c := newTestClient(t, site, "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWBysjcDyzknsx8AxBhxnngJCk5hPvSCMxnx7BKNbyevrK")
 	done := make(chan error, 1)
 	go func() {
 		_, err := c.Pair(context.Background(), "482-cactus-violon-sable")
