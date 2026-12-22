@@ -33,9 +33,25 @@ echo "== Paquets reproductibles"
 DIST_DIR=$dir/v0.1.0 sh scripts/packages.sh v0.1.0 >/dev/null
 (cd "$dir/v0.1.0" && sha256sum --check --quiet "$dir/first.sums")
 
-for distro in debian:trixie-slim archlinux:base-devel; do
-	echo "== $distro"
-	docker run --rm -v "$dir:/dist:ro" -v "$root/scripts:/scripts:ro" \
-		"$distro" bash "/scripts/test-packages-${distro%%:*}.sh"
-done
+# container <image> <script> [options de docker run]
+container() {
+	local image=$1 script=$2
+	shift 2
+	echo "== $image"
+	docker run --rm "$@" -v "$dir:/dist:ro" -v "$root/scripts:/scripts:ro" "$image" bash "/scripts/$script"
+}
+
+container debian:trixie-slim test-packages-debian.sh
+
+# Arch n'a d'image officielle que pour amd64 ; son script y compare aussi le
+# contenu des paquets arm64. Les paquets Debian arm64 s'installent sous
+# émulation si la machine le permet (binfmt), et la CI a un job sur arm64.
+if [[ $(uname -m) == x86_64 ]]; then
+	container archlinux:base-devel test-packages-archlinux.sh
+	if docker run --rm --platform linux/arm64 arm64v8/debian:trixie-slim true 2>/dev/null; then
+		container arm64v8/debian:trixie-slim test-packages-debian.sh --platform linux/arm64
+	else
+		echo "== arm64 : pas d'émulation sur cette machine, installation non essayée"
+	fi
+fi
 echo "paquets : tous les cas passent"

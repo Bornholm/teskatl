@@ -99,4 +99,6 @@ make test-packages       # packages and PKGBUILD, in Debian and Arch containers
 
 `make test-release-apk` needs none of the release secrets. It checks that an APK built without a keystore is unsigned and refused by `scripts/check-apk-signature.sh`, that an APK signed with a throwaway keystore passes with its own fingerprint and fails with another, and that a debug APK is refused. It needs the Android SDK (`ANDROID_HOME`), a JDK for `keytool`, and `android/app/libs/teskatl.aar`.
 
-`make test-packages` needs Docker and network access. In throwaway containers it checks the version order, installs a pre-release, upgrades it to the final version and removes it, and verifies that state and identity files survive. It also builds the `PKGBUILD` with `makepkg` from the local archives and compares the result with the pacman package. CI runs all three.
+`make test-packages` needs Docker and network access. In throwaway containers it checks the version order, installs a pre-release, upgrades it to the final version and removes it, and verifies that state and identity files survive. It also builds the `PKGBUILD` with `makepkg` from the local archives and compares the result with the pacman package. The arm64 packages are installed too: on Debian under emulation if Docker can run arm64 images, and in CI on an arm64 runner. Arch has no official arm64 image, so there the test only checks that the arm64 packages hold the same files as the amd64 ones, with an arm64 binary.
+
+CI runs all three.

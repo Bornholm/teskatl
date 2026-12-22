@@ -45,9 +45,14 @@ jobs:
         run: make test-release
 
   # Compile toutes les plateformes publiées, fait les paquets et les essaie
-  # dans des conteneurs. Rien n'est publié.
+  # dans des conteneurs. Rien n'est publié. Debian et Arch sur amd64, Debian
+  # sur arm64. Les runners n'ont pas d'émulation, d'où le second.
   packages:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: read

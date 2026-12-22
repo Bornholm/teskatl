@@ -60,6 +60,22 @@ for carch in x86_64:amd64 aarch64:arm64; do
 	rm -rf /tmp/aur /tmp/release
 done
 
+# Paquets arm64 : mêmes fichiers, mêmes droits et même contenu que ceux
+# d'amd64, binaire à part, qui est bien pour aarch64.
+for name in teskatl teskatl-relay; do
+	for goarch in amd64 arm64; do
+		mkdir -p "/tmp/$goarch"
+		bsdtar -xf "/dist/v0.1.0/${name}_0.1.0_linux_$goarch.pkg.tar.zst" -C "/tmp/$goarch"
+		(cd "/tmp/$goarch" && find usr -printf '%m %p\n' | sort) >"/tmp/$goarch.list"
+	done
+	diff /tmp/amd64.list /tmp/arm64.list || fail "$name : fichiers différents sur arm64"
+	grep -qx 'arch = aarch64' /tmp/arm64/.PKGINFO || fail "$name : architecture du paquet arm64"
+	LC_ALL=C readelf -h "/tmp/arm64/usr/bin/$name" | grep 'Machine:.*AArch64' >/dev/null || fail "$name : binaire arm64"
+	rm "/tmp/amd64/usr/bin/$name" "/tmp/arm64/usr/bin/$name"
+	diff -r /tmp/amd64/usr /tmp/arm64/usr || fail "$name : contenu différent sur arm64"
+	rm -rf /tmp/amd64 /tmp/arm64
+done
+
 # teskatl-bin prend la place du paquet de la release (--ask 4 : accepter le
 # conflit), puis s'enlève.
 pacman -U --noconfirm --ask 4 "$work"/teskatl-bin-0.1.0-1-x86_64.pkg.tar.zst
