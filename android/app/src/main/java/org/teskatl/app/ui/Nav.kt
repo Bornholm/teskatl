@@ -88,6 +88,11 @@ class Navigator private constructor(entries: List<Entry>, private var ids: Long)
     val stack = mutableStateListOf<Entry>().apply { addAll(entries) }
     val top get() = stack.last()
 
+    // Machines dont les sessions terminées sont dépliées. L'état vit avec la
+    // pile : il tient à la navigation et à la rotation, et chaque ouverture
+    // de l'application les montre repliées.
+    var endedShown by mutableStateOf(emptySet<String>())
+
     // Reçoit les copies d'un partage abandonné : celles d'un écran de
     // partage retiré de la pile, qu'aucun écran restant ne porte.
     var onDiscard: (List<AttachmentSource>) -> Unit = {}

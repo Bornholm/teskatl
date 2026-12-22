@@ -133,7 +133,6 @@
     <string name="link_direct">Directe</string>
     <string name="link_relayed">Relais</string>
     <string name="sessions_active">Actives</string>
-    <string name="sessions_ended">Terminées</string>
     <string name="sessions_empty">Aucune session sur cette machine. Lancez un agent raccordé à Teskatl pour la voir apparaître ici.</string>
     <string name="sessions_cached">Données en cache. Dernière synchronisation : %1$s.</string>
     <string name="sessions_offline">Hors ligne. Dernière synchronisation : %1$s.</string>
@@ -605,4 +604,13 @@
     <string name="question_not_sent_draft">Votre saisie, non envoyée</string>
     <string name="question_kept">Réponse retenue</string>
     <string name="history_failed">L\'historique de ce téléphone ne se lit pas.</string>
+    <string name="sessions_ended_count">Terminées · %1$d</string>
+    <string name="sessions_none_active">Aucune session active sur cette machine.</string>
+    <string name="state_expanded">Déplié</string>
+    <string name="state_collapsed">Replié</string>
+    <plurals name="session_outgoing">
+        <item quantity="one">%1$d envoi en attente</item>
+        <item quantity="many">%1$d envois en attente</item>
+        <item quantity="other">%1$d envois en attente</item>
+    </plurals>
 </resources>

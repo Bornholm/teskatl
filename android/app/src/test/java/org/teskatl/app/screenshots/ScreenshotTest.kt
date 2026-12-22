@@ -1,5 +1,7 @@
 package org.teskatl.app.screenshots
 
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -8,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.Duration
@@ -434,6 +437,49 @@ class ScreenshotTest {
         org.teskatl.app.ui.sessions.SessionsScreen(
             org.teskatl.app.ui.sessions.SessionsUiState(asking().machine, active, ended, loaded = true), {}, {}, {}, {},
         )
+    }
+
+    // Sessions terminées : repliées, puis dépliées ; l'état tient à un aller
+    // et retour, et vaut pour une seule machine.
+    @Test
+    fun endedSessionsAreFolded() {
+        val r = Shots.repo()
+        val nav = org.teskatl.app.ui.Navigator(Screen.Machines).apply { push(Screen.Sessions(Demo.STATION)) }
+        capture(rule, "sessions_ended_shown") { org.teskatl.app.ui.TeskatlApp(r, nav, fixedNow = now) }
+        val line = rule.onNodeWithText("Terminées · 2")
+        line.assert(androidx.compose.ui.test.hasStateDescription("Replié")).assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithText("migration-sql").assertDoesNotExist()
+        line.performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("migration-sql").assertExists()
+        rule.onRoot().captureRoboImage("src/test/screenshots/sessions_ended_shown.png")
+        rule.runOnIdle { nav.pop(); nav.push(Screen.Sessions(Demo.STATION)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Terminées · 2").assert(androidx.compose.ui.test.hasStateDescription("Déplié"))
+        assertEquals(setOf(Demo.STATION), nav.endedShown)
+    }
+
+    // Rien d'actif : l'écran le dit. Une session terminée qui a des envois en
+    // attente se voit sans déplier.
+    @Test
+    fun onlyEndedSessions() {
+        val path = "/tmp/conclave/20261222T150823Z-local-session-readability/pi-reviewer-4"
+        val ended = Shots.world.sessions.filter { it.machineId == Demo.STATION && !it.isActive }.map { it.copy(workingDirectory = path) }
+        capture(rule, "sessions_only_ended") {
+            org.teskatl.app.ui.sessions.SessionsScreen(
+                org.teskatl.app.ui.sessions.SessionsUiState(asking().machine, emptyList(), ended, loaded = true, outgoing = mapOf(ended[0].id to 2)), {}, {}, {}, {},
+            )
+        }
+        rule.onNodeWithText("Aucune session active sur cette machine.").assertExists()
+        rule.onNodeWithText("2 envois en attente").assertExists()
+        rule.onNodeWithText("Terminées · 1").assertExists()
+    }
+
+    @Test
+    fun historyFailed() {
+        conv("conversation_history_failed", toolsThenAnswer(8).copy(older = org.teskatl.app.ui.conversation.Older.FAILED))
+        rule.onNodeWithText("Réessayer").assertExists()
+        rule.onNodeWithText("Début de la session").assertDoesNotExist()
     }
 
     @Test

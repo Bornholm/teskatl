@@ -42,6 +42,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,14 +59,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.teskatl.app.R
+import org.teskatl.app.conversation.shortenPath
 import org.teskatl.app.ui.theme.Mono
 import org.teskatl.app.ui.theme.Radius
 import org.teskatl.app.ui.theme.Size
@@ -292,6 +298,28 @@ fun CardBox(
             .padding(padding),
         content = content,
     )
+}
+
+// Répertoire sur une ligne, coupé par le début : la fin distingue deux
+// sessions. [suffix] suit le chemin et reste toujours visible.
+@Composable
+fun PathLine(path: String, prefix: String = "", suffix: String = "", style: TextStyle = Teskatl.type.codeMeta, spoken: String? = null) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = constraints.maxWidth
+        fun line(p: String) = buildAnnotatedString {
+            append(prefix)
+            withStyle(SpanStyle(fontFamily = Mono)) { append(p) }
+            append(suffix)
+        }
+        val shown = remember(path, prefix, suffix, width, style) {
+            shortenPath(path) { measurer.measure(line(it), style, maxLines = 1, softWrap = false).size.width <= width }
+        }
+        Text(
+            line(shown), style = style, color = Teskatl.colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { contentDescription = spoken ?: (prefix + path + suffix) },
+        )
+    }
 }
 
 // Séparateur avec libellé : « Tour terminé à 14:31 ».

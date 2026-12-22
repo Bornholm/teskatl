@@ -32,15 +32,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.teskatl.app.R
@@ -50,9 +58,12 @@ import org.teskatl.app.model.Machine
 import org.teskatl.app.model.NetworkState
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionState
+import org.teskatl.app.model.TransferDirection
+import org.teskatl.app.model.TransferState
 import org.teskatl.app.ui.AgentChip
 import org.teskatl.app.ui.IconBtn
 import org.teskatl.app.ui.Navigator
+import org.teskatl.app.ui.PathLine
 import org.teskatl.app.ui.Screen
 import org.teskatl.app.ui.SectionHeader
 import org.teskatl.app.ui.TkIcons
@@ -82,12 +93,40 @@ data class SessionsUiState(
     val ended: List<Session> = emptyList(),
     val network: NetworkState = NetworkState.ONLINE,
     val loaded: Boolean = false,
-)
+    // Envois en attente par session : instructions en file, fichiers en
+    // route vers l'agent.
+    val outgoing: Map<String, Int> = emptyMap(),
+) {
+    // Terminées avec des envois en attente : montrées sans déplier, il reste
+    // quelque chose à décider.
+    val endedWaiting get() = ended.filter { (outgoing[it.id] ?: 0) > 0 }
+    val endedQuiet get() = ended.filterNot { (outgoing[it.id] ?: 0) > 0 }
+}
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SessionsViewModel(private val repo: TeskatlRepository, private val machineId: String) : ViewModel() {
-    val state: StateFlow<SessionsUiState> = combine(repo.machine(machineId), repo.sessions(machineId), repo.network) { m, s, n ->
+    // Fichiers en route vers les sessions terminées seulement : les autres
+    // ont leur conversation pour le dire.
+    private val uploads: Flow<Map<String, Int>> = repo.sessions(machineId)
+        .map { l -> l.filter { it.state == SessionState.ENDED }.map { it.ref } }
+        .distinctUntilChanged()
+        .flatMapLatest { refs ->
+            if (refs.isEmpty()) flowOf(emptyMap())
+            else combine(refs.map { repo.transfers(it) }) { lists ->
+                refs.indices.associate { i ->
+                    refs[i].sessionId to lists[i].count {
+                        it.direction == TransferDirection.TO_AGENT && (it.state == TransferState.PROPOSED || it.state == TransferState.IN_PROGRESS || it.state == TransferState.SUSPENDED)
+                    }
+                }
+            }
+        }
+
+    val state: StateFlow<SessionsUiState> = combine(
+        repo.machine(machineId), repo.sessions(machineId), repo.network, repo.outbox, uploads.onStart { emit(emptyMap()) },
+    ) { m, s, n, outbox, files ->
         val (active, ended) = sortSessions(s)
-        SessionsUiState(m, active, ended, n, true)
+        val queued = outbox.filter { it.machineId == machineId }.groupingBy { it.sessionId }.eachCount()
+        SessionsUiState(m, active, ended, n, true, (queued.keys + files.keys).associateWith { (queued[it] ?: 0) + (files[it] ?: 0) })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SessionsUiState())
 
     fun reconnect() {
@@ -110,6 +149,8 @@ fun SessionsRoute(repo: TeskatlRepository, nav: Navigator, machineId: String) {
         onOpen = { nav.push(Screen.Conversation(it.ref)) },
         onMachineSettings = { nav.push(Screen.MachineSettings(machineId)) },
         onReconnect = vm::reconnect,
+        endedShown = machineId in nav.endedShown,
+        onToggleEnded = { nav.endedShown = if (machineId in nav.endedShown) nav.endedShown - machineId else nav.endedShown + machineId },
     )
 }
 
@@ -120,6 +161,8 @@ fun SessionsScreen(
     onOpen: (Session) -> Unit,
     onMachineSettings: () -> Unit,
     onReconnect: () -> Unit,
+    endedShown: Boolean = false,
+    onToggleEnded: () -> Unit = {},
 ) {
     val c = Teskatl.colors
     val m = state.machine ?: return
@@ -161,11 +204,37 @@ fun SessionsScreen(
                 item { SectionHeader(stringResource(R.string.sessions_active), Modifier.padding(start = 4.dp, top = 8.dp)) }
                 items(state.active, key = { it.id }) { SessionCard(it) { onOpen(it) } }
             }
-            if (state.ended.isNotEmpty()) {
-                item { SectionHeader(stringResource(R.string.sessions_ended), Modifier.padding(start = 4.dp, top = 8.dp)) }
-                items(state.ended, key = { it.id }) { SessionCard(it) { onOpen(it) } }
+            if (state.active.isEmpty() && state.ended.isNotEmpty()) {
+                item(key = "none-active") {
+                    Text(stringResource(R.string.sessions_none_active), style = Teskatl.type.body, color = c.onSurfaceVariant, modifier = Modifier.padding(8.dp))
+                }
+            }
+            items(state.endedWaiting, key = { it.id }) { s -> SessionCard(s, state.outgoing[s.id] ?: 0) { onOpen(s) } }
+            if (state.endedQuiet.isNotEmpty()) {
+                item(key = "ended") { EndedLine(state.endedQuiet.size, endedShown, onToggleEnded) }
+                if (endedShown) items(state.endedQuiet, key = { it.id }) { SessionCard(it) { onOpen(it) } }
             }
         }
+    }
+}
+
+// Sessions terminées, repliées en une ligne.
+@Composable
+private fun EndedLine(count: Int, shown: Boolean, onToggle: () -> Unit) {
+    val c = Teskatl.colors
+    val state = stringResource(if (shown) R.string.state_expanded else R.string.state_collapsed)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClickLabel = stringResource(if (shown) R.string.action_collapse else R.string.action_expand), onClick = onToggle)
+            .semantics(mergeDescendants = true) { stateDescription = state }
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.sessions_ended_count, count), style = Teskatl.type.button, color = c.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Icon(if (shown) TkIcons.ChevronUp else TkIcons.ChevronDown, null, Modifier.size(20.dp), tint = c.onSurfaceVariant)
     }
 }
 
@@ -191,7 +260,7 @@ private fun CacheBanner(m: Machine, network: NetworkState, onReconnect: () -> Un
 }
 
 @Composable
-fun SessionCard(s: Session, onClick: () -> Unit) {
+fun SessionCard(s: Session, outgoing: Int = 0, onClick: () -> Unit) {
     val c = Teskatl.colors
     val shape = RoundedCornerShape(16.dp)
     val attention = s.state == SessionState.AWAITING_APPROVAL || s.awaitsAnswer || s.awaitsTerminal
@@ -210,13 +279,16 @@ fun SessionCard(s: Session, onClick: () -> Unit) {
             Text(s.displayName, style = Teskatl.type.listTitle, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text(relativeTime(s.endedAt ?: s.lastActivity), style = Teskatl.type.label, color = c.onSurfaceVariant, maxLines = 1)
         }
-        Text(
-            "${s.workingDirectory} · ${s.shortId}", style = Teskatl.type.codeMeta, color = c.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        PathLine(s.workingDirectory, suffix = " · ${s.shortId}")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AgentChip(s.agent.name)
             sessionStateChip(s)
+        }
+        if (outgoing > 0) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(TkIcons.Hourglass, null, Modifier.size(14.dp), tint = c.attention)
+                Text(org.teskatl.app.ui.plural(R.plurals.session_outgoing, outgoing), style = Teskatl.type.labelStrong, color = c.attention)
+            }
         }
         // Ce que l'agent demande, sans ouvrir la conversation.
         val asks = when {

@@ -76,6 +76,44 @@ class ViewModelTest {
         assertEquals(5, vm.state.value.machines.size)
     }
 
+    // Une session terminée qui a une instruction en file ou un fichier en
+    // route est signalée ; les autres se replient. La conversation d'une
+    // session qui se termine reste ouverte, en lecture seule.
+    @Test
+    fun endedSessionWithPendingSendsIsKeptInSight() = runTest(dispatcher) {
+        val base = repo()
+        val list = kotlinx.coroutines.flow.MutableStateFlow(
+            base.sessions(site.machineId).first().map { it.copy(state = org.teskatl.app.model.SessionState.ENDED) },
+        )
+        val upload = org.teskatl.app.model.Transfer(
+            "t", org.teskatl.app.model.TransferDirection.TO_AGENT, site.machineId, site.sessionId, "a.txt", 1, null,
+            state = org.teskatl.app.model.TransferState.IN_PROGRESS, createdAt = now,
+        )
+        val r = object : org.teskatl.app.data.TeskatlRepository by base {
+            override fun sessions(machineId: String) = list
+            override val outbox = kotlinx.coroutines.flow.flowOf(
+                listOf(org.teskatl.app.model.OutgoingCommand("c", site.machineId, site.sessionId, "x", org.teskatl.app.model.DeliveryMode.STANDARD, state = CommandState.QUEUED, createdAt = now)),
+            )
+            override fun transfers(ref: SessionRef) = kotlinx.coroutines.flow.flowOf(if (ref == site) listOf(upload, upload.copy(state = org.teskatl.app.model.TransferState.VERIFIED)) else emptyList())
+        }
+        val vm = org.teskatl.app.ui.sessions.SessionsViewModel(r, site.machineId)
+        backgroundScope.launch { vm.state.collect {} }
+        advanceUntilIdle()
+        val s = vm.state.value
+        assertEquals(listOf(site.sessionId), s.endedWaiting.map { it.id })
+        assertEquals(2, s.outgoing[site.sessionId])
+        assertEquals(list.value.size - 1, s.endedQuiet.size)
+
+        val open = object : org.teskatl.app.data.TeskatlRepository by base {
+            override fun session(ref: SessionRef) = kotlinx.coroutines.flow.flowOf(list.value.first { it.ref == site })
+        }
+        val conv = ConversationViewModel(open, site)
+        collect(conv)
+        advanceUntilIdle()
+        assertTrue(conv.state.value.loaded)
+        assertEquals(true, conv.state.value.composer?.readOnly)
+    }
+
     @Test
     fun sendIsIdempotentAndProgresses() = runTest(dispatcher) {
         val r = repo()

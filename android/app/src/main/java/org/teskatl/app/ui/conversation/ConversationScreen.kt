@@ -8,7 +8,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -59,7 +58,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -72,7 +70,6 @@ import org.teskatl.app.R
 import org.teskatl.app.conversation.Space
 import org.teskatl.app.conversation.TimelineItem
 import org.teskatl.app.conversation.TimelineRow
-import org.teskatl.app.conversation.shortenPath
 import org.teskatl.app.conversation.timelineRows
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.data.deleteCopy
@@ -93,6 +90,7 @@ import org.teskatl.app.ui.BtnKind
 import org.teskatl.app.ui.IconBtn
 import org.teskatl.app.ui.LocalNow
 import org.teskatl.app.ui.Navigator
+import org.teskatl.app.ui.PathLine
 import org.teskatl.app.ui.PillButton
 import org.teskatl.app.ui.Screen
 import org.teskatl.app.ui.TextAction
@@ -251,7 +249,7 @@ private fun ConversationHeader(state: ConversationUiState, machineName: String, 
             IconBtn(TkIcons.Back, stringResource(R.string.back_to_sessions), actions.back)
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(session.title ?: session.displayName, style = Teskatl.type.conversationTitle, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                MachineAndPath(machineName, session.workingDirectory)
+                PathLine(session.workingDirectory, prefix = if (machineName.isEmpty()) "" else "$machineName · ", style = Teskatl.type.label)
             }
             if (state.filesSupported) IconBtn(TkIcons.File, stringResource(R.string.session_files), actions.files)
             Box {
@@ -278,29 +276,6 @@ private fun ConversationHeader(state: ConversationUiState, machineName: String, 
             sessionStateChip(session)
             state.machine?.let { connectionChip(it.connection, state.network) }
         }
-    }
-}
-
-// Machine puis répertoire de la session, raccourci par le début : c'est la
-// fin du chemin qui distingue deux sessions.
-@Composable
-private fun MachineAndPath(machine: String, path: String) {
-    val c = Teskatl.colors
-    val measurer = rememberTextMeasurer()
-    val style = Teskatl.type.label
-    fun line(p: String) = buildAnnotatedString {
-        if (machine.isNotEmpty()) append("$machine · ")
-        withStyle(SpanStyle(fontFamily = Mono)) { append(p) }
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val width = constraints.maxWidth
-        val shown = remember(machine, path, width, style) {
-            shortenPath(path) { measurer.measure(line(it), style, maxLines = 1, softWrap = false).size.width <= width }
-        }
-        Text(
-            line(shown), style = style, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.semantics { contentDescription = "$machine, $path" },
-        )
     }
 }
 
