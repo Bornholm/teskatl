@@ -113,9 +113,11 @@ func (c *Client) PairProgress(ctx context.Context, input string, step func(strin
 		payload, err := pairing.Claim(ctx, c.tr, cand.ID, code, info)
 		if err != nil {
 			// Avec le seul code, une autre machine peut s'annoncer sous le
-			// même canal : on passe à la suivante. Un code refusé s'arrête
-			// là, car chaque essai compte.
-			if len(candidates) == 1 || isPairingError(err) {
+			// même canal : on passe à la suivante si celle-ci n'a rien pu
+			// compter (injoignable, ou sans offre pour ce canal). Tout
+			// autre échec, après l'envoi du code, est rendu tel quel :
+			// un essai a pu être compté, ce n'est pas « introuvable ».
+			if len(candidates) == 1 || !nextCandidate(err) {
 				return nil, err
 			}
 			lastErr = err
@@ -143,13 +145,10 @@ func (c *Client) PairProgress(ctx context.Context, input string, step func(strin
 	return nil, fmt.Errorf("%w : %v", ErrNotFound, lastErr)
 }
 
-func isPairingError(err error) bool {
-	for _, e := range []error{pairing.ErrWrongCode, pairing.ErrExhausted, pairing.ErrBusy, pairing.ErrRefused} {
-		if errors.Is(err, e) {
-			return true
-		}
-	}
-	return false
+// nextCandidate dit si l'échec d'un candidat laisse essayer le suivant :
+// seulement s'il n'a pas pu coûter d'essai.
+func nextCandidate(err error) bool {
+	return errors.Is(err, pairing.ErrUnreachable) || errors.Is(err, pairing.ErrNoOffer)
 }
 
 // find cherche les machines qui s'annoncent sous ns : mDNS et rendez-vous.

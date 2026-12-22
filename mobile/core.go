@@ -573,7 +573,8 @@ func pairOutcome(input string, err error) pairResult {
 		return pairResult{Outcome: PairExpired, Code: code}
 	case errors.Is(err, client.ErrBadCode), errors.Is(err, pairing.ErrBadInvite):
 		return fail(CodeBadCode)
-	case errors.Is(err, client.ErrNotFound):
+	case errors.Is(err, client.ErrNotFound), errors.Is(err, pairing.ErrUnreachable):
+		// Rien n'a été présenté à une machine : aucun essai compté.
 		return fail(CodeMachineNotFound)
 	case errors.Is(err, pairing.ErrBusy):
 		return fail(CodePairingBusy)

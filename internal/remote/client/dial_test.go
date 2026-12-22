@@ -2,11 +2,14 @@ package client
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/proto"
 )
 
@@ -50,5 +53,25 @@ func TestRelayAcksNotAfterReturn(t *testing.T) {
 	defer mu.Unlock()
 	if calls != 0 {
 		t.Fatalf("onAck appelé %d fois après le retour", calls)
+	}
+}
+
+// Seul un candidat qui n'a pas pu coûter d'essai laisse passer au
+// suivant.
+func TestNextCandidate(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		next bool
+	}{
+		{fmt.Errorf("%w : x", pairing.ErrUnreachable), true},
+		{pairing.ErrNoOffer, true},
+		{fmt.Errorf("%w : coupé", pairing.ErrAborted), false},
+		{&pairing.WrongCodeError{Remaining: 1}, false},
+		{pairing.ErrBusy, false},
+		{errors.New("autre"), false},
+	} {
+		if got := nextCandidate(c.err); got != c.next {
+			t.Errorf("%v : %v", c.err, got)
+		}
 	}
 }
