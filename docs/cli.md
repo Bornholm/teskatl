@@ -55,9 +55,11 @@ The command prints a short code and a QR code. They are valid for 5 minutes (`--
 
 `teskatl attach <session>` prints the session's events and sends each line you type as an instruction. `--from <seq>` replays the log after a sequence number, and `--resume` picks up after the last event a previous `attach` printed. `--json` prints raw events and acknowledgements as JSONL.
 
-Inside `attach`, `/help` lists the commands: `/steer`, `/followup`, `/accept`, `/deny`, `/answer`, `/decline`, `/abort`, `/file`, `/save`. `/file <path> [text]` sends a file to the agent with an optional instruction.
+Inside `attach`, `/help` lists the commands: `/steer`, `/followup`, `/accept`, `/deny`, `/answer`, `/decline`, `/abort`, `/models`, `/model`, `/reasoning`, `/file`, `/save`. `/file <path> [text]` sends a file to the agent with an optional instruction.
 
 `/answer` replies to the agent's questions, with one part per question separated by `;`. A part is an option number, several numbers separated by commas, or your own text. `2 ; 1,3 + and docs` picks option 2, then options 1 and 3 with some text. Start a part with `=` to send a number as text. `/decline` refuses to answer.
+
+`/models` lists the models the session can use, and `/models <search>` filters them. `/model` changes the model: give its ID, or a search that matches only one. `/reasoning` shows the reasoning level and the ones the model accepts, and `/reasoning <level>` changes it. Both changes apply to that session only.
 
 When a dialog waits for an answer in the agent's own terminal, `attach` and `sessions` say so. You can only answer it there.
 

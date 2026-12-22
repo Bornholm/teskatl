@@ -51,6 +51,16 @@ On the phone and in `teskatl attach`:
 
 Earlier versions asked for approvals themselves. `TESKATL_APPROVALS`, `TESKATL_APPROVAL_TIMEOUT`, `TESKATL_SAFE_TOOLS` and `TESKATL_DESTRUCTIVE_TOOLS` no longer do anything, and neither does `TESKATL_SEND_ANYWHERE`. If one is still set, Pi shows a warning at startup.
 
+## Model and reasoning level
+
+You can change the session's model and reasoning level from a paired phone, or with `/model` and `/reasoning` in `teskatl attach`. The list holds the models Pi can use now. The current one comes first, then the ones you picked with `/scoped-models` or `enabledModels`, marked as favorites.
+
+The change applies to this session only. Pi records it in the conversation and restores it when you resume, but your default model stays the same. Pi's terminal shows a message with the device's name, and the session log records where each change came from.
+
+Pi reads the model before each request. If you change it during a turn, the answer being written finishes with the old model. The next request of that turn, usually after a tool call, uses the new one. Changing the model also sets the reasoning level to your Pi default for that model.
+
+Teskatl sends each model's ID, name, provider name, context size, and whether it reads images and has reasoning levels. Keys, headers and provider addresses stay on the machine. If Pi has no credentials for a model, the change is refused.
+
 ## Other Pi extensions
 
 Teskatl shows any extension's tools as ordinary tool calls. It does more for these.

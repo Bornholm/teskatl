@@ -2034,6 +2034,8 @@ Cette fonctionnalité porte le principe PF-09. Pi est le premier agent pris en c
 | Interruption | Le bouton d'interruption n'est pas affiché |
 | Approbations | Aucune demande n'est émise ni affichée |
 | Questions | Aucune question de l'agent n'est affichée |
+| Modèles | Le modèle de la session s'affiche, sans pouvoir être changé |
+| Raisonnement | Le niveau de raisonnement ne peut pas être changé |
 | Images dans l'instruction | Les images suivent le chemin des autres fichiers |
 | Réception de fichiers | L'ajout de pièces jointes est désactivé |
 | Envoi de fichiers par l'agent | Aucun fichier de l'agent n'apparaît |
@@ -2487,6 +2489,8 @@ Ce contrat est celui de tout adaptateur. L'extension Pi en est la première mise
 | Adaptateur vers démon | Fin de session | Motif : fermeture, nouvelle conversation, reprise, dérivation, rechargement |
 | Démon vers adaptateur | Instruction | Texte, images, fichiers reçus, mode de livraison, tour visé |
 | Démon vers adaptateur | Réponse d'approbation | Identifiant, décision, appareil d'origine |
+| Démon vers adaptateur | Demande des modèles | Aucun ; l'adaptateur répond par la liste, qui n'est ni annoncée ni journalisée |
+| Démon vers adaptateur | Changement de modèle ou de raisonnement | Valeur, appareil d'origine |
 | Démon vers adaptateur | Réponse à une question | Questionnaire, réponses, appareil d'origine |
 | Démon vers adaptateur | Interruption | Tour visé |
 | Démon vers adaptateur | Fichier reçu | Chemin local d'un fichier vérifié |
@@ -2891,6 +2895,12 @@ L'adaptateur de Pi déclare les capacités du tableau de F-20 que la phase en co
 - Les questions de `rpiv-ask-user-question` passent par son contrat public sur `pi.events`. La première réponse l'emporte, au terminal ou depuis un client.
 - La liste de tâches de `rpiv-todo` est lue dans le résultat de son outil et dans la conversation.
 - Un message qu'une extension affiche dans la conversation est transmis avec l'origine `extension` et son nom.
+
+### Modèle
+
+- Le modèle et le niveau de raisonnement se changent par `pi.setModel` et `pi.setThinkingLevel`, pour la session seule.
+- Pendant un tour, la réponse en cours finit avec l'ancien modèle. La requête suivante du même tour prend le nouveau.
+- La capacité `images` suit le modèle courant.
 
 ### Interruption
 

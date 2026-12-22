@@ -33,14 +33,14 @@ The daemon and the app only know a common model: session, turn, message, tool ca
 
 1. No Pi event or command name leaves the extension. `make neutral` enforces it on `cmd`, `internal`, `proto` and `mobile`.
 2. The local protocol is the contract for every adapter. The adapter translates, the daemon translates nothing.
-3. Each session declares its agent and its capabilities in `hello`, among them `streaming`, `steer`, `follow_up`, `cancel`, `approvals`, `questions`, `images`, `file_upload` and `file_offer` (the full list is in `proto/model.go`). The app hides what a session cannot do.
+3. Each session declares its agent and its capabilities in `hello`, among them `streaming`, `steer`, `follow_up`, `cancel`, `approvals`, `questions`, `models`, `reasoning`, `images`, `file_upload` and `file_offer` (the full list is in `proto/model.go`). The app hides what a session cannot do.
 4. Whatever does not fit the common model goes into an `extra` field, under a key named after the agent, which readers may ignore.
 
 ## Local protocol
 
 JSON lines over the Unix socket, one object per line with a `type` field. The first message sets the connection's role: `hello` for an adapter announcing a session, `client_hello` for a local client such as the CLI. The daemon answers `welcome` or `refused`.
 
-An adapter then sends `event`, `history` (events from before it connected), `command_ack` and `approval_result`, and ends with `bye`. The daemon sends it `prompt`, `approval_reply`, `question_reply` and `cancel`, each with an idempotency ID. Adapters can number their messages in a named stream, so after a daemon restart they resend what the daemon did not log and nothing is lost silently.
+An adapter then sends `event`, `history` (events from before it connected), `command_ack` and `approval_result`, and ends with `bye`. The daemon sends it `prompt`, `approval_reply`, `question_reply`, `set_model`, `set_reasoning` and `cancel`, each with an idempotency ID. Adapters can number their messages in a named stream, so after a daemon restart they resend what the daemon did not log and nothing is lost silently.
 
 The full contract, with every message and error code, is the package comment of `proto/doc.go` (in French). `proto/testdata/` has a golden file for each message.
 
@@ -69,6 +69,10 @@ An approval request can be answered from the agent's own terminal or from any cl
 An agent can put one or more questions to the user. The adapter publishes `question_asked`, the daemon keeps the questionnaire in the session until `question_closed`, and any client can answer with `question_reply`. The daemon checks that the answer fits the questions. The adapter then decides between it and the terminal, and the first answer wins. An open questionnaire survives a daemon restart. A client never resends an answer after a disconnect.
 
 An agent that keeps a task list publishes the whole list with `tasks_updated` at each change.
+
+## Model
+
+The list of models can hold hundreds of entries, so it is never in `hello` or in the log. A client asks with `list_models`, the daemon asks the adapter, then filters and cuts the list into pages. 100 models take about 11 KB on the network, and 550 about 54 KB. `set_model` and `set_reasoning` go to the adapter, which publishes `session_updated` with the origin of the change. The agent names its reasoning levels; the daemon only checks that the level is one the session announced. A capability that depends on the model, such as `images`, changes in the same event.
 
 ## Dialogs in the terminal
 
