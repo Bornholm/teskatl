@@ -20,7 +20,7 @@ Check that Pi and the daemon use the same `TESKATL_SOCKET`, and read the extensi
 ## The phone does not find the machine outside the local network
 
 - `teskatl doctor` must show a reserved circuit on the relay and a successful rendezvous registration. Without a relay, the machine is only reachable on its local network.
-- For a relay given as a site, `teskatl relay list` shows when the daemon last read it and why the last attempt failed. A failing site is harmless while the relay itself works, since the daemon keeps the last answer.
+- For a relay given as a site, `teskatl relay list` shows when the daemon last read it and why the last attempt failed. A failing site is harmless while the relay itself works, since the daemon keeps the last answer. `teskatl doctor` only warns about a site that does not answer. It reports a failure when the site's certificate or document is refused.
 - A relay added after pairing reaches the phone at its next connection, which has to happen on the local network or through an address the phone still knows.
 - A relay or rendezvous server at `127.0.0.1`, or on a Docker bridge, is unreachable from the phone. The daemon uses it but leaves it out of the QR code and of what it sends to devices, and `teskatl doctor` flags it. Use a public address or a DNS name.
 - The daemon reads its configuration at startup only. After `teskatl init`, restart it.

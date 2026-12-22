@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bornholm/teskatl/internal/p2p/relayserver"
+	"github.com/bornholm/teskatl/internal/relayurl"
 	"github.com/bornholm/teskatl/proto"
 )
 
@@ -413,6 +414,51 @@ func TestRelaySite(t *testing.T) {
 	stop()
 	contains(t, c.run(t, exitOK, "relay", "list"), "démon arrêté ; site lu il y a", "→ "+addr)
 	contains(t, c.run(t, exitOK, "relay", "remove", site.URL), "Retiré des relais", "Retiré des rendez-vous", "dernier relais")
+}
+
+// doctor juge un site comme relay add : une panne avertit, un certificat ou
+// un document refusé est un échec. Un relais remplacé par un autre se voit.
+func TestDoctorSites(t *testing.T) {
+	at := time.Now()
+	site := func(code string, fetched bool) proto.RelaySite {
+		s := proto.RelaySite{URL: "https://relay.example.org", Relays: []string{addrA}, Code: code}
+		if code != "" {
+			s.Error = "échec"
+		}
+		if fetched {
+			s.FetchedAt = &at
+		}
+		return s
+	}
+	changed := site("", true)
+	changed.Retired = []string{addrB}
+	moved := site("", true)
+	moved.Retired = []string{tcpA}
+	for name, tc := range map[string]struct {
+		s                  proto.RelaySite
+		problems, warnings int
+	}{
+		"lu":                         {site("", true), 0, 0},
+		"en panne, jamais lu":        {site(relayurl.CodeNoAnswer, false), 0, 1},
+		"nom inconnu":                {site(relayurl.CodeNameNotFound, false), 0, 1},
+		"en panne, déjà lu":          {site(relayurl.CodeNoAnswer, true), 0, 1},
+		"certificat, jamais lu":      {site(relayurl.CodeCertificate, false), 1, 0},
+		"certificat, déjà lu":        {site(relayurl.CodeCertificate, true), 1, 0},
+		"document absent":            {site(relayurl.CodeNoDocument, true), 1, 0},
+		"document invalide":          {site(relayurl.CodeInvalidDocument, false), 1, 0},
+		"autre relais":               {changed, 0, 1},
+		"même relais, autre adresse": {moved, 0, 0},
+	} {
+		var b strings.Builder
+		c := &checkup{w: &b}
+		doctorSite(c, tc.s)
+		if c.problems != tc.problems || c.warnings != tc.warnings {
+			t.Errorf("%s : %d échec(s), %d avertissement(s)\n%s", name, c.problems, c.warnings, b.String())
+		}
+		if name == "autre relais" && (!strings.Contains(b.String(), peerA) || !strings.Contains(b.String(), peerB)) {
+			t.Errorf("identités non nommées : %s", b.String())
+		}
+	}
 }
 
 func list(t *testing.T, c *relayCLI) relayListing {

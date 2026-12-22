@@ -433,16 +433,7 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 		c.warn("redémarrer le démon pour appliquer la configuration", "relais ou rendez-vous configurés différents de ceux du démon")
 	}
 	for _, s := range r.RelaySites {
-		switch {
-		case s.Error != "" && s.FetchedAt == nil:
-			c.fail("vérifier l'adresse et le réseau ; le site doit servir "+relayurl.WellKnownPath+" (docs/relay.md)", "site %s : %s", s.URL, siteState(s))
-		case s.Error != "":
-			c.warn("rien à faire si la panne est passagère : le démon garde la dernière réponse et réessaie", "site %s : %s", s.URL, siteState(s))
-		case s.FetchedAt == nil:
-			c.info("site %s : %s", s.URL, siteState(s))
-		default:
-			c.ok("site %s : %s, %d relais, %d rendez-vous", s.URL, siteState(s), len(s.Relays), len(s.Rendezvous))
-		}
+		doctorSite(c, s)
 	}
 	circuits, public := 0, 0
 	for _, a := range r.Addrs {
@@ -512,6 +503,43 @@ func doctor(c *checkup, socket, statePath, configPath string) {
 	if active == 0 {
 		c.info("aucun appareil appairé : teskatl pair, puis scanner le QR code avec le téléphone")
 	}
+}
+
+// doctorSite juge un site de relais comme relay add : une panne avertit, la
+// machine garde la dernière réponse et réessaie ; un certificat ou un
+// document refusé demande une correction.
+func doctorSite(c *checkup, s proto.RelaySite) {
+	switch s.Code {
+	case "":
+		if s.FetchedAt == nil {
+			c.info("site %s : %s", s.URL, siteState(s))
+			break
+		}
+		c.ok("site %s : %s, %d relais, %d rendez-vous", s.URL, siteState(s), len(s.Relays), len(s.Rendezvous))
+	case relayurl.CodeNoAnswer, relayurl.CodeNameNotFound:
+		c.warn("vérifier l'adresse si la panne dure ; le démon réessaie seul", "site %s : %s", s.URL, siteState(s))
+	default:
+		c.fail("vérifier l'adresse ; le site doit servir "+relayurl.WellKnownPath+" avec un certificat valable (docs/relay.md)", "site %s : %s", s.URL, siteState(s))
+	}
+	if former, current := sitePeers(s); len(former) > 0 {
+		c.warn("si ce changement n'est pas voulu, retirer le site : teskatl relay remove "+s.URL,
+			"site %s : désigne depuis moins de %d jours un autre relais, %s au lieu de %s", s.URL, int(relayurl.Retention.Hours()/24), strings.Join(current, ", "), strings.Join(former, ", "))
+	}
+}
+
+// sitePeers rend les pairs qu'un site ne désigne plus, et ceux qu'il désigne.
+func sitePeers(s proto.RelaySite) (former, current []string) {
+	for _, a := range slices.Concat(s.Relays, s.Rendezvous) {
+		if id := addrPeer(a); !slices.Contains(current, id) {
+			current = append(current, id)
+		}
+	}
+	for _, a := range s.Retired {
+		if id := addrPeer(a); !slices.Contains(current, id) && !slices.Contains(former, id) {
+			former = append(former, id)
+		}
+	}
+	return former, current
 }
 
 func fileExists(p string) bool {
