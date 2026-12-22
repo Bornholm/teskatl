@@ -418,6 +418,21 @@ func retryable(err error) bool {
 	return errors.As(err, &re) && (re.Code == proto.CodeLagging || re.Code == proto.CodeCursorExpired)
 }
 
+// fail termine le suivi sur une erreur définitive du démon (session
+// inconnue ou effacée, requête refusée) : il quitte le lien et OnEnd reçoit
+// l'erreur. Les autres erreurs (connexion perdue) ne font rien : le lien
+// réabonnera le suivi à la reconnexion.
+func (f *Follow) fail(err error) {
+	var re *clientapi.RemoteError
+	if !errors.As(err, &re) || retryable(err) {
+		return
+	}
+	f.l.mu.Lock()
+	delete(f.l.follows, f)
+	f.l.mu.Unlock()
+	f.end(err)
+}
+
 // serve abonne le suivi sur une connexion et livre ses événements jusqu'à
 // la chute de la connexion ou la fin du suivi.
 func (f *Follow) serve(conn *Conn) {
@@ -433,14 +448,7 @@ func (f *Follow) serve(conn *Conn) {
 		sub, err := conn.Subscribe(ctx, f.session, f.Cursor())
 		cancel()
 		if err != nil {
-			var re *clientapi.RemoteError
-			if errors.As(err, &re) && !retryable(err) {
-				// Session inconnue (effacée), requête refusée : définitif.
-				f.l.mu.Lock()
-				delete(f.l.follows, f)
-				f.l.mu.Unlock()
-				f.end(err)
-			}
+			f.fail(err)
 			return
 		}
 		f.h.OnSubscribed(sub.Session, sub.Gap)
@@ -465,7 +473,10 @@ func (f *Follow) serve(conn *Conn) {
 			f.h.OnRecord(rec)
 		}
 		if err := sub.Err(); err != nil && !retryable(err) {
-			// Connexion perdue : le lien réabonnera à la reconnexion.
+			// Erreur du démon sur une connexion vivante (session
+			// effacée) : définitive, le suivi se termine. Connexion
+			// perdue : le lien réabonnera à la reconnexion.
+			f.fail(err)
 			return
 		}
 		select {

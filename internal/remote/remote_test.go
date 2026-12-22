@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/bornholm/teskatl/internal/session"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -43,13 +44,20 @@ func newFixture(t *testing.T, opts Options) *fixture {
 type fixtureFiles struct {
 	maxSize, quota int64
 	cwd            string
+	// retention, s'il est fourni, règle la rétention du registre.
+	retention *session.Retention
 }
 
 func newFixtureWith(t *testing.T, opts Options, ff fixtureFiles) *fixture {
 	t.Helper()
 	env := conformance.NewEnv(t)
-	if ff.maxSize != 0 || ff.quota != 0 {
-		env.FileOptions.MaxSize, env.FileOptions.Quota = ff.maxSize, ff.quota
+	if ff.maxSize != 0 || ff.quota != 0 || ff.retention != nil {
+		if ff.maxSize != 0 || ff.quota != 0 {
+			env.FileOptions.MaxSize, env.FileOptions.Quota = ff.maxSize, ff.quota
+		}
+		if ff.retention != nil {
+			env.Options.Retention = *ff.retention
+		}
 		env.Restart(t)
 	}
 	if ff.cwd == "" {
@@ -677,5 +685,51 @@ func TestRankAddrs(t *testing.T) {
 	}
 	if got := rankAddrs(addrs[:1], nil, 3); len(got) != 1 {
 		t.Fatalf("boucle locale seule : %v", got)
+	}
+}
+
+// Un suivi dont l'abonnement finit sur une erreur définitive, connexion
+// vivante (session effacée), se termine : OnEnd reçoit l'erreur et le lien
+// l'oublie, au lieu de laisser l'appelant attendre.
+func TestFollowEndsOnDefinitiveError(t *testing.T) {
+	f := newFixtureWith(t, Options{}, fixtureFiles{retention: &session.Retention{EndedTTL: time.Nanosecond, Interval: -1}})
+	c := newClient(t, "Pixel", client.Options{})
+	f.pairClient(t, c)
+	link, err := c.Link("poste", &states{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := link.WaitState(ctx, client.LinkDirect); err != nil {
+		t.Fatal(err)
+	}
+	rec := newRecorder()
+	link.Follow(f.session, 0, rec)
+	rec.wait(t, "abonnement", func(_ []uint64, subs int) bool { return subs > 0 })
+	if err := f.adapter.Bye(proto.EndClosed); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if info, ok := f.env.Registry.Get(f.session); ok && info.State == proto.StateEnded {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("session non terminée")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(5 * time.Millisecond)
+	f.env.Registry.Purge()
+	select {
+	case err := <-rec.ended:
+		var re *clientapi.RemoteError
+		if !errors.As(err, &re) || re.Code != proto.CodeUnknownSession {
+			t.Fatalf("fin du suivi : %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("suivi jamais terminé après l'effacement de la session")
 	}
 }
