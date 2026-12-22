@@ -192,16 +192,24 @@ func (c *Client) lookup(ctx context.Context, m Machine) bool {
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	for {
+		// Toutes les sources d'un tour sont lues : la première qui répond
+		// (mDNS, avec l'adresse du réseau local) n'efface pas ce que les
+		// autres savent (rendez-vous, avec l'adresse publique).
+		var found []string
 		for _, s := range sources {
 			peers, _ := s.d.FindPeers(ctx, s.ns)
 			for _, p := range peers {
-				if string(p.ID) == m.ID && hasNew(p.Addrs, tried) {
-					c.tr.ForgetAddrs(p.ID)
-					c.addPeer(m.ID, p.Addrs, m.Relays)
-					c.relocate(m.ID, p.Addrs)
-					return true
+				if string(p.ID) == m.ID {
+					found = append(found, p.Addrs...)
 				}
 			}
+		}
+		if hasNew(found, tried) {
+			addrs := mergeAddrs(found, m.Addrs)
+			c.tr.ForgetAddrs(transport.PeerID(m.ID))
+			c.addPeer(m.ID, addrs, m.Relays)
+			c.relocate(m.ID, addrs)
+			return true
 		}
 		select {
 		case <-ctx.Done():
@@ -209,6 +217,27 @@ func (c *Client) lookup(ctx context.Context, m Machine) bool {
 		case <-tick.C:
 		}
 	}
+}
+
+// maxAddrs borne les adresses gardées d'une machine.
+const maxAddrs = 16
+
+// mergeAddrs fusionne les adresses trouvées (d'abord, sans doublon) et
+// celles déjà connues, qui peuvent redevenir bonnes (retour sur un autre
+// réseau), dans la limite de maxAddrs.
+func mergeAddrs(found, known []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, list := range [][]string{found, known} {
+		for _, a := range list {
+			if a == "" || seen[a] || len(out) >= maxAddrs {
+				continue
+			}
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // hasNew dit si addrs contient une adresse pas encore essayée.
