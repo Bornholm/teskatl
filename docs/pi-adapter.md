@@ -53,6 +53,16 @@ On the phone and in `teskatl attach`:
 
 Earlier versions asked for approvals themselves. `TESKATL_APPROVALS`, `TESKATL_APPROVAL_TIMEOUT`, `TESKATL_SAFE_TOOLS` and `TESKATL_DESTRUCTIVE_TOOLS` no longer do anything, and neither does `TESKATL_SEND_ANYWHERE`. If one is still set, Pi shows a warning at startup.
 
+## Slash commands
+
+An instruction that starts with `/` and names a command runs it, as in Pi's terminal:
+
+- Extension commands, skills (`/skill:name`) and prompt templates run with their arguments. The conversation shows the command you sent, not the text that Pi puts in its place. What an extension command prints, or asks in a dialog, stays in the terminal.
+- `/reload` reloads Pi. Pi cannot do it during a turn or a compaction, so the phone then asks you to try again later. The extension registers `/teskatl-reload` for this, because Pi only lets a command handler reload it.
+- Pi's other built-in commands (`/new`, `/compact`, `/settings` and so on) only work in the terminal. They are refused and never reach the model.
+
+Text that starts with `/` without naming a command, such as a path, is sent as is.
+
 ## Model and reasoning level
 
 You can change the session's model and reasoning level from a paired phone, or with `/model` and `/reasoning` in `teskatl attach`. The list holds the models Pi can use now. The current one comes first, then the ones you picked with `/scoped-models` or `enabledModels`, marked as favorites.

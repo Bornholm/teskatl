@@ -21,6 +21,12 @@ class Bench {
 	readonly dir = mkdtempSync(join(tmpdir(), "tk-ext-"));
 	readonly lines: Line[] = [];
 	readonly tools: { name: string }[] = [];
+	readonly commands = new Map<string, (args: string, ctx: unknown) => Promise<void>>();
+	readonly sent: { content: unknown; options: unknown }[] = [];
+	reload: () => Promise<void> = async () => {
+		await this.fire("session_shutdown", { reason: "reload" });
+		await this.load("reload");
+	};
 	private server: Server | undefined;
 	private socket: Socket | undefined;
 	private readonly handlers = new Map<string, ((e: unknown, ctx: unknown) => unknown)[]>();
@@ -81,6 +87,15 @@ class Bench {
 			},
 			registerTool: (t: { name: string }) => this.tools.push(t),
 			getAllTools: () => this.tools,
+			registerCommand: (name: string, o: { handler: (args: string, ctx: unknown) => Promise<void> }) => this.commands.set(name, o.handler),
+			getCommands: () => [{ name: "stats", source: "extension" }, ...[...this.commands.keys()].map((name) => ({ name, source: "extension" }))],
+			// Comme Pi : une commande d'extension s'exécute sans événement d'entrée.
+			sendUserMessage: (content: unknown, options: { expandPromptTemplates?: boolean }) => {
+				this.sent.push({ content, options });
+				const run = options.expandPromptTemplates && typeof content === "string" ? this.commands.get(content.slice(1)) : undefined;
+				if (run) void run("", { reload: () => this.reload() });
+				else if (!options.expandPromptTemplates) void this.fire("input", { text: content, source: "extension" });
+			},
 			getSessionName: () => undefined,
 			getThinkingLevel: () => "off",
 			setModel: (m: unknown) => this.setModel(m),
@@ -187,5 +202,46 @@ describe("extension", () => {
 		assert.equal(ev.model, "acme/small");
 		assert.deepEqual(ev.origin, { kind: "client", client: "Pixel", command_id: "m2" });
 		assert.ok(!ev.capabilities?.includes("images"));
+	});
+
+	const ask = (b: Bench, id: string, text: string) => b.send({ type: "prompt", command_id: id, content: [{ type: "text", text }] });
+
+	it("recharge Pi à la demande d'un client, et l'accuse avant de partir", async () => {
+		const b = await start();
+		ask(b, "r1", "/reload");
+		await b.until(() => b.of("hello").length === 2);
+		const ack = b.lines.findIndex((l) => l.type === "command_ack");
+		const bye = b.lines.findIndex((l) => l.type === "bye");
+		assert.equal(b.lines[ack].status, "accepted");
+		assert.ok(ack < bye && b.lines[bye].reason === "reload");
+		const [shown] = b.events("message_ended");
+		assert.deepEqual(shown.content, [{ type: "text", text: "/reload" }]);
+		assert.deepEqual(shown.origin, { kind: "client", command_id: "r1" });
+		// L'instance suivante marche, et peut recharger à son tour.
+		ask(b, "r2", "/reload");
+		await b.until(() => b.of("hello").length === 3);
+		assert.deepEqual(b.of("command_ack").map((a) => [a.command_id, a.status]), [["r1", "accepted"], ["r2", "accepted"]]);
+	});
+
+	it("ne recharge pas Pi pendant un tour, ni quand Pi refuse", async () => {
+		const b = await start();
+		await b.fire("agent_start");
+		ask(b, "r1", "/reload");
+		await b.until(() => b.of("command_ack").length === 1);
+		await b.fire("agent_settled", { aborted: false });
+		b.reload = async () => {};
+		ask(b, "r2", "/reload");
+		await b.until(() => b.of("command_ack").length === 2);
+		assert.deepEqual(b.of("command_ack").map((a) => a.code), ["agent_busy", "agent_busy"]);
+		assert.equal(b.of("bye").length, 0);
+		assert.equal(b.events("message_ended").length, 0);
+	});
+
+	it("exécute une commande d'extension", async () => {
+		const b = await start();
+		ask(b, "c1", "/stats semaine");
+		await b.until(() => b.of("command_ack").length === 1);
+		assert.deepEqual(b.sent, [{ content: "/stats semaine", options: { deliverAs: "followUp", expandPromptTemplates: true } }]);
+		assert.equal(b.events("message_ended").length, 1);
 	});
 });

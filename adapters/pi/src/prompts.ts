@@ -19,7 +19,13 @@
 // tardive ; sans elle, elles quittent la boîte de réception : Pi refuse en
 // différé sans le dire à l'extension (son erreur ne lui parvient pas).
 
+// Une commande « / » connue de Pi est exécutée (commands.ts). Une commande
+// d'extension ne passe pas par l'événement d'entrée : elle est acceptée dès
+// sa remise à Pi, qui garde pour son terminal ce qu'elle affiche et ses
+// erreurs.
+
 import { rm } from "node:fs/promises";
+import { resolveCommand, type PiCommand, type Resolved } from "./commands.ts";
 import { formatSize, inlineImage, type Placed } from "./files.ts";
 import { Codes, type CommandAck, type Content, type FileInfo, type Prompt } from "./protocol.ts";
 import type { Translator } from "./translate.ts";
@@ -30,7 +36,17 @@ export type PiUserContent = string | ({ type: "text"; text: string } | { type: "
 
 /** Ce que l'adaptateur demande à l'agent. */
 export interface AgentControls {
-	sendUserMessage(content: PiUserContent, options: { deliverAs: PiDeliverAs }): void;
+	/** Avec expandPromptTemplates, Pi exécute la commande que porte le texte. */
+	sendUserMessage(content: PiUserContent, options: { deliverAs: PiDeliverAs; expandPromptTemplates?: boolean }): void;
+}
+
+/** Commandes de l'agent qu'un client peut lancer. */
+export interface CommandHost {
+	list(): readonly PiCommand[];
+	/** Montre aux clients une commande sans message dans la conversation. */
+	show(commandId: string, content: Content[]): void;
+	/** Recharge l'agent, et accuse la commande. */
+	reload(commandId: string, content: Content[]): void;
 }
 
 /**
@@ -60,17 +76,26 @@ interface Attached {
 	discard(): Promise<void>;
 }
 
+/** Commande que Pi remplace par son contenu. */
+interface Expanded {
+	matches: (message: string) => boolean;
+	/** Contenu montré aux clients : la commande, pas son développement. */
+	shown: Content[];
+}
+
 interface Pending {
 	commandId: string;
 	text: string;
 	timer: ReturnType<typeof setTimeout>;
 	attached?: Attached;
+	expanded?: Expanded;
 }
 
 interface Expired {
 	commandId: string;
 	text: string;
 	attached?: Attached;
+	expanded?: Expanded;
 	timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -113,6 +138,7 @@ export class PromptHandler {
 	private readonly lateMs: number;
 	private readonly log?: (msg: string) => void;
 	private readonly files?: AttachmentHandler;
+	private readonly commands?: CommandHost;
 
 	constructor(opts: {
 		sendAck: (ack: CommandAck) => void;
@@ -123,6 +149,7 @@ export class PromptHandler {
 		lateMs?: number;
 		log?: (msg: string) => void;
 		files?: AttachmentHandler;
+		commands?: CommandHost;
 	}) {
 		this.sendAck = opts.sendAck;
 		this.agent = opts.agent;
@@ -131,6 +158,42 @@ export class PromptHandler {
 		this.lateMs = opts.lateMs ?? 10 * 60_000;
 		this.log = opts.log;
 		this.files = opts.files;
+		this.commands = opts.commands;
+	}
+
+	private resolve(text: string): Resolved {
+		return this.commands ? resolveCommand(text, this.commands.list()) : { kind: "text" };
+	}
+
+	/**
+	 * Exécute la commande que porte l'instruction, si elle n'en fait pas un
+	 * message de l'agent ; false sinon.
+	 */
+	private runCommand(p: Prompt): boolean {
+		const content = p.content ?? [];
+		const cmd = this.resolve(content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n"));
+		if (!this.commands || cmd.kind === "text" || cmd.kind === "expand") return false;
+		if (cmd.kind === "terminal") {
+			this.reject(p.command_id, Codes.terminalOnly, `/${cmd.name} n'est disponible que dans le terminal de Pi`);
+			return true;
+		}
+		if (content.some((c) => c.type !== "text")) {
+			this.reject(p.command_id, Codes.badRequest, "cette commande ne prend pas de pièce jointe");
+			return true;
+		}
+		if (cmd.kind === "reload") {
+			this.commands.reload(p.command_id, content);
+			return true;
+		}
+		try {
+			this.agent.sendUserMessage(cmd.text, { deliverAs: deliverAs(p.delivery), expandPromptTemplates: true });
+		} catch (err) {
+			this.reject(p.command_id, Codes.agentRejected, err instanceof Error ? err.message : String(err));
+			return true;
+		}
+		this.commands.show(p.command_id, content);
+		this.sendAck({ type: "command_ack", command_id: p.command_id, status: "accepted" });
+		return true;
 	}
 
 	/**
@@ -140,6 +203,7 @@ export class PromptHandler {
 	 */
 	handle(p: Prompt): void {
 		if (!p || typeof p.command_id !== "string" || p.command_id === "") return;
+		if (this.runCommand(p)) return;
 		if ((p.content ?? []).some((c) => c.type === "file")) {
 			void this.handleWithFiles(p);
 			return;
@@ -245,12 +309,20 @@ export class PromptHandler {
 	/** Transmet l'instruction à l'agent ; false si l'agent l'a refusée (déjà rejetée). */
 	private inject(p: Prompt, prepared: { content: PiUserContent; text: string; shown?: Content[] }, attached?: Attached): boolean {
 		const reject = (code: string, message: string) => this.reject(p.command_id, code, message);
-		this.translator.expect(p.command_id, prepared.text, prepared.shown);
+		const cmd = this.resolve(prepared.text);
+		let { content, text } = prepared;
+		let expanded: Expanded | undefined;
+		if (cmd.kind === "expand") {
+			text = cmd.text;
+			content = typeof content === "string" ? text : [{ type: "text", text }, ...content.filter((c) => c.type !== "text")];
+			expanded = { matches: cmd.matches, shown: prepared.shown ?? p.content ?? [] };
+		}
+		this.translator.expect(p.command_id, text, expanded?.shown ?? prepared.shown, expanded?.matches);
 		const timer = setTimeout(() => this.expire(p.command_id), this.timeoutMs);
 		timer.unref?.();
-		this.pending.push({ commandId: p.command_id, text: prepared.text, timer, attached });
+		this.pending.push({ commandId: p.command_id, text, timer, attached, expanded });
 		try {
-			this.agent.sendUserMessage(prepared.content, { deliverAs: deliverAs(p.delivery) });
+			this.agent.sendUserMessage(content, { deliverAs: deliverAs(p.delivery), ...(expanded ? { expandPromptTemplates: true } : {}) });
 			return true;
 		} catch (err) {
 			this.drop(p.command_id);
@@ -271,7 +343,7 @@ export class PromptHandler {
 			this.log?.(`instruction ${late.commandId} confirmée après l'expiration de son délai`);
 			late.attached?.announce();
 			// L'événement d'entrée précède le message : il sera relié.
-			this.translator.expect(late.commandId, late.text);
+			this.translator.expect(late.commandId, late.text, late.expanded?.shown, late.expanded?.matches);
 			return;
 		}
 		const [p] = this.pending.splice(i, 1);
@@ -283,7 +355,7 @@ export class PromptHandler {
 	private expire(commandId: string): void {
 		const p = this.pending.find((x) => x.commandId === commandId);
 		if (!p || !this.drop(commandId)) return;
-		const late: Expired = { commandId, text: p.text, attached: p.attached };
+		const late: Expired = { commandId, text: p.text, attached: p.attached, expanded: p.expanded };
 		if (p.attached) {
 			late.timer = setTimeout(() => this.abandon(late), this.lateMs);
 			late.timer.unref?.();

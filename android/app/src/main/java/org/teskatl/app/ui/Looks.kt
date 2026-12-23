@@ -42,6 +42,8 @@ fun failureRes(code: FailureCode): Int = when (code) {
         FailureCode.UNKNOWN_MODEL -> R.string.failure_unknown_model
         FailureCode.MODEL_UNAVAILABLE -> R.string.failure_model_unavailable
         FailureCode.UNKNOWN_LEVEL -> R.string.failure_unknown_level
+        FailureCode.TERMINAL_ONLY -> R.string.failure_terminal_only
+        FailureCode.AGENT_BUSY -> R.string.failure_agent_busy
         FailureCode.QUESTION_CLOSED -> R.string.failure_question_closed
         FailureCode.CURSOR_EXPIRED -> R.string.failure_cursor_expired
         FailureCode.BUSY -> R.string.failure_busy

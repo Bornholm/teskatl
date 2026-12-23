@@ -51,6 +51,7 @@ import { dirname, join } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { PiCommand } from "./src/commands.ts";
 import { DeltaCoalescer } from "./src/coalesce.ts";
 import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "./src/connection.ts";
 import { DEFAULT_MAX_OFFER, FileError, placeInInbox } from "./src/files.ts";
@@ -65,7 +66,7 @@ import { ASK_TOOL, Channels, QuestionManager } from "./src/questions.ts";
 import { checksService, serviceHold } from "./src/service.ts";
 import { Serial } from "./src/serial.ts";
 import { parseTasks, tasksOf, TODO_TOOL } from "./src/tasks.ts";
-import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Event, type Hello, type Link, type ListModels, type ModelInfo, type Origin, type Reasoning, type SetModel, type SetReasoning, type TaskList } from "./src/protocol.ts";
+import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Content, type Event, type Hello, type Link, type ListModels, type ModelInfo, type Origin, type Reasoning, type SetModel, type SetReasoning, type TaskList } from "./src/protocol.ts";
 import { EXTRA_KEY, Translator, historyEvents, toContent, type PiEntry, type PiMessage, type PiStreamEvent, type PiToolEvent } from "./src/translate.ts";
 
 const AGENT_NAME = "pi";
@@ -83,6 +84,15 @@ function maxOfferSize(): number {
 	return DEFAULT_MAX_OFFER;
 }
 const STATUS_KEY = "teskatl";
+
+/**
+ * Commande de Pi qui le recharge. Pi ne laisse recharger qu'un gestionnaire
+ * de commande : l'extension la lance pour un client qui demande /reload.
+ */
+const RELOAD_COMMAND = "teskatl-reload";
+
+/** Attente du début d'un rechargement, en ms. */
+const RELOAD_TIMEOUT = 10_000;
 
 // Session quittée, gardée d'une instance de l'extension à la suivante (même
 // processus) pour lier les sessions entre elles.
@@ -151,6 +161,8 @@ class Runtime {
 	private readonly notes = new NoteTracker();
 	/** Dialogue ouvert dans le terminal. */
 	private readonly prompted = new PromptSpan();
+	/** Rechargement demandé par un client, pas encore commencé. */
+	private reloading: { commandId: string; content: Content[]; timer: ReturnType<typeof setTimeout> } | undefined;
 	private readonly link: DaemonLink;
 	private readonly deltas: DeltaCoalescer;
 	private readonly pi: ExtensionAPI;
@@ -226,6 +238,11 @@ class Runtime {
 			agent: { sendUserMessage: (content, options) => this.pi.sendUserMessage(content, options) },
 			translator: this.translator,
 			log,
+			commands: {
+				list: () => this.commands(),
+				show: (id, content) => this.emit(this.translator.command(id, content)),
+				reload: (id, content) => this.reload(id, content),
+			},
 			files: {
 				place: (f) => placeInInbox(this.ctx.cwd, f),
 				imagesAllowed: () => this.imagesAllowed(),
@@ -363,6 +380,43 @@ class Runtime {
 
 	promptEnd(): void {
 		if (this.prompted.end()) this.emit([{ kind: "local_prompt_closed", turn_id: this.translator.currentTurn }]);
+	}
+
+	private commands(): PiCommand[] {
+		try {
+			return this.pi.getCommands();
+		} catch (err) {
+			log(`commandes illisibles : ${String(err)}`);
+			return [];
+		}
+	}
+
+	/**
+	 * Recharge Pi à la demande d'un client. L'accusé part quand Pi commence,
+	 * en fermant cette instance (shutdown) : la suivante n'en sait rien.
+	 */
+	private reload(commandId: string, content: Content[]): void {
+		if (this.reloading || this.translator.busy || !this.ctx.isIdle()) {
+			this.link.send({ type: "command_ack", command_id: commandId, status: "rejected", code: Codes.agentBusy, message: "Pi ne se recharge pas pendant un tour ou un compactage" });
+			return;
+		}
+		const timer = setTimeout(() => this.reloadFailed(Codes.notConfirmed, "Pi n'a pas commencé à se recharger"), RELOAD_TIMEOUT);
+		timer.unref?.();
+		this.reloading = { commandId, content, timer };
+		try {
+			this.pi.sendUserMessage(`/${RELOAD_COMMAND}`, { expandPromptTemplates: true });
+		} catch (err) {
+			this.reloadFailed(Codes.agentRejected, `rechargement impossible : ${String(err)}`);
+		}
+	}
+
+	/** Pi ne s'est pas rechargé. */
+	reloadFailed(code: string, message: string): void {
+		const r = this.reloading;
+		if (!r) return;
+		this.reloading = undefined;
+		clearTimeout(r.timer);
+		this.link.send({ type: "command_ack", command_id: r.commandId, status: "rejected", code, message });
 	}
 
 	/** Interrompt le tour visé s'il est en cours (F09-07, F09-11). */
@@ -576,6 +630,15 @@ class Runtime {
 	}
 
 	async shutdown(reason: string): Promise<void> {
+		const r = this.reloading;
+		if (r && reason === "reload") {
+			this.reloading = undefined;
+			clearTimeout(r.timer);
+			this.emit(this.translator.command(r.commandId, r.content));
+			this.deltas.flush();
+			this.link.send({ type: "command_ack", command_id: r.commandId, status: "accepted" });
+		}
+		this.reloadFailed(Codes.agentRejected, "session fermée");
 		this.offers.failAll("session fermée");
 		for (const off of this.unsubscribe) off();
 		this.questions.shutdown();
@@ -647,6 +710,20 @@ export default function teskatl(pi: ExtensionAPI): void {
 			},
 		});
 	}
+
+	pi.registerCommand(RELOAD_COMMAND, {
+		description: "Recharger Pi, comme /reload (utilisée par Teskatl depuis un téléphone)",
+		handler: async (_args, ctx) => {
+			// Pi rechargé, cette instance de l'extension n'a plus de session.
+			const before = runtime;
+			try {
+				await ctx.reload();
+			} catch (err) {
+				log(`rechargement : ${String(err)}`);
+			}
+			if (before && runtime === before) before.reloadFailed(Codes.agentBusy, "Pi ne s'est pas rechargé");
+		},
+	});
 
 	pi.on("session_start", (event, ctx) => {
 		const warning = obsoleteWarning(process.env);

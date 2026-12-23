@@ -87,6 +87,8 @@ interface Expected {
 	 * ajoute pour l'agent.
 	 */
 	shown?: Content[];
+	/** Reconnaît le message quand Pi remplace le texte (skill, modèle). */
+	matches?: (message: string) => boolean;
 }
 
 /** Contenu d'un message de Pi, en blocs du modèle commun. */
@@ -297,8 +299,8 @@ export class Translator {
 	}
 
 	/** Annonce une instruction injectée, pour relier son message à sa commande. */
-	expect(commandId: string, text: string, shown?: Content[]): void {
-		this.expected.push({ commandId, text, shown });
+	expect(commandId: string, text: string, shown?: Content[], matches?: (message: string) => boolean): void {
+		this.expected.push({ commandId, text, shown, matches });
 		if (this.expected.length > 100) this.expected.shift();
 	}
 
@@ -349,6 +351,24 @@ export class Translator {
 		return [ev];
 	}
 
+	/**
+	 * Message d'une commande qui n'en laisse pas dans la conversation de
+	 * l'agent : les clients voient ce qui a été demandé.
+	 */
+	command(commandId: string, content: Content[]): Event[] {
+		const common = {
+			turn_id: this.turnId,
+			message_id: `${this.prefix}m${++this.msgN}`,
+			role: "user" as const,
+			content,
+			origin: { kind: "client", command_id: commandId },
+		};
+		return [
+			{ kind: "message_started", ...common },
+			{ kind: "message_ended", ...common, status: "complete" },
+		];
+	}
+
 	messageStart(message: PiMessage): Event[] {
 		const out: Event[] = [];
 		if (message.role === "user") {
@@ -388,7 +408,8 @@ export class Translator {
 	}
 
 	private originOf(text: string): { origin: Event["origin"]; shown?: Content[] } {
-		const i = this.expected.findIndex((e) => e.text === text);
+		let i = this.expected.findIndex((e) => e.text === text);
+		if (i < 0) i = this.expected.findIndex((e) => e.matches?.(text));
 		if (i >= 0) {
 			const [e] = this.expected.splice(i, 1);
 			return { origin: { kind: "client", command_id: e.commandId }, shown: e.shown };
