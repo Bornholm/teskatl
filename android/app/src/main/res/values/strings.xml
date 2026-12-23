@@ -140,6 +140,8 @@
     <string name="action_reconnect">Reconnecter</string>
     <string name="share_target_label">Envoyer à un agent</string>
     <string name="cd_diff_summary">%1$s : %2$d lignes ajoutées, %3$d lignes retirées</string>
+    <string name="edit_of">Bloc %1$d/%2$d</string>
+    <string name="edit_more">Afficher la suite (%1$d lignes)</string>
     <string name="diff_untitled">Diff</string>
     <string name="action_accept">Accepter</string>
     <string name="action_refuse">Refuser</string>

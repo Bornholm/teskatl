@@ -216,9 +216,12 @@ fun languageLabel(lang: String?): String = when (lang?.lowercase()) {
 }
 
 // Différence de code : fichier, compte des ajouts et suppressions, deux
-// colonnes de numéros, signe + ou − en plus du fond (jamais la couleur seule).
+// colonnes de numéros s'ils sont connus, signe + ou − en plus du fond (jamais
+// la couleur seule). [limit] borne les lignes montrées, [indent] ôte autant de
+// caractères au début de chacune ; les comptes et la copie portent sur tout.
 @Composable
-fun DiffCard(diff: Diff, modifier: Modifier = Modifier) {
+fun DiffCard(diff: Diff, modifier: Modifier = Modifier, wrap: Boolean = false, limit: Int = Int.MAX_VALUE, indent: Int = 0) {
+    val numbered = diff.lines.any { it.oldNo != null || it.newNo != null }
     val c = Teskatl.colors
     val scroll = rememberScrollState()
     val clipboard = LocalClipboardManager.current
@@ -241,8 +244,10 @@ fun DiffCard(diff: Diff, modifier: Modifier = Modifier) {
         }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         val viewport = maxWidth
-        Column(Modifier.horizontalScroll(scroll).padding(vertical = 8.dp).width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = viewport)) {
-            for (l in diff.lines) {
+        val lines = if (wrap) Modifier.fillMaxWidth().padding(vertical = 8.dp)
+        else Modifier.horizontalScroll(scroll).padding(vertical = 8.dp).width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = viewport)
+        Column(lines) {
+            for (l in diff.lines.take(limit)) {
                 val (bg, fg) = when (l.kind) {
                     DiffKind.ADDED -> c.addedBg to c.addedText
                     DiffKind.REMOVED -> c.removedBg to c.removedText
@@ -250,15 +255,20 @@ fun DiffCard(diff: Diff, modifier: Modifier = Modifier) {
                     DiffKind.CONTEXT -> androidx.compose.ui.graphics.Color.Transparent to c.onSurface
                 }
                 Row(Modifier.fillMaxWidth().background(bg).padding(end = 12.dp)) {
-                    Num(l.oldNo)
-                    Num(l.newNo)
+                    if (numbered) {
+                        Num(l.oldNo)
+                        Num(l.newNo)
+                    }
                     Text(sign(l.kind), style = Teskatl.type.code.copy(fontWeight = FontWeight.Bold), color = fg, modifier = Modifier.width(24.dp).padding(start = 8.dp))
-                    Text(l.text.replace("\t", "    "), style = Teskatl.type.code, color = fg, softWrap = false)
+                    Text(
+                        l.text.drop(indent).replace("\t", "    "), style = Teskatl.type.code, color = fg, softWrap = wrap,
+                        modifier = if (wrap) Modifier.weight(1f) else Modifier,
+                    )
                 }
             }
         }
         }
-        ScrollIndicator(scroll)
+        if (!wrap) ScrollIndicator(scroll)
     }
 }
 

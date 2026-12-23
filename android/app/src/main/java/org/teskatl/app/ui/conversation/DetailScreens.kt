@@ -39,7 +39,6 @@ import org.teskatl.app.model.ApprovalState
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.ToolCall
 import org.teskatl.app.model.ToolStatus
-import org.teskatl.app.ui.ArgumentsCard
 import org.teskatl.app.ui.BtnKind
 import org.teskatl.app.ui.CardBox
 import org.teskatl.app.ui.Destination
@@ -111,12 +110,7 @@ fun ToolDetailScreen(call: ToolCall, approval: ApprovalRequest?, machine: String
                     )
                 }
             }
-            if (call.arguments.isNotEmpty()) {
-                Column {
-                    DetailSection(stringResource(R.string.section_arguments), formatArguments(call.arguments), wrap, call.arguments.map { it.second })
-                    ArgumentsCard(call.arguments, wrap.on)
-                }
-            }
+            if (call.arguments.isNotEmpty()) ArgumentsSection(call.arguments, wrap)
             if (output != null) OutputSection(call, output, wrap)
             else if (call.status == ToolStatus.IN_PROGRESS) {
                 Text(stringResource(R.string.output_pending), style = Teskatl.type.body, color = c.onSurfaceVariant)

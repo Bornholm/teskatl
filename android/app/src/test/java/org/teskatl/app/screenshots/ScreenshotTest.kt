@@ -297,6 +297,24 @@ class ScreenshotTest {
         output = (1..60).joinToString("\n") { "ok   github.com/exemple/xolo/internal/paquet$it   0.0${it}s   coverage: 8$it.0% of statements" } + "\nexit status 1",
     )
 
+    private val edit = refusedPath.copy(
+        name = "edit", status = org.teskatl.app.model.ToolStatus.SUCCEEDED, output = "Successfully replaced 2 block(s) in page.templ.",
+        arguments = listOf(
+            "path" to "/home/dev/workspace/xolo/plugins/script-processor/page.templ",
+            "edits" to """[{"oldText":"\t\t\t\t@Field(FieldProps{\n\t\t\t\t\tName: \"timeout\",\n\t\t\t\t\tValue: pd.Config.TimeoutMs,\n\t\t\t\t})","newText":"\t\t\t\t@Field(FieldProps{\n\t\t\t\t\tName: \"timeout\",\n\t\t\t\t\tValue: zeroAsEmpty(pd.Config.TimeoutMs),\n\t\t\t\t\tPlaceholder: \"500\",\n\t\t\t\t})"},{"oldText":"import \"strconv\"\n","newText":""}]""",
+        ),
+    )
+
+    @Test
+    fun toolDetailEdit() {
+        detail("tool_detail_edit", edit)
+        rule.onNodeWithText("oldText", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Bloc 1/2").assertExists()
+    }
+
+    @Test
+    fun toolDetailEditWholeLines() = detail("tool_detail_edit_whole_lines", edit, wrap = false)
+
     @Test
     fun toolDetailWrapped() = detail("tool_detail_wrapped", longOutput)
 

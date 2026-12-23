@@ -37,9 +37,7 @@ import org.teskatl.app.model.Capability
 import org.teskatl.app.model.Session
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.ui.BtnKind
-import org.teskatl.app.ui.ArgumentsCard
 import org.teskatl.app.ui.Destination
-import org.teskatl.app.ui.DetailSection
 import org.teskatl.app.ui.KeyValue
 import org.teskatl.app.ui.KeyValueText
 import org.teskatl.app.ui.LineWrap
@@ -52,7 +50,7 @@ import org.teskatl.app.ui.agentDisplay
 import org.teskatl.app.ui.conversation.TimelineViewModel
 import org.teskatl.app.ui.conversation.approvalLook
 import org.teskatl.app.ui.conversation.approvalOrigin
-import org.teskatl.app.ui.conversation.formatArguments
+import org.teskatl.app.ui.conversation.ArgumentsSection
 import org.teskatl.app.ui.countdown
 import org.teskatl.app.ui.failureText
 import org.teskatl.app.ui.hhmm
@@ -141,11 +139,7 @@ fun ApprovalDetailScreen(
                     }
                 }
             }
-            val args = r.arguments.ifEmpty { listOf("command" to r.summary) }
-            Column {
-                DetailSection(stringResource(R.string.section_arguments), formatArguments(args), wrap, args.map { it.second })
-                ArgumentsCard(args, wrap.on)
-            }
+            ArgumentsSection(r.arguments.ifEmpty { listOf("command" to r.summary) }, wrap)
             if (r.state == ApprovalState.PENDING) {
                 Text(
                     stringResource(if (session.can(Capability.LOCAL_UI)) R.string.approval_note_local else R.string.approval_note),
