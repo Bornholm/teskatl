@@ -162,16 +162,16 @@ export class PromptHandler {
 	}
 
 	private resolve(text: string): Resolved {
-		return this.commands ? resolveCommand(text, this.commands.list()) : { kind: "text" };
+		const host = this.commands;
+		return host ? resolveCommand(text, () => host.list()) : { kind: "text" };
 	}
 
 	/**
 	 * Exécute la commande que porte l'instruction, si elle n'en fait pas un
 	 * message de l'agent ; false sinon.
 	 */
-	private runCommand(p: Prompt): boolean {
+	private runCommand(p: Prompt, cmd: Resolved): boolean {
 		const content = p.content ?? [];
-		const cmd = this.resolve(content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n"));
 		if (!this.commands || cmd.kind === "text" || cmd.kind === "expand") return false;
 		if (cmd.kind === "terminal") {
 			this.reject(p.command_id, Codes.terminalOnly, `/${cmd.name} n'est disponible que dans le terminal de Pi`);
@@ -203,7 +203,16 @@ export class PromptHandler {
 	 */
 	handle(p: Prompt): void {
 		if (!p || typeof p.command_id !== "string" || p.command_id === "") return;
-		if (this.runCommand(p)) return;
+		let cmd: Resolved;
+		try {
+			cmd = this.resolve((p.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n"));
+		} catch (err) {
+			// Sans la liste, une commande passerait pour du texte.
+			this.log?.(`commandes illisibles : ${String(err)}`);
+			this.reject(p.command_id, Codes.agentRejected, "les commandes de Pi sont illisibles");
+			return;
+		}
+		if (this.runCommand(p, cmd)) return;
 		if ((p.content ?? []).some((c) => c.type === "file")) {
 			void this.handleWithFiles(p);
 			return;
@@ -213,7 +222,7 @@ export class PromptHandler {
 			this.reject(p.command_id, Codes.badRequest, "instruction vide");
 			return;
 		}
-		this.inject(p, prepared);
+		this.inject(p, prepared, cmd);
 	}
 
 	private reject(commandId: string, code: string, message: string): void {
@@ -295,7 +304,7 @@ export class PromptHandler {
 					}
 				}
 			};
-			if (!this.inject(p, { content, text, shown }, { announce, discard })) {
+			if (!this.inject(p, { content, text, shown }, this.resolve(text), { announce, discard })) {
 				await discard();
 				return;
 			}
@@ -307,9 +316,8 @@ export class PromptHandler {
 	}
 
 	/** Transmet l'instruction à l'agent ; false si l'agent l'a refusée (déjà rejetée). */
-	private inject(p: Prompt, prepared: { content: PiUserContent; text: string; shown?: Content[] }, attached?: Attached): boolean {
+	private inject(p: Prompt, prepared: { content: PiUserContent; text: string; shown?: Content[] }, cmd: Resolved, attached?: Attached): boolean {
 		const reject = (code: string, message: string) => this.reject(p.command_id, code, message);
-		const cmd = this.resolve(prepared.text);
 		let { content, text } = prepared;
 		let expanded: Expanded | undefined;
 		if (cmd.kind === "expand") {
