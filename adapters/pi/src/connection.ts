@@ -11,6 +11,10 @@
 // le démon dit le dernier numéro qu'il a journalisé (Welcome.received) ;
 // l'adaptateur renvoie la suite, et signale par un history_gap ce que la
 // réserve n'a plus.
+//
+// Débit. Un historique peut peser des dizaines de Mo : il part au rythme où
+// le démon le lit, jamais d'un bloc. Tant que le socket retient maxBuffered
+// octets, la suite reste dans la réserve.
 
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
@@ -56,7 +60,7 @@ export interface LinkOptions {
 	spawnInterval?: number;
 	/** Attente maximale de la réponse à l'annonce, en ms. */
 	helloTimeout?: number;
-	/** Au-delà, le démon ne lit plus : la connexion est coupée. */
+	/** Octets en attente dans le socket au-delà desquels l'envoi fait une pause. */
 	maxBuffered?: number;
 	createConnection?: (path: string) => Socket;
 	spawn?: (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
@@ -136,6 +140,10 @@ export class DaemonLink {
 	private reserve: Numbered[] = [];
 	private reserveBytes = 0;
 	private seq = 0;
+	/** Dernier numéro écrit sur la connexion en cours, ou déjà reçu du démon. */
+	private sent = 0;
+	/** Heure de l'accueil sur la connexion en cours. */
+	private readyAt = 0;
 	/**
 	 * Messages non numérotés en attente de connexion, dans l'ordre. Un
 	 * accusé est rangé sous l'identifiant de sa commande : seul le dernier
@@ -163,7 +171,7 @@ export class DaemonLink {
 			maxBackoff: 5000,
 			spawnInterval: 30_000,
 			helloTimeout: 5000,
-			maxBuffered: 8 << 20,
+			maxBuffered: 1 << 20,
 			createConnection: (path) => nodeCreateConnection(path),
 			spawn: nodeSpawn,
 			...opts,
@@ -218,11 +226,14 @@ export class DaemonLink {
 		flush();
 	}
 
-	/** Envoie un message non numéroté (accusé), ou le garde pour la reconnexion. */
+	/**
+	 * Envoie un message non numéroté (accusé), ou le garde : jusqu'à la
+	 * reconnexion, ou derrière les messages numérotés qui attendent encore.
+	 */
 	send(msg: Outgoing): void {
 		try {
 			if (this.stopped) return;
-			if (this.state === "ready" && this.socket) {
+			if (this.state === "ready" && this.sent === this.seq && this.pending.size === 0 && !this.congested()) {
 				this.write(JSON.stringify(msg));
 				return;
 			}
@@ -237,6 +248,7 @@ export class DaemonLink {
 				const what = dropped.type === "command_ack" ? `accusé de la commande ${dropped.command_id}` : `message ${dropped.type}`;
 				this.debug(`${what} abandonné : plus de ${MAX_PENDING} messages en attente du démon`);
 			}
+			this.pump();
 		} catch (err) {
 			this.debug(`envoi impossible : ${String(err)}`);
 		}
@@ -259,7 +271,7 @@ export class DaemonLink {
 			while (this.reserve.length > 1 && (this.reserve.length > this.opts.maxQueue || this.reserveBytes > this.opts.maxQueueBytes)) {
 				this.reserveBytes -= (this.reserve.shift() as Numbered).bytes;
 			}
-			if (this.state === "ready" && this.socket) this.write(line);
+			this.pump();
 		} catch (err) {
 			this.debug(`envoi impossible : ${String(err)}`);
 		}
@@ -275,6 +287,8 @@ export class DaemonLink {
 		this.clearTimers();
 		const socket = this.socket;
 		const ready = this.state === "ready";
+		// Ce qui attend encore part avant l'adieu, dans la limite de timeoutMs.
+		if (ready) this.pump(true);
 		this.state = "closed";
 		this.reserve = [];
 		this.reserveBytes = 0;
@@ -309,13 +323,43 @@ export class DaemonLink {
 	private write(line: string): void {
 		const socket = this.socket;
 		if (!socket || socket.destroyed) return;
-		if (socket.writableLength > this.opts.maxBuffered) {
-			// Le démon ne lit plus : on coupe, la reconnexion renverra la suite.
-			this.debug("démon trop lent, connexion coupée");
-			socket.destroy();
-			return;
-		}
 		socket.write(line + "\n");
+	}
+
+	/** Le socket retient déjà assez d'octets que le démon n'a pas lus. */
+	private congested(): boolean {
+		return this.socket !== undefined && this.socket.writableLength >= this.opts.maxBuffered;
+	}
+
+	/**
+	 * Écrit ce qui attend, dans l'ordre : les messages numérotés, puis les
+	 * accusés. S'arrête quand le socket est plein ; l'événement "drain"
+	 * reprend. Avec all, écrit tout.
+	 */
+	private pump(all = false): void {
+		if (this.state !== "ready" || !this.socket || this.socket.destroyed) return;
+		while (this.sent < this.seq) {
+			if (!all && this.congested()) return;
+			// La réserve est contiguë et finit à seq.
+			const oldest = this.seq - this.reserve.length + 1;
+			if (oldest > this.sent + 1) {
+				// La réserve n'a plus la suite. La lacune prend le dernier numéro
+				// perdu : renvoyée après une nouvelle coupure, elle n'est
+				// journalisée qu'une fois.
+				const missing = oldest - 1 - this.sent;
+				this.debug(`${missing} messages perdus avant leur envoi`);
+				this.write(JSON.stringify({ type: "event", seq: oldest - 1, event: { kind: "history_gap", missing } }));
+				this.sent = oldest - 1;
+				continue;
+			}
+			this.write(this.reserve[this.sent + 1 - oldest].line);
+			this.sent++;
+		}
+		for (const [key, msg] of this.pending) {
+			if (!all && this.congested()) return;
+			this.pending.delete(key);
+			this.write(JSON.stringify(msg));
+		}
 	}
 
 	private connect(): void {
@@ -361,6 +405,9 @@ export class DaemonLink {
 			}, this.opts.helloTimeout);
 			this.helloTimer.unref?.();
 		});
+		socket.on("drain", () => {
+			if (this.socket === socket) this.pump();
+		});
 		socket.on("data", (chunk: string) => this.onData(socket, chunk));
 		socket.on("error", (err: NodeJS.ErrnoException) => {
 			if (this.socket !== socket) return;
@@ -376,11 +423,11 @@ export class DaemonLink {
 			if (this.helloTimer) clearTimeout(this.helloTimer);
 			if (this.stopped || this.state === "closed") return;
 			const wasConnecting = this.state === "connecting";
+			// Une connexion perdue aussitôt établie n'abrège pas le délai : si la
+			// cause demeure, les réessais s'espacent.
+			if (this.state === "ready" && Date.now() - this.readyAt >= this.opts.maxBackoff) this.backoff = this.opts.minBackoff;
 			this.state = "idle";
-			if (!wasConnecting) {
-				this.emitStatus("disconnected");
-				this.backoff = this.opts.minBackoff;
-			}
+			if (!wasConnecting) this.emitStatus("disconnected");
 			this.scheduleRetry();
 		});
 	}
@@ -501,9 +548,9 @@ export class DaemonLink {
 				const w = msg as Extract<Incoming, { type: "welcome" }>;
 				if (this.helloTimer) clearTimeout(this.helloTimer);
 				this.state = "ready";
+				this.readyAt = Date.now();
 				this.sessionId = w.session_id;
 				this.version = w.version;
-				this.backoff = this.opts.minBackoff;
 				this.emitStatus("connected", w.resumed ? "resumed" : undefined);
 				this.flush(typeof w.received === "number" ? w.received : 0);
 				return;
@@ -559,26 +606,16 @@ export class DaemonLink {
 	}
 
 	/**
-	 * Après l'accueil : oublie ce que le démon a journalisé, signale ce que
-	 * la réserve n'a plus, renvoie le reste dans l'ordre, puis les accusés.
+	 * Après l'accueil : oublie ce que le démon a journalisé, puis renvoie le
+	 * reste.
 	 */
 	private flush(received: number): void {
 		if (received > this.seq) received = this.seq;
 		while (this.reserve.length > 0 && this.reserve[0].seq <= received) {
 			this.reserveBytes -= (this.reserve.shift() as Numbered).bytes;
 		}
-		const oldest = this.reserve.length > 0 ? this.reserve[0].seq : this.seq + 1;
-		if (oldest > received + 1) {
-			// La lacune prend le dernier numéro perdu : renvoyée après une
-			// nouvelle coupure, elle n'est journalisée qu'une fois.
-			const missing = oldest - 1 - received;
-			this.debug(`${missing} messages perdus pendant la coupure`);
-			this.write(JSON.stringify({ type: "event", seq: oldest - 1, event: { kind: "history_gap", missing } }));
-		}
-		for (const n of this.reserve) this.write(n.line);
-		const pending = [...this.pending.values()];
-		this.pending.clear();
-		for (const msg of pending) this.write(JSON.stringify(msg));
+		this.sent = received;
+		this.pump();
 	}
 
 	private clearTimers(): void {

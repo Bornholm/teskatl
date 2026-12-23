@@ -270,6 +270,69 @@ describe("DaemonLink", () => {
 		await d.close();
 	});
 
+	it("envoie un gros historique au rythme du démon, sans couper", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		await d.listen();
+		const statuses: string[] = [];
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {}, onStatus: (s) => statuses.push(s) });
+		// 20 Mo : bien plus que le socket ne retient.
+		const text = "x".repeat(200_000);
+		link.history(Array.from({ length: 100 }, (_, i) => ({ kind: "message_ended", key: `k${i}`, content: [{ type: "text" as const, text }] })));
+		link.start();
+		await d.waitFor((l) => l.length >= 2);
+		// Pendant l'envoi : l'ordre est gardé, et l'accusé suit.
+		link.event({ kind: "turn_started" });
+		link.send({ type: "command_ack", command_id: "c1", status: "accepted" });
+		await d.waitFor((l) => l.some((x) => x.type === "command_ack"), 10_000);
+		assert.equal(d.sockets.length, 1, "connexion coupée");
+		assert.ok(!statuses.includes("disconnected"));
+		const hist = d.lines.filter((l) => l.type === "history") as { events: { key: string }[] }[];
+		assert.deepEqual(hist.flatMap((h) => h.events.map((e) => e.key)), Array.from({ length: 100 }, (_, i) => `k${i}`));
+		assert.deepEqual(types(d.lines).slice(-2), ["event:turn_started", "command_ack"]);
+		const seqs = d.lines.filter((l) => l.seq !== undefined).map((l) => l.seq);
+		assert.deepEqual(seqs, seqs.map((_, i) => i + 1));
+		await link.close();
+		await d.close();
+	});
+
+	it("ne garde pas plus que la réserve quand le démon ne lit plus, et signale la perte", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		await d.listen();
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {}, maxQueue: 10, maxBuffered: 100_000 });
+		link.start();
+		await d.waitFor((l) => l.length >= 1);
+		for (let i = 0; i < 100 && !link.connected; i++) await new Promise((r) => setTimeout(r, 5));
+		d.sockets[0].pause();
+		const pad = "x".repeat(50_000);
+		for (let i = 0; i < 100; i++) link.event({ kind: "message_delta", text: pad });
+		link.event({ kind: "turn_ended" });
+		d.sockets[0].resume();
+		await d.waitFor((l) => types(l).includes("event:turn_ended"));
+		const events = d.lines.filter((l) => l.type === "event") as { seq: number; event: { kind: string; missing?: number } }[];
+		const gaps = events.filter((e) => e.event.kind === "history_gap");
+		assert.equal(gaps.length, 1);
+		// Reçus et perdus font le compte.
+		assert.equal(events.length - 1 + (gaps[0].event.missing as number), 101);
+		assert.equal(events.at(-1)?.seq, 101);
+		await link.close();
+		await d.close();
+	});
+
+	it("espace les réessais quand la connexion se perd aussitôt établie", async () => {
+		const path = socketPath();
+		const d = new FakeDaemon(path);
+		await d.listen();
+		d.server.on("connection", (s) => setTimeout(() => s.destroy(), 15));
+		const link = new DaemonLink({ socketPath: path, daemonCommand: null, hello, onPrompt: () => {}, minBackoff: 20, maxBackoff: 2000 });
+		link.start();
+		await new Promise((r) => setTimeout(r, 700));
+		assert.ok(d.sockets.length >= 3 && d.sockets.length <= 7, `${d.sockets.length} connexions`);
+		await link.close();
+		await d.close();
+	});
+
 	it("borne les messages d'historique en octets encodés, pas en caractères", async () => {
 		const path = socketPath();
 		const d = new FakeDaemon(path);
