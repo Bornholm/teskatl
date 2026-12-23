@@ -180,9 +180,10 @@ func (n *Node) clientStatus(id string, version int) *proto.Status {
 	st := &proto.Status{ID: id, Version: n.opts.Version, ProtocolVersion: version, Sessions: sessions, ActiveSessions: active, Adapters: adapters}
 	if n.tr != nil {
 		_, rendezvous := n.currentRelays()
+		relays := n.deviceRelays()
 		st.Reach = &proto.MachineReach{
-			Addrs:      n.sharedAddrs(),
-			Relays:     n.deviceRelays(),
+			Addrs:      n.sharedAddrs(relays),
+			Relays:     relays,
 			Rendezvous: phoneAddrs(rendezvous, n.opts.ShareLocalAddrs),
 		}
 	}

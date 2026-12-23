@@ -210,10 +210,11 @@ func (n *Node) StartPairing(ttl time.Duration, attempts int) (local.Pairing, err
 		return nil, errorf(proto.CodeRemoteUnavailable, "service d'appairage indisponible")
 	}
 	_, rendezvous := n.currentRelays()
+	relays := n.deviceRelays()
 	desc := pairing.Descriptor{
 		PeerID: string(n.tr.LocalPeer()), Name: n.opts.Name,
-		Addrs:      n.sharedAddrs(),
-		Relays:     n.deviceRelays(),
+		Addrs:      n.sharedAddrs(relays),
+		Relays:     relays,
 		Rendezvous: phoneAddrs(rendezvous, n.opts.ShareLocalAddrs),
 	}
 	payload, err := pairing.MarshalDescriptor(desc)
@@ -330,7 +331,7 @@ func (p *procedure) run() {
 func (p *procedure) Offer() proto.PairOffer {
 	code := p.offer.Code.String()
 	return proto.PairOffer{
-		Code: code, Invite: pairing.Invite{Machine: p.desc, Code: code}.String(),
+		Code: code, Invite: compactInvite(p.desc, code).String(),
 		Expires: p.offer.Expires, Attempts: p.offer.Attempts,
 		Machine: p.desc.Name, PeerID: p.desc.PeerID,
 	}

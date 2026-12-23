@@ -224,7 +224,7 @@ func (n *Node) Close() error {
 	return n.tr.Close()
 }
 
-// maxSharedAddrs borne les adresses remises à un appareil (QR code).
+// maxSharedAddrs borne les adresses remises à un appareil.
 const maxSharedAddrs = 6
 
 // sharedAddrs rend les adresses à remettre à un appareil, par ordre de
@@ -233,11 +233,15 @@ const maxSharedAddrs = 6
 // publiques, autres adresses privées ; la boucle locale seulement à
 // défaut d'autre chose.
 //
-// Le suffixe /p2p/<identité> est retiré : l'identité voyage à part, et le
-// QR code reste petit.
-func (n *Node) sharedAddrs() []string {
+// Les circuits par relays, les relais remis avec ces adresses, sont omis :
+// l'appareil les refait lui-même, et un relais à plusieurs adresses
+// prendrait sinon toutes les places des adresses directes.
+//
+// Le suffixe /p2p/<identité> est retiré : l'identité voyage à part.
+func (n *Node) sharedAddrs(relays []string) []string {
 	suffix := "/p2p/" + string(n.tr.LocalPeer())
-	out := rankAddrs(machineAddrs(n.lastingAddrs(n.tr.Addrs()), n.opts.ShareLocalAddrs), outboundIPs(), maxSharedAddrs)
+	addrs := withoutCircuits(n.lastingAddrs(n.tr.Addrs()), peerSet(relays))
+	out := rankAddrs(machineAddrs(addrs, n.opts.ShareLocalAddrs), outboundIPs(), maxSharedAddrs)
 	for i, a := range out {
 		out[i] = strings.TrimSuffix(a, suffix)
 	}

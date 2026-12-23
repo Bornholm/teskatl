@@ -34,7 +34,7 @@ From another network, the machine needs a Circuit v2 relay and a rendezvous serv
 - The relay lets the phone reach the machine when no direct path exists. The daemon reserves a circuit on it and advertises the relayed address.
 - The rendezvous server lets a phone find the machine by its pairing code alone, and find it again after its address changes.
 
-The pairing QR code carries the machine's addresses, relays and rendezvous servers. The phone keeps them, and the machine sends its current ones on every connection, so a relay added later reaches the phone at its next connection.
+During pairing, the machine gives the phone its addresses, relays and rendezvous servers. The phone keeps them, and the machine sends its current ones on every connection, so a relay added later reaches the phone at its next connection.
 
 The daemon never hands a phone an address the phone cannot reach: loopback (unless the daemon listens nowhere else), link-local addresses, and virtual bridges such as Docker or libvirt. A relay configured at such an address is still used by the daemon, but it is left out of the QR code and `teskatl doctor` flags it. `teskatl init` prints a warning too.
 

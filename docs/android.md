@@ -129,7 +129,7 @@ In these cases, pending approval requests and events show up the next time the a
 
 ## Reaching a machine outside the local network
 
-Pairing by QR code is enough. The QR code carries the machine's addresses, relays and rendezvous servers, which the core keeps to find the machine later. Pairing by code alone looks for the machine over mDNS and through the relays set in the app (Settings, Network, "Relays"). On every connection the machine sends its current relays and rendezvous servers, which replace the ones the phone knew for it.
+Pairing by QR code is enough. The QR code carries enough addresses to reach the machine once. The machine then sends its addresses, relays and rendezvous servers, which the core keeps to find it later. Pairing by code alone looks for the machine over mDNS and through the relays set in the app (Settings, Network, "Relays"). On every connection the machine sends its current relays and rendezvous servers, which replace the ones the phone knew for it.
 
 The "Relays" screen takes the address of a [relay site](relay.md#site-address), such as `https://relay.example.org`. The core reads the site before the app stores the address, and the screen shows the relay addresses it gave or why it failed. An address that fails can still be added, for example offline, unless it is malformed. A multiaddr also works. An address added there serves as relay and rendezvous server. Older settings that used one server for one role keep it. A change applies at once, without closing open connections.
 

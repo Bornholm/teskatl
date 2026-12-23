@@ -12,7 +12,7 @@ import (
 
 // Descriptor décrit une machine à un appareil : ce qu'il lui faut pour la
 // retrouver ensuite. La machine le remet chiffré à la fin de l'appairage ;
-// le QR code en porte aussi une copie, en clair.
+// le QR code en porte aussi un extrait, en clair.
 type Descriptor struct {
 	PeerID string `cbor:"1,keyasint"`
 	// Name est le nom proposé de la machine.
@@ -32,8 +32,8 @@ type DeviceInfo struct {
 	Name string `cbor:"1,keyasint,omitempty"`
 }
 
-// Invite est le contenu du QR code : la description de la machine et le
-// code de la procédure.
+// Invite est le contenu du QR code : de quoi joindre la machine une fois et
+// le code de la procédure.
 type Invite struct {
 	Machine Descriptor `cbor:"1,keyasint"`
 	Code    string     `cbor:"2,keyasint"`

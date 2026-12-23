@@ -123,7 +123,7 @@ func TestReachLearnedAndReused(t *testing.T) {
 	defer conn.Close()
 	t.Logf("retrouvée en %s, chemin %s", time.Since(start).Round(time.Millisecond), conn.Path())
 
-	// Le QR code d'un nouvel appairage porte relais et rendez-vous.
+	// Le QR code d'un nouvel appairage porte le relais.
 	p, err := f.node.StartPairing(time.Minute, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestReachLearnedAndReused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(inv.Machine.Relays, hubAddr) || !slices.Equal(inv.Machine.Rendezvous, hubAddr) {
+	if !slices.Equal(inv.Machine.Relays, hubAddr) {
 		t.Fatalf("QR code : %+v", inv.Machine)
 	}
 }

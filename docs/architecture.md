@@ -88,7 +88,7 @@ The agent, or one of its extensions, can open a dialog in its terminal that Tesk
 
 ## Pairing
 
-`teskatl pair` draws a short code and shows it with a QR code. The QR code also carries the machine's peer ID, name, addresses, relays and rendezvous servers. The phone finds the machine through the QR code, mDNS or the rendezvous server, then runs a password-authenticated key exchange (CPace) combined with ML-KEM. The machine counts attempts, and a wrong code does not consume the offer. The phone sends its device name, and the machine adds the phone's peer ID to its authorized devices.
+`teskatl pair` draws a short code and shows it with a QR code. The QR code also carries the machine's peer ID and a few addresses, direct and through its relays, chosen to keep it under 80 columns. The machine sends its full description, encrypted, once the exchange succeeds. The phone finds the machine through the QR code, mDNS or the rendezvous server, then runs a password-authenticated key exchange (CPace) combined with ML-KEM. The machine counts attempts, and a wrong code does not consume the offer. The phone sends its device name, and the machine adds the phone's peer ID to its authorized devices.
 
 ## Origin of the network code
 

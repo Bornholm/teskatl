@@ -117,6 +117,14 @@ func hasCircuit(addrs []string, id string) bool {
 	return slices.ContainsFunc(addrs, func(a string) bool { return strings.Contains(a, "/p2p/"+id+"/p2p-circuit") })
 }
 
+// withoutCircuits ôte de addrs les circuits par les relais d'identité peers.
+func withoutCircuits(addrs []string, peers map[string]bool) []string {
+	return slices.DeleteFunc(slices.Clone(addrs), func(a string) bool {
+		before, _, circuit := strings.Cut(a, "/p2p-circuit")
+		return circuit && peers[before[strings.LastIndexByte(before, '/')+1:]]
+	})
+}
+
 // firstPeers garde les adresses des max premiers pairs.
 func firstPeers(addrs []string, max int) []string {
 	var out []string
@@ -181,10 +189,7 @@ func (n *Node) lastingAddrs(addrs []string) []string {
 	if len(retired) == 0 {
 		return addrs
 	}
-	return slices.DeleteFunc(slices.Clone(addrs), func(a string) bool {
-		before, _, circuit := strings.Cut(a, "/p2p-circuit")
-		return circuit && retired[before[strings.LastIndexByte(before, '/')+1:]]
-	})
+	return withoutCircuits(addrs, retired)
 }
 
 func peerSet(addrs []string) map[string]bool {
