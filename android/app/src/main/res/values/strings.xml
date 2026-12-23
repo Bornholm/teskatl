@@ -608,6 +608,8 @@
     </plurals>
     <string name="failure_unknown_model">L\'agent ne connaît pas ce modèle.</string>
     <string name="failure_model_unavailable">L\'agent n\'a pas d\'accès à ce modèle. Connectez-le à ce fournisseur sur la machine.</string>
+    <string name="failure_terminal_only">Cette commande n\'est disponible que dans le terminal.</string>
+    <string name="failure_agent_busy">L\'agent travaille : relancez cette commande quand il aura fini.</string>
     <string name="failure_unknown_level">Le modèle n\'accepte pas ce niveau de reasoning.</string>
     <string name="model_no_images">Une image est jointe, et %1$s ne lit pas les images.</string>
     <string name="cd_model">Modèle : %1$s</string>

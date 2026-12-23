@@ -357,6 +357,8 @@ export const Codes = {
 	notConfirmed: "not_confirmed",
 	unsupportedVersion: "unsupported_version",
 	turnEnded: "turn_ended",
+	terminalOnly: "terminal_only",
+	agentBusy: "agent_busy",
 	questionClosed: "question_closed",
 	unknownModel: "unknown_model",
 	modelUnavailable: "model_unavailable",

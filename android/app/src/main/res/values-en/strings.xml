@@ -599,6 +599,8 @@
     </plurals>
     <string name="failure_unknown_model">The agent does not know this model.</string>
     <string name="failure_model_unavailable">The agent has no access to this model. Sign in to its provider on the machine.</string>
+    <string name="failure_terminal_only">This command is only available in the terminal.</string>
+    <string name="failure_agent_busy">The agent is working. Run this command again once it is done.</string>
     <string name="failure_unknown_level">The model does not accept this reasoning level.</string>
     <string name="model_no_images">An image is attached, and %1$s does not read images.</string>
     <string name="cd_model">Model: %1$s</string>

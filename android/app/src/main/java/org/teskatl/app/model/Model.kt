@@ -471,6 +471,10 @@ enum class FailureCode(val wire: String) {
     MODEL_UNAVAILABLE("model_unavailable"),
     UNKNOWN_LEVEL("unknown_level"),
     QUESTION_CLOSED("question_closed"),
+    // Commande « / » que l'agent n'exécute que dans son terminal.
+    TERMINAL_ONLY("terminal_only"),
+    // Commande « / » impossible pendant un tour.
+    AGENT_BUSY("agent_busy"),
     // La purge du journal de la machine a rattrapé une relecture.
     CURSOR_EXPIRED("cursor_expired"),
     // La machine a déjà un appairage en cours avec un autre appareil.

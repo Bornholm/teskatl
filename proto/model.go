@@ -638,6 +638,12 @@ const (
 	// CodeUnknownLevel : le modèle courant n'accepte pas ce niveau de
 	// raisonnement.
 	CodeUnknownLevel = "unknown_level"
+	// CodeTerminalOnly : cette commande de l'agent ne s'exécute que tapée dans
+	// son terminal ; elle n'a pas été transmise.
+	CodeTerminalOnly = "terminal_only"
+	// CodeAgentBusy : l'agent ne peut pas exécuter cette commande pendant un
+	// tour ou un compactage ; réessayer quand il a fini.
+	CodeAgentBusy = "agent_busy"
 	// CodeTurnEnded : le tour visé par une interruption est terminé ; rien
 	// n'a été interrompu (ERR-06).
 	CodeTurnEnded = "turn_ended"
