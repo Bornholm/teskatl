@@ -29,10 +29,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.teskatl.app.R
+import org.teskatl.app.conversation.DETAIL_REASON_MAX
 import org.teskatl.app.conversation.Timeline
 import org.teskatl.app.conversation.TimelineItem
 import org.teskatl.app.conversation.failureReason
-import org.teskatl.app.conversation.isWholeReason
+import org.teskatl.app.conversation.isWholeDetailReason
 import org.teskatl.app.data.TeskatlRepository
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
@@ -81,8 +82,8 @@ fun ToolDetailScreen(call: ToolCall, approval: ApprovalRequest?, machine: String
     val c = Teskatl.colors
     // Raison d'un échec, en tête. Une sortie courte est la raison entière :
     // elle n'est pas répétée plus bas.
-    val reason = failureReason(call)
-    val output = call.output?.takeIf { reason == null || !isWholeReason(it) }
+    val reason = failureReason(call, DETAIL_REASON_MAX)
+    val output = call.output?.takeIf { reason == null || !isWholeDetailReason(it) }
     Column(Modifier.fillMaxSize()) {
         TopBar(stringResource(R.string.tool_detail_title), TkIcons.Back, stringResource(R.string.back_to_conversation), onBack, subtitle = {
             Destination(machine, session)

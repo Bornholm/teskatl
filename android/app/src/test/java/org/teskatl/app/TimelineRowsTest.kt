@@ -203,6 +203,9 @@ class TimelineRowsTest {
         assertNull(failureReason(call(ToolStatus.FAILED, "ok pkg\n".repeat(100)).copy(truncated = true)))
         assertNull(failureReason(call(ToolStatus.FAILED, "ok pkg\n".repeat(100)).copy(totalLines = 400)))
         assertNull(failureReason(call(ToolStatus.FAILED, " ")))
+        // Coupée entre deux mots, et la coupure se voit.
+        val long = failureReason(call(ToolStatus.FAILED, "motif ".repeat(60)))!!
+        assertTrue(long, long.length <= 240 && long.endsWith("motif…"))
         assertNull(failureReason(call(ToolStatus.SUCCEEDED, "ok")))
     }
 

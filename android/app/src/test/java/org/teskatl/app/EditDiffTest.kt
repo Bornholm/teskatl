@@ -32,21 +32,28 @@ class EditDiffTest {
         assertEquals(listOf(" a", "-"), textDiff("a\n\n", "a\n").show())
     }
 
+    private fun assertRebuilt(old: String, new: String) {
+        // Sauts de ligne finaux des deux côtés : ils ne font pas de ligne.
+        val end = if (old.endsWith("\n") && new.endsWith("\n")) "\n" else ""
+        val d = textDiff(old, new).lines
+        assertEquals(old, d.filter { it.kind != DiffKind.ADDED }.joinToString("\n") { it.text } + end)
+        assertEquals(new, d.filter { it.kind != DiffKind.REMOVED }.joinToString("\n") { it.text } + end)
+    }
+
     // Quel que soit le chemin suivi, le diff rend les deux textes.
     @Test
     fun bothTextsCanBeRebuilt() {
         val r = java.util.Random(7)
         repeat(300) {
-            fun text() = List(1 + r.nextInt(12)) { "abc"[r.nextInt(3)].toString() }.joinToString("\n")
-            val old = text()
-            val new = text()
-            val d = textDiff(old, new).lines
-            assertEquals(old, d.filter { it.kind != DiffKind.ADDED }.joinToString("\n") { it.text })
-            assertEquals(new, d.filter { it.kind != DiffKind.REMOVED }.joinToString("\n") { it.text })
+            fun text() = List(1 + r.nextInt(12)) { "abc"[r.nextInt(3)].toString() }.joinToString("\n") + if (r.nextBoolean()) "\n" else ""
+            assertRebuilt(text(), text())
         }
+        // Trop grand pour une comparaison fine.
         val old = List(1500) { "x$it" }.joinToString("\n")
         val new = List(1500) { "y$it" }.joinToString("\n")
         assertEquals(3000, textDiff(old, new).lines.size)
+        assertRebuilt("debut\n$old\nfin", "debut\n$new\nfin")
+        assertRebuilt(old, "x")
     }
 
     @Test

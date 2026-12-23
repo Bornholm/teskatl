@@ -42,7 +42,7 @@ private fun textEdit(e: JsonElement): Diff? {
 private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 // Au-delà, le milieu est donné entier : retiré, puis ajouté.
-private const val MAX_CELLS = 1_000_000
+private const val MAX_CELLS = 250_000
 
 // Diff par lignes de deux textes. La place du texte dans le fichier est
 // inconnue : pas de numéros de ligne.
@@ -62,21 +62,22 @@ fun textDiff(old: String, new: String): Diff {
     for (i in 0 until start) add(DiffKind.CONTEXT, a[i])
     val x = a.subList(start, a.size - end)
     val y = b.subList(start, b.size - end)
-    if (x.size.toLong() * y.size > MAX_CELLS) {
+    if ((x.size + 1L) * (y.size + 1L) > MAX_CELLS) {
         x.forEach { add(DiffKind.REMOVED, it) }
         y.forEach { add(DiffKind.ADDED, it) }
     } else {
         // Plus longue suite commune des fins de x et de y.
-        val lcs = Array(x.size + 1) { IntArray(y.size + 1) }
+        val w = y.size + 1
+        val lcs = IntArray((x.size + 1) * w)
         for (i in x.indices.reversed()) for (j in y.indices.reversed()) {
-            lcs[i][j] = if (x[i] == y[j]) lcs[i + 1][j + 1] + 1 else maxOf(lcs[i + 1][j], lcs[i][j + 1])
+            lcs[i * w + j] = if (x[i] == y[j]) lcs[(i + 1) * w + j + 1] + 1 else maxOf(lcs[(i + 1) * w + j], lcs[i * w + j + 1])
         }
         var i = 0
         var j = 0
         while (i < x.size || j < y.size) {
             when {
                 i < x.size && j < y.size && x[i] == y[j] -> { add(DiffKind.CONTEXT, x[i]); i++; j++ }
-                i < x.size && (j == y.size || lcs[i + 1][j] >= lcs[i][j + 1]) -> add(DiffKind.REMOVED, x[i++])
+                i < x.size && (j == y.size || lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) -> add(DiffKind.REMOVED, x[i++])
                 else -> add(DiffKind.ADDED, y[j++])
             }
         }

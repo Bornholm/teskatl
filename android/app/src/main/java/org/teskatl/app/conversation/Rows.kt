@@ -87,20 +87,36 @@ fun toolNames(calls: List<ToolCall>): String =
 // Longueur d'une sortie qui se lit en entier sous l'appel.
 private const val REASON_MAX = 240
 
+// Longueur d'une raison dans le détail d'un appel.
+const val DETAIL_REASON_MAX = 2000
+
 // Motif d'un appel en échec ou bloqué, lisible sans ouvrir son détail : sa
 // sortie si elle est courte (le motif d'un blocage), sinon la dernière
 // ligne, où une commande dit d'ordinaire ce qui a échoué.
-fun failureReason(call: ToolCall): String? {
+// Au-delà de [max] caractères, elle est coupée entre deux mots.
+fun failureReason(call: ToolCall, max: Int = REASON_MAX): String? {
     if (call.status != ToolStatus.FAILED && call.status != ToolStatus.REFUSED) return null
     val output = call.output?.trim().orEmpty()
     // Sortie tronquée : sa fin manque, sa dernière ligne ne dit rien.
     if (!isWholeReason(output) && (call.truncated || (call.totalLines ?: 0) > output.lines().size)) return null
     val reason = if (isWholeReason(output)) output else output.lineSequence().last { it.isNotBlank() }
-    return BLANKS.replace(reason, " ").trim().take(REASON_MAX).ifEmpty { null }
+    return cut(BLANKS.replace(reason, " ").trim(), max).ifEmpty { null }
+}
+
+private fun cut(s: String, max: Int): String {
+    if (s.length <= max) return s
+    val head = s.take(max - 1)
+    val space = head.lastIndexOf(' ')
+    return (if (space > max / 2) head.take(space) else head).trimEnd() + "…"
 }
 
 // La sortie d'un appel en échec tient-elle lieu de raison, en entier ?
 fun isWholeReason(output: String) = output.trim().length <= REASON_MAX
+
+// De même dans le détail, où une ligne unique plus longue se lit aussi en
+// entier.
+fun isWholeDetailReason(output: String) =
+    isWholeReason(output) || output.trim().let { '\n' !in it && it.length <= DETAIL_REASON_MAX }
 
 // Changement de répertoire en tête d'une commande : « cd <répertoire> && ».
 private val LEADING_CD = Regex("""^\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*(&&|;|\n)\s*""")

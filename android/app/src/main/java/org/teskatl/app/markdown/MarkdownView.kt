@@ -261,7 +261,7 @@ fun DiffCard(diff: Diff, modifier: Modifier = Modifier, wrap: Boolean = false, l
                     }
                     Text(sign(l.kind), style = Teskatl.type.code.copy(fontWeight = FontWeight.Bold), color = fg, modifier = Modifier.width(24.dp).padding(start = 8.dp))
                     Text(
-                        l.text.drop(indent).replace("\t", "    "), style = Teskatl.type.code, color = fg, softWrap = wrap,
+                        shownText(l.text, indent), style = Teskatl.type.code, color = fg, softWrap = wrap,
                         modifier = if (wrap) Modifier.weight(1f) else Modifier,
                     )
                 }
@@ -271,6 +271,9 @@ fun DiffCard(diff: Diff, modifier: Modifier = Modifier, wrap: Boolean = false, l
         if (!wrap) ScrollIndicator(scroll)
     }
 }
+
+// Ligne d'un diff telle qu'affichée.
+fun shownText(text: String, indent: Int) = text.drop(indent).replace("\t", "    ")
 
 private fun sign(k: DiffKind) = when (k) {
     DiffKind.ADDED -> "+"

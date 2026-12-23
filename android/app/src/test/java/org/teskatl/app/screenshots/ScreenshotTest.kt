@@ -312,6 +312,31 @@ class ScreenshotTest {
         rule.onNodeWithText("Bloc 1/2").assertExists()
     }
 
+    // Au-delà de cent lignes, un bouton montre la suite.
+    @Test
+    fun longEditIsPaged() {
+        val new = (1..230).joinToString("\n") { "ligne $it" }
+        capture(rule, "tool_detail_edit_long") {
+            org.teskatl.app.ui.conversation.ToolDetailScreen(edit.copy(arguments = listOf("path" to "a.txt", "oldText" to "", "newText" to new)), null, "Station de travail", "xolo", org.teskatl.app.ui.LineWrap()) {}
+        }
+        rule.onNodeWithText("ligne 100").assertExists()
+        rule.onNodeWithText("ligne 101").assertDoesNotExist()
+        rule.onNodeWithText("Afficher la suite (130 lignes)").performScrollTo().performClick()
+        rule.onNodeWithText("ligne 200").assertExists()
+        rule.onNodeWithText("Afficher la suite (30 lignes)").performScrollTo().performClick()
+        rule.onNodeWithText("ligne 230").assertExists()
+        rule.onNodeWithText("Afficher la suite", substring = true).assertDoesNotExist()
+    }
+
+    // Raison sur une seule longue ligne : entière, et pas répétée.
+    @Test
+    fun longReasonIsWhole() {
+        val reason = "[pi-automode] Action blocked; the tool did not run. Fast classifier failed; auto mode fails closed: Fast classifier response did not stop cleanly (length). Do not claim success, rely on effects from this call, or attempt an equivalent workaround. Report the block to the user before continuing with dependent work. Independent work can continue."
+        detail("tool_detail_long_reason", refusedPath.copy(name = "bash", output = reason))
+        rule.onNodeWithText(reason).assertExists()
+        rule.onNodeWithText("Sortie").assertDoesNotExist()
+    }
+
     @Test
     fun toolDetailEditWholeLines() = detail("tool_detail_edit_whole_lines", edit, wrap = false)
 
