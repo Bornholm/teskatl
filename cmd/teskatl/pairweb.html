@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Appairage Teskatl</title>
+<style nonce="{{.Nonce}}">
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #0b1110; color: #e3ebe8; font: 16px/1.5 system-ui, sans-serif; }
+main { width: 100%; max-width: 460px; text-align: center; }
+h1 { margin: 0 0 4px; font-size: 24px; overflow-wrap: anywhere; }
+p { margin: 0 0 20px; color: #a3b3ae; }
+img { display: block; width: 100%; background: #fff; border-radius: 12px; image-rendering: pixelated; }
+code { font: 600 20px/1.5 ui-monospace, monospace; color: #e3ebe8; overflow-wrap: anywhere; }
+.code { margin: 20px 0 4px; }
+#state { margin: 16px 0 0; font-weight: 600; color: #e3ebe8; }
+.succeeded #state { color: #6fd8c2; font-size: 20px; }
+.failed #state, .expired #state, .cancelled #state { color: #f0b45c; }
+.done #offer { display: none; }
+</style>
+</head>
+<body>
+<main>
+<h1>{{.Machine}}</h1>
+<div id="offer">
+<p>Dans l’application Teskatl, choisissez «&nbsp;Ajouter une machine&nbsp;», puis «&nbsp;Scanner un QR code&nbsp;».</p>
+<img src="qr.png" alt="QR code d’appairage">
+<p class="code">Ou saisissez le code<br><code>{{.Code}}</code></p>
+<p id="left" data-left="{{.Left}}"></p>
+</div>
+<p id="state" role="status">En attente du téléphone…</p>
+</main>
+<script nonce="{{.Nonce}}">
+const root = document.documentElement, state = document.getElementById("state"), left = document.getElementById("left");
+const end = performance.now() + left.dataset.left * 1000;
+const finals = ["succeeded", "failed", "expired", "cancelled"];
+let done = false;
+function finish(name, message) {
+  done = true;
+  root.className = "done " + name;
+  state.textContent = message + " Vous pouvez fermer cette page.";
+}
+function clock() {
+  const s = Math.max(0, Math.round((end - performance.now()) / 1000));
+  left.textContent = "Valable encore " + Math.floor(s / 60) + " min " + String(s % 60).padStart(2, "0") + " s";
+}
+async function poll() {
+  clock();
+  try {
+    const r = await fetch("state");
+    if (!r.ok) throw new Error(r.status);
+    const u = await r.json();
+    if (finals.includes(u.state)) finish(u.state, u.message.replace(/\.?$/, "."));
+    else state.textContent = u.message;
+  } catch {
+    finish("cancelled", "La commande teskatl pair est arrêtée.");
+  }
+  if (!done) setTimeout(poll, 1000);
+}
+poll();
+</script>
+</body>
+</html>

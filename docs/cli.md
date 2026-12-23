@@ -53,6 +53,8 @@ teskatl pair
 
 The command prints a short code and a QR code. They are valid for 5 minutes (`--ttl`) and allow 3 attempts (`--attempts`). A wrong code does not use up the offer, and the same code works again until the attempts run out. The command returns once a phone is paired.
 
+`teskatl pair --web` also opens the QR code as an image in your browser, on a temporary page that shows the state of the pairing and goes away with the command. Whoever sees the QR code can pair a phone, so the page is served on `127.0.0.1` only, at a random address, and to the first browser that opens it. On Linux it also refuses connections from other accounts on the machine. Without a graphical session, the command prints the address instead of opening it.
+
 ## Following a session
 
 `teskatl attach <session>` prints the session's events and sends each line you type as an instruction. `--from <seq>` replays the log after a sequence number, and `--resume` picks up after the last event a previous `attach` printed. `--json` prints raw events and acknowledgements as JSONL.

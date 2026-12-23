@@ -18,9 +18,14 @@ func runPair(args []string) int {
 	ttl := fs.Duration("ttl", 5*time.Minute, "durée de validité du code")
 	attempts := fs.Int("attempts", 3, "nombre d'essais accordés avec ce code")
 	noQR := fs.Bool("no-qr", false, "ne pas afficher le QR code")
+	web := fs.Bool("web", false, "ouvrir aussi le QR code dans le navigateur, sur une page locale temporaire")
 	asJSON := fs.Bool("json", false, "sortie JSONL : l'offre puis chaque étape")
 	if code, stop := parse(fs, args); stop {
 		return code
+	}
+	if *web && *asJSON {
+		fmt.Fprintln(os.Stderr, "teskatl : --web et --json ne vont pas ensemble")
+		return exitUsage
 	}
 	c, err := dial(*socket)
 	if err != nil {
@@ -42,6 +47,14 @@ func runPair(args []string) int {
 	if !ok {
 		return fail(fmt.Errorf("réponse inattendue : %s", m.MessageType()))
 	}
+	var page *pairWeb
+	if *web {
+		if page, err = startPairWeb(*offer); err != nil {
+			fmt.Fprintf(os.Stderr, "Page web impossible : %v\n", err)
+		} else {
+			defer page.Close()
+		}
+	}
 	if *asJSON {
 		jsonLine(os.Stdout, offer)
 	} else {
@@ -55,6 +68,15 @@ func runPair(args []string) int {
 		fmt.Printf("Code : %s\n", offer.Code)
 		fmt.Printf("Valable jusqu'à %s, %d essais.\n", offer.Expires.Local().Format(time.TimeOnly), offer.Attempts)
 		fmt.Printf("Contenu du QR code (pour teskatl remote pair) :\n%s\n\n", offer.Invite)
+		switch {
+		case page != nil:
+			fmt.Printf("QR code en image, sur cette machine et pour un seul navigateur :\n%s\n\n", page.URL)
+			if err := openBrowser(page.URL); err != nil {
+				fmt.Fprintf(os.Stderr, "Navigateur non ouvert (%v) : ouvrez cette adresse vous-même.\n", err)
+			}
+		case !*web && !*noQR:
+			fmt.Println("QR code illisible ? teskatl pair --web l'ouvre dans le navigateur.")
+		}
 		fmt.Println("En attente de l'appareil… (Ctrl-C annule)")
 	}
 	sigs := make(chan os.Signal, 1)
@@ -78,6 +100,9 @@ func runPair(args []string) int {
 				jsonLine(os.Stdout, &u)
 			} else {
 				printPairUpdate(u)
+			}
+			if page != nil {
+				page.Update(u)
 			}
 			switch u.State {
 			case proto.PairSucceeded:
