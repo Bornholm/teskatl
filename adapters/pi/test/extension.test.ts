@@ -226,15 +226,35 @@ describe("extension", () => {
 	it("ne recharge pas Pi pendant un tour, ni quand Pi refuse", async () => {
 		const b = await start();
 		await b.fire("agent_start");
+		ask(b, "r0", "/teskatl-reload");
 		ask(b, "r1", "/reload");
-		await b.until(() => b.of("command_ack").length === 1);
+		await b.until(() => b.of("command_ack").length === 2);
+		assert.equal(b.sent.length, 0);
 		await b.fire("agent_settled", { aborted: false });
 		b.reload = async () => {};
 		ask(b, "r2", "/reload");
-		await b.until(() => b.of("command_ack").length === 2);
-		assert.deepEqual(b.of("command_ack").map((a) => a.code), ["agent_busy", "agent_busy"]);
+		await b.until(() => b.of("command_ack").length === 3);
+		b.reload = async () => {
+			throw new Error("panne");
+		};
+		ask(b, "r3", "/reload");
+		await b.until(() => b.of("command_ack").length === 4);
+		assert.deepEqual(b.of("command_ack").map((a) => a.code), ["agent_busy", "agent_busy", "agent_rejected", "agent_rejected"]);
 		assert.equal(b.of("bye").length, 0);
 		assert.equal(b.events("message_ended").length, 0);
+	});
+
+	it("refuse un rechargement que la fermeture de la session devance", async () => {
+		const b = await start();
+		b.reload = () => new Promise(() => {});
+		ask(b, "r1", "/reload");
+		await b.until(() => b.sent.length === 1);
+		// Un second attend l'issue du premier.
+		ask(b, "r2", "/reload");
+		await b.until(() => b.of("command_ack").length === 1);
+		await b.fire("session_shutdown", { reason: "quit" });
+		await b.until(() => b.of("bye").length === 1);
+		assert.deepEqual(b.of("command_ack").map((a) => [a.command_id, a.code]), [["r2", "agent_busy"], ["r1", "agent_rejected"]]);
 	});
 
 	it("exécute une commande d'extension", async () => {

@@ -51,7 +51,7 @@ import { dirname, join } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { PiCommand } from "./src/commands.ts";
+import { RELOAD_COMMAND } from "./src/commands.ts";
 import { DeltaCoalescer } from "./src/coalesce.ts";
 import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "./src/connection.ts";
 import { DEFAULT_MAX_OFFER, FileError, placeInInbox } from "./src/files.ts";
@@ -84,12 +84,6 @@ function maxOfferSize(): number {
 	return DEFAULT_MAX_OFFER;
 }
 const STATUS_KEY = "teskatl";
-
-/**
- * Commande de Pi qui le recharge. Pi ne laisse recharger qu'un gestionnaire
- * de commande : l'extension la lance pour un client qui demande /reload.
- */
-const RELOAD_COMMAND = "teskatl-reload";
 
 /** Attente du début d'un rechargement, en ms. */
 const RELOAD_TIMEOUT = 10_000;
@@ -239,7 +233,7 @@ class Runtime {
 			translator: this.translator,
 			log,
 			commands: {
-				list: () => this.commands(),
+				list: () => this.pi.getCommands(),
 				show: (id, content) => this.emit(this.translator.command(id, content)),
 				reload: (id, content) => this.reload(id, content),
 			},
@@ -380,15 +374,6 @@ class Runtime {
 
 	promptEnd(): void {
 		if (this.prompted.end()) this.emit([{ kind: "local_prompt_closed", turn_id: this.translator.currentTurn }]);
-	}
-
-	private commands(): PiCommand[] {
-		try {
-			return this.pi.getCommands();
-		} catch (err) {
-			log(`commandes illisibles : ${String(err)}`);
-			return [];
-		}
 	}
 
 	/**
@@ -721,7 +706,7 @@ export default function teskatl(pi: ExtensionAPI): void {
 			} catch (err) {
 				log(`rechargement : ${String(err)}`);
 			}
-			if (before && runtime === before) before.reloadFailed(Codes.agentBusy, "Pi ne s'est pas rechargé");
+			if (before && runtime === before) before.reloadFailed(Codes.agentRejected, "Pi ne s'est pas rechargé");
 		},
 	});
 

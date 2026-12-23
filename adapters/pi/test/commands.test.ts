@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { resolveCommand, type PiCommand } from "../src/commands.ts";
+import { BUILTIN, resolveCommand, type PiCommand } from "../src/commands.ts";
 import { PromptHandler } from "../src/prompts.ts";
 import type { CommandAck, Content, Event } from "../src/protocol.ts";
 import { Translator } from "../src/translate.ts";
@@ -25,7 +25,7 @@ const commands: PiCommand[] = [
 	template("libre", "$@"),
 ];
 
-const resolve = (text: string) => resolveCommand(text, commands);
+const resolve = (text: string) => resolveCommand(text, () => commands);
 
 describe("resolveCommand", () => {
 	it("laisse passer ce qui n'est pas une commande", () => {
@@ -36,6 +36,22 @@ describe("resolveCommand", () => {
 		assert.equal(resolve(" /reload\n").kind, "reload");
 		assert.deepEqual(resolve("/model acme/large"), { kind: "terminal", name: "model" });
 		assert.deepEqual(resolve("/stats\nsemaine  passée "), { kind: "extension", text: "/stats semaine  passée" });
+	});
+
+	it("connaît toutes les commandes intégrées de Pi", async () => {
+		// Module interne de Pi : à relire si une nouvelle version le déplace.
+		const url = new URL("../node_modules/@earendil-works/pi-coding-agent/dist/core/slash-commands.js", import.meta.url);
+		const { BUILTIN_SLASH_COMMANDS } = (await import(url.href)) as { BUILTIN_SLASH_COMMANDS: { name: string }[] };
+		assert.deepEqual([...BUILTIN].sort(), BUILTIN_SLASH_COMMANDS.map((c) => c.name).sort());
+	});
+
+	it("traite la commande interne de rechargement comme /reload", () => {
+		for (const t of ["/teskatl-reload", "/teskatl-reload:2", "/teskatl-reload x"]) assert.equal(resolve(t).kind, "reload", t);
+	});
+
+	it("ne lit pas les commandes pour un texte ordinaire", () => {
+		const list = () => assert.fail("liste lue");
+		for (const t of ["bonjour", "/home/moi est vide".slice(1), "/new", "/reload"]) resolveCommand(t, list);
 	});
 
 	it("reconnaît le message d'un skill", () => {
@@ -65,7 +81,7 @@ describe("resolveCommand", () => {
 	});
 });
 
-function setup() {
+function setup(list: () => PiCommand[] = () => commands) {
 	const acks: CommandAck[] = [];
 	const sent: { content: unknown; options: unknown }[] = [];
 	const shown: Content[][] = [];
@@ -75,7 +91,7 @@ function setup() {
 		sendAck: (a) => acks.push(a),
 		agent: { sendUserMessage: (content, options) => sent.push({ content, options }) },
 		translator: tr,
-		commands: { list: () => commands, show: (_id, c) => shown.push(c), reload: (id) => reloads.push(id) },
+		commands: { list, show: (_id, c) => shown.push(c), reload: (id) => reloads.push(id) },
 	});
 	const say = (text: string, ...more: Content[]) => h.handle({ type: "prompt", command_id: "c1", content: [{ type: "text", text }, ...more] });
 	return { h, tr, acks, sent, shown, reloads, say };
@@ -87,6 +103,22 @@ describe("PromptHandler, commandes", () => {
 		say("/new");
 		assert.equal(acks[0].code, "terminal_only");
 		assert.equal(sent.length, 0);
+	});
+
+	it("refuse une commande quand la liste est illisible", () => {
+		const { say, acks, sent } = setup(() => {
+			throw new Error("panne");
+		});
+		say("/stats");
+		assert.deepEqual(acks.map((a) => a.code), ["agent_rejected"]);
+		say("bonjour");
+		assert.deepEqual(sent.map((x) => x.content), ["bonjour"]);
+	});
+
+	it("garde les sauts de ligne des arguments", () => {
+		const { say, sent } = setup();
+		say("/stats un\ndeux");
+		assert.equal(sent[0].content, "/stats un\ndeux");
 	});
 
 	it("exécute une commande d'extension et la montre", () => {

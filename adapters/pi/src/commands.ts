@@ -32,23 +32,34 @@ export type Resolved =
 	 */
 	| { kind: "expand"; text: string; matches: (message: string) => boolean };
 
-/** Commandes intégrées de Pi 1.10 (dist/core/slash-commands.js, non exporté). */
-const BUILTIN = new Set([
+/**
+ * Commande de Pi qui le recharge. Pi ne laisse recharger qu'un gestionnaire
+ * de commande : l'extension la lance pour un client qui demande /reload.
+ */
+export const RELOAD_COMMAND = "teskatl-reload";
+
+/**
+ * Commandes intégrées de Pi 1.10 et 1.11 (dist/core/slash-commands.js, non
+ * exporté). Un test compare cette liste à celle du Pi des dépendances.
+ */
+export const BUILTIN: ReadonlySet<string> = new Set([
 	"settings", "model", "tree", "thinking", "scoped-models", "export", "import", "share", "bug", "copy", "name", "session",
 	"changelog", "hotkeys", "fork", "clone", "trust", "login", "logout", "new", "compact", "resume", "reload", "quit",
 ]);
 
-/** Reconnaît la commande d'un texte parmi celles de Pi. */
-export function resolveCommand(text: string, commands: readonly PiCommand[]): Resolved {
+/** Reconnaît la commande d'un texte parmi celles de Pi, lues au besoin. */
+export function resolveCommand(text: string, list: () => readonly PiCommand[]): Resolved {
 	const m = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
 	if (!m) return { kind: "text" };
 	const name = m[1];
 	const args = (m[2] ?? "").trim();
 	// Pi sépare le nom des arguments par une espace, pas par un saut de ligne.
 	const line = args ? `/${name} ${args}` : `/${name}`;
-	if (name === "reload") return { kind: "reload" };
+	// Tapée par un client, la commande interne passe par les mêmes contrôles.
+	// Pi numérote deux commandes de même nom.
+	if (name === "reload" || name.replace(/:\d+$/, "") === RELOAD_COMMAND) return { kind: "reload" };
 	if (BUILTIN.has(name)) return { kind: "terminal", name };
-	const found = commands.find((c) => c.name === name);
+	const found = list().find((c) => c.name === name);
 	switch (found?.source) {
 		case "extension":
 			return { kind: "extension", text: line };
