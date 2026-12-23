@@ -580,7 +580,9 @@ func (a *Adapter) turn(p *proto.Prompt) {
 		p := &proto.LocalPrompt{Kind: proto.PromptConfirm, Title: "Continuer ?"}
 		a.setLocalPrompt(p)
 		emit(proto.Event{Kind: proto.EventLocalPromptOpened, LocalPrompt: p})
-		ok := sleep(4 * step)
+		// Assez long pour qu'un test le voie ouvert, même sur une machine
+		// chargée.
+		ok := sleep(max(4*step, time.Second))
 		a.setLocalPrompt(nil)
 		emit(proto.Event{Kind: proto.EventLocalPromptClosed})
 		if !ok {
