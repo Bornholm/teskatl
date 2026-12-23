@@ -9,6 +9,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #0b1110; color: #e3ebe8; font: 16px/1.5 system-ui, sans-serif; }
 main { width: 100%; max-width: 460px; text-align: center; }
+main.dense { max-width: max(460px, min(900px, 90vh)); }
 h1 { margin: 0 0 4px; font-size: 24px; overflow-wrap: anywhere; }
 p { margin: 0 0 20px; color: #a3b3ae; }
 img { display: block; width: 100%; background: #fff; border-radius: 12px; image-rendering: pixelated; }
@@ -21,7 +22,7 @@ code { font: 600 20px/1.5 ui-monospace, monospace; color: #e3ebe8; overflow-wrap
 </style>
 </head>
 <body>
-<main>
+<main{{if .Dense}} class="dense"{{end}}>
 <h1>{{.Machine}}</h1>
 <div id="offer">
 <p>Dans l’application Teskatl, choisissez «&nbsp;Ajouter une machine&nbsp;», puis «&nbsp;Scanner un QR code&nbsp;».</p>

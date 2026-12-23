@@ -50,6 +50,8 @@ type pairWeb struct {
 
 	offer proto.PairOffer
 	png   []byte
+	// dense : trop de modules pour la largeur ordinaire de la page.
+	dense bool
 	path  string
 	srv   *http.Server
 	// allowed dit si le client d'une connexion peut voir la page.
@@ -79,6 +81,11 @@ func randomToken() string {
 func startPairWeb(offer proto.PairOffer) (*pairWeb, error) {
 	code, err := qr.Encode(offer.Invite, qr.M)
 	if err != nil {
+		// L'invitation d'un démon d'avant la v0.1.1 peut ne tenir qu'au
+		// niveau de correction le plus bas, celui du terminal.
+		code, err = qr.Encode(offer.Invite, qr.L)
+	}
+	if err != nil {
 		return nil, err
 	}
 	code.Scale = 8
@@ -87,7 +94,7 @@ func startPairWeb(offer proto.PairOffer) (*pairWeb, error) {
 		return nil, err
 	}
 	w := &pairWeb{
-		offer: offer, png: code.PNG(), path: "/" + randomToken() + "/",
+		offer: offer, png: code.PNG(), dense: code.Size > 100, path: "/" + randomToken() + "/",
 		allowed: peerAllowed, read: make(chan struct{}),
 		state: pairWebState{State: "waiting", Message: "En attente du téléphone…"},
 	}
@@ -157,7 +164,7 @@ func (w *pairWeb) servePage(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; connect-src 'self'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	pairPage.Execute(rw, map[string]any{
-		"Nonce": nonce, "Machine": w.offer.Machine, "Code": w.offer.Code,
+		"Nonce": nonce, "Machine": w.offer.Machine, "Code": w.offer.Code, "Dense": w.dense,
 		// Le temps restant, et non l'heure de fin, pour la page.
 		"Left": max(0, int(time.Until(w.offer.Expires).Seconds())),
 	})

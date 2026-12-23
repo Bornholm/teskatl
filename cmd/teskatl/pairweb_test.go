@@ -128,3 +128,15 @@ func TestPairWebEnds(t *testing.T) {
 		t.Errorf("arrêt sans page en %s", d)
 	}
 }
+
+// Une invitation longue, d'un démon d'avant la v0.1.1, a aussi sa page.
+func TestPairWebLongInvite(t *testing.T) {
+	w, err := startPairWeb(proto.PairOffer{Invite: "teskatl1:" + strings.Repeat("aB3", 950), Expires: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.srv.Close()
+	if code, page := get(t, browser(t), w.URL); code != http.StatusOK || !strings.Contains(page, `class="dense"`) {
+		t.Fatalf("%d %s", code, page)
+	}
+}
