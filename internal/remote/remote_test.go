@@ -258,7 +258,7 @@ func TestWrongCodeThenRightCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.node.StartPairing(time.Minute, 3); err == nil || clientapi.CodeOf(err) != proto.CodePairingBusy {
+	if _, err := f.node.StartPairing(time.Minute, 3); err == nil || clientapi.CodeOf(err) != proto.CodePairingBusy || !strings.Contains(err.Error(), p.Offer().Expires.Local().Format(time.TimeOnly)) {
 		t.Fatalf("seconde procédure : %v", err)
 	}
 	offer := p.Offer()

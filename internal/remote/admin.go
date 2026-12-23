@@ -236,6 +236,9 @@ func (n *Node) StartPairing(ttl time.Duration, attempts int) (local.Pairing, err
 	})
 	if err != nil {
 		if errors.Is(err, pairing.ErrBusy) {
+			if o := n.pair.Current(); o != nil {
+				return nil, errorf(proto.CodePairingBusy, "%v : arrêtez l'autre teskatl pair (Ctrl-C) ou attendez %s, l'heure où son code expire", err, o.Expires.Local().Format(time.TimeOnly))
+			}
 			return nil, errorf(proto.CodePairingBusy, "%v", err)
 		}
 		return nil, errorf(proto.CodeBadRequest, "%v", err)
