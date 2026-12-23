@@ -249,7 +249,14 @@ class TimelineBuilder {
                 files[e.transfer.id] = e.transfer
             }
             is SessionEvent.StateChanged -> if (e.state == SessionState.UNAVAILABLE) {
-                entries += Entry.Plain(TimelineItem.AgentDisconnected("unavailable-${e.seq}", e.at))
+                // Des coupures qui se suivent sans rien entre elles n'en font
+                // qu'une, à l'heure de la dernière.
+                val last = (entries.lastOrNull() as? Entry.Plain)?.item as? TimelineItem.AgentDisconnected
+                if (last != null) {
+                    entries[entries.lastIndex] = Entry.Plain(last.copy(at = e.at))
+                } else {
+                    entries += Entry.Plain(TimelineItem.AgentDisconnected("unavailable-${e.seq}", e.at))
+                }
             }
             is SessionEvent.SessionEnded -> entries += Entry.Plain(TimelineItem.SessionEnded("ended-${e.seq}", e.at))
             is SessionEvent.SessionLinked -> entries += Entry.Plain(TimelineItem.Linked("linked-${e.seq}", e.link))

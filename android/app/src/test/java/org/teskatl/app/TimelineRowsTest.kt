@@ -28,6 +28,7 @@ import org.teskatl.app.model.Origin
 import org.teskatl.app.model.SessionEvent
 import org.teskatl.app.model.SessionLink
 import org.teskatl.app.model.SessionRelation
+import org.teskatl.app.model.SessionState
 import org.teskatl.app.model.ToolCall
 import org.teskatl.app.model.ToolStatus
 import org.teskatl.app.model.TurnEndReason
@@ -225,5 +226,22 @@ class TimelineRowsTest {
         assertEquals(p, shortenPath(p) { true })
         assertEquals("…/workspace/xolo", shortenPath(p) { it.length <= 16 })
         assertEquals("…/xolo", shortenPath(p) { false })
+    }
+
+    @Test
+    fun repeatedDisconnectionsMakeOneRow() {
+        val j = Journal(t0)
+        fun drop() {
+            j.add { n, t -> SessionEvent.StateChanged(n, t, SessionState.UNAVAILABLE) }
+            j.add { n, t -> SessionEvent.StateChanged(n, t, SessionState.IDLE) }
+        }
+        j.say("m1", "un")
+        repeat(3) { drop() }
+        j.say("m2", "deux")
+        drop()
+        val cuts = j.items().filterIsInstance<TimelineItem.AgentDisconnected>()
+        assertEquals(2, cuts.size)
+        // L'heure de la dernière coupure : ses événements sont 3 à 8.
+        assertEquals(t0.plusSeconds(7), cuts[0].at)
     }
 }
