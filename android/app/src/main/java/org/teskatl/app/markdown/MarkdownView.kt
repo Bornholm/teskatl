@@ -151,7 +151,11 @@ private fun TableCard(table: Block.Table, cursor: Boolean) {
                                     Align.END -> TextAlign.End
                                 },
                             )
-                            Prose(cell, style, cursor && r == rows.lastIndex && i == columns - 1, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                            Prose(
+                                cell, style, cursor && r == rows.lastIndex && i == columns - 1, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                // L'en-tête a déjà le fond habituel du code.
+                                codeBackground = if (r == 0) c.surfaceContainer else c.surfaceContainerHigh,
+                            )
                         }
                     }
                     // Fond de l'en-tête, puis un trait au-dessus de chaque ligne.
@@ -201,7 +205,10 @@ private fun StreamingCursorOnly() {
 }
 
 @Composable
-private fun Prose(inlines: List<Inline>, style: TextStyle, cursor: Boolean, modifier: Modifier = Modifier) {
+private fun Prose(
+    inlines: List<Inline>, style: TextStyle, cursor: Boolean, modifier: Modifier = Modifier,
+    codeBackground: Color = Teskatl.colors.surfaceContainerHigh,
+) {
     val c = Teskatl.colors
     val text = remember(inlines, cursor, c) {
         buildAnnotatedString {
@@ -222,7 +229,7 @@ private fun Prose(inlines: List<Inline>, style: TextStyle, cursor: Boolean, modi
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     Text(
         text, style = style, color = style.color.takeOrElse(c.onSurface), inlineContent = inline, onTextLayout = { layout = it },
-        modifier = modifier.drawBehind { layout?.let { drawInlineCode(it, c.surfaceContainerHigh) } },
+        modifier = modifier.drawBehind { layout?.let { drawInlineCode(it, codeBackground) } },
     )
 }
 

@@ -40,7 +40,10 @@ object Markdown {
     private val rule = Regex("^\\s{0,3}([-*_])(\\s*\\1){2,}\\s*$")
 
     private val delimiterCell = Regex("^:?-+:?$")
-    private val lineBreak = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+    private val codeOrBreak = Regex("(`+).*?\\1|<br\\s*/?>", RegexOption.IGNORE_CASE)
+
+    // « <br> » coupe la ligne d'une cellule, sauf dans du code.
+    private fun breakLines(cell: String) = codeOrBreak.replace(cell) { if (it.value[0] == '<') "\n" else it.value }
 
     // Cellules d'une ligne de tableau. « \| » est une barre, même dans du code
     // (GFM). Au-delà de [limit], le reste va dans la dernière cellule : GFM le
@@ -161,11 +164,14 @@ object Markdown {
                 aligns(line, lines.getOrNull(i + 1)) != null -> {
                     flushPara()
                     val aligns = aligns(line, lines[i + 1])!!
-                    fun row(l: String) = cells(l, aligns.size).let { r -> List(aligns.size) { inlines(r.getOrElse(it) { "" }.replace(lineBreak, "\n")) } }
+                    fun row(l: String) = cells(l, aligns.size).let { r -> List(aligns.size) { inlines(breakLines(r.getOrElse(it) { "" })) } }
                     val rows = mutableListOf<List<List<Inline>>>()
                     i += 2
-                    // Une ligne sans barre est la suite du texte.
-                    while (i < lines.size && '|' in lines[i] && !startsBlock(lines[i])) rows += row(lines[i++])
+                    // Une ligne sans barre, ou sans celle du bord quand l'en-tête
+                    // l'a, est la suite du texte.
+                    val edge = line.trimStart().startsWith("|")
+                    fun continues(l: String) = (if (edge) l.trimStart().startsWith("|") else '|' in l) && !startsBlock(l)
+                    while (i < lines.size && continues(lines[i])) rows += row(lines[i++])
                     blocks += Block.Table(row(line), aligns, rows)
                     continue
                 }
