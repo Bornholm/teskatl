@@ -575,7 +575,6 @@
     <string name="question_still_open_help">La réponse envoyée n\'a pas été prise en compte. Relisez-la avant de l\'envoyer de nouveau.</string>
     <string name="question_not_sent">Réponse non envoyée</string>
     <string name="tasks_summary">Tâches %1$d/%2$d</string>
-    <string name="tasks_all_done">toutes terminées</string>
     <string name="tasks_none_running">aucune en cours</string>
     <string name="task_completed">Terminée</string>
     <string name="task_in_progress">En cours</string>

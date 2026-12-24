@@ -87,7 +87,7 @@ An option can have a preview that the terminal shows. The extension does not sen
 
 ### Task list
 
-With [rpiv-todo](https://github.com/juicesharp/rpiv-mono), clients get the agent's current list after each change, with each task's state and dependencies. Teskatl reads it from the tool's result and from the conversation when a session is resumed. That is the format the extension documents for its own storage, not a promise to other programs. If it changes, the list stops appearing and nothing else breaks.
+With [rpiv-todo](https://github.com/juicesharp/rpiv-mono), clients get the agent's current list after each change, with each task's state and dependencies. The app hides the list once every task is completed. Teskatl reads it from the tool's result and from the conversation when a session is resumed. That is the format the extension documents for its own storage, not a promise to other programs. If it changes, the list stops appearing and nothing else breaks.
 
 ### Subagents and extension messages
 
