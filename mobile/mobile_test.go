@@ -356,6 +356,9 @@ func pair(t *testing.T, c *Core, d *daemon) machineView {
 	if res.Outcome != PairSucceeded || res.Machine == nil || res.Machine.ID != d.node.PeerID() {
 		t.Fatalf("appairage : %s", js)
 	}
+	// La machine répond juste avant de clore l'offre : une seconde procédure
+	// ouverte dans l'intervalle serait refusée.
+	waitFor(t, "clôture de l'offre", func() bool { return !d.node.RemoteStatus().Pairing })
 	return *res.Machine
 }
 

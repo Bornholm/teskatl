@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bornholm/teskatl/internal/local"
 	"github.com/bornholm/teskatl/internal/p2p/relayserver"
 	"github.com/bornholm/teskatl/internal/pairing"
 	"github.com/bornholm/teskatl/internal/relayurl"
@@ -138,6 +139,19 @@ func TestReachLearnedAndReused(t *testing.T) {
 	}
 }
 
+// closePairing annule la procédure et attend sa clôture : la machine répond
+// à l'appareil juste avant de clore l'offre, et une seconde procédure ouverte
+// dans l'intervalle serait refusée (pairing_busy).
+func closePairing(t *testing.T, p local.Pairing) {
+	t.Helper()
+	p.Cancel()
+	select {
+	case <-p.(*procedure).offer.Done():
+	case <-time.After(10 * time.Second):
+		t.Error("offre toujours ouverte après son annulation")
+	}
+}
+
 // Avec le seul code, hors du réseau local, l'appareil trouve la machine
 // au rendez-vous et la joint par le relais qu'il connaît d'avance
 // (Options.Relays) : le rendez-vous ne donne que les adresses directes
@@ -151,7 +165,7 @@ func TestPairByCodeThroughConfiguredRelay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer p.Cancel()
+		defer closePairing(t, p)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_, err = c.Pair(ctx, p.Offer().Code)
@@ -184,7 +198,7 @@ func TestPairByCodeThroughRelaySite(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer p.Cancel()
+		defer closePairing(t, p)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_, err = c.Pair(ctx, p.Offer().Code)
