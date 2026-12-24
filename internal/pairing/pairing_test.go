@@ -279,6 +279,24 @@ func rawHello(t *testing.T, device *libp2p.Transport, machine transport.PeerID, 
 	return rep, err
 }
 
+// waitStrikes attend que l'offre soit libre et n échanges sans suite notés :
+// la machine coupe l'échange avant de les noter, et un hello envoyé dans
+// l'intervalle est refusé (offre occupée) sans être compté.
+func waitStrikes(t *testing.T, s *Service, peer transport.PeerID, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		s.mu.Lock()
+		got, busy := len(s.strikes[peer]), s.offer != nil && s.offer.busy
+		s.mu.Unlock()
+		if got == n && !busy {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d échanges sans suite notés, %d attendus", got, n)
+		}
+	}
+}
+
 // Un hello invalide ne donne au pair rien qui vérifie une hypothèse sur le
 // code : il ne coûte pas d'essai. Répétés, ces échanges sont bornés par
 // pair : le pair est tenu à l'écart un moment, sans toucher aux essais.
@@ -288,8 +306,9 @@ func TestInvalidHellosCostNoAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < maxStrikes; i++ {
+	for i := 1; i <= maxStrikes; i++ {
 		rawHello(t, device, machine.LocalPeer(), o.Code.Channel)
+		waitStrikes(t, s, device.LocalPeer(), i)
 	}
 	if n := o.Remaining(); n != 2 {
 		t.Fatalf("%d essais restants après des hello invalides, 2 attendus", n)
