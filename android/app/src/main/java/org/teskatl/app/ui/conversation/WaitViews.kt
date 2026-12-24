@@ -171,15 +171,16 @@ private fun taskLook(s: TaskStatus): Look {
     }
 }
 
-// Tâches de l'agent : une ligne sous l'en-tête, dépliable.
+// Tâches de l'agent : une ligne sous l'en-tête, dépliable. Un agent garde sa
+// liste une fois tout fait : sans rien à attendre, la ligne disparaît.
 @Composable
 fun TaskStrip(tasks: List<Task>) {
-    if (tasks.isEmpty()) return
+    if (tasks.all { it.status == TaskStatus.COMPLETED }) return
     val c = Teskatl.colors
     var expanded by rememberSaveable { mutableStateOf(false) }
     val done = tasks.count { it.status == TaskStatus.COMPLETED }
     val current = tasks.firstOrNull { it.status == TaskStatus.IN_PROGRESS }
-    val now = current?.let { it.activity ?: it.title } ?: stringResource(if (done == tasks.size) R.string.tasks_all_done else R.string.tasks_none_running)
+    val now = current?.let { it.activity ?: it.title } ?: stringResource(R.string.tasks_none_running)
     Column(Modifier.fillMaxWidth().background(c.surfaceContainer)) {
         Row(
             Modifier

@@ -569,7 +569,6 @@
     <string name="question_still_open_help">The answer you sent was not taken. Read it again before you resend it.</string>
     <string name="question_not_sent">Answer not sent</string>
     <string name="tasks_summary">Tasks %1$d/%2$d</string>
-    <string name="tasks_all_done">all done</string>
     <string name="tasks_none_running">none running</string>
     <string name="task_completed">Done</string>
     <string name="task_in_progress">In progress</string>
