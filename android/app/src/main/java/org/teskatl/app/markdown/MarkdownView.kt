@@ -38,6 +38,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.CollectionItemInfo
+import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -139,7 +143,7 @@ private fun TableCard(table: Block.Table, cursor: Boolean) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val viewport = constraints.maxWidth
             Layout(
-                modifier = Modifier.horizontalScroll(scroll),
+                modifier = Modifier.horizontalScroll(scroll).semantics { collectionInfo = CollectionInfo(rows.size, columns) },
                 content = {
                     rows.forEachIndexed { r, row ->
                         row.forEachIndexed { i, cell ->
@@ -152,7 +156,8 @@ private fun TableCard(table: Block.Table, cursor: Boolean) {
                                 },
                             )
                             Prose(
-                                cell, style, cursor && r == rows.lastIndex && i == columns - 1, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                cell, style, cursor && r == rows.lastIndex && i == columns - 1,
+                                Modifier.padding(horizontal = 12.dp, vertical = 8.dp).semantics { collectionItemInfo = CollectionItemInfo(r, 1, i, 1) },
                                 // L'en-tête a déjà le fond habituel du code.
                                 codeBackground = if (r == 0) c.surfaceContainer else c.surfaceContainerHigh,
                             )

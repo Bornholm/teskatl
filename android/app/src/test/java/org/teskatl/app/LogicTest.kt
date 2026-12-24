@@ -236,8 +236,8 @@ class LogicTest {
 
     @Test
     fun markdownTableLeavesCodeAndProseAlone() {
-        val blocks = Markdown.parse("| a | b |\n|---|---|\n| `<br>` | u<BR/>v |\nRéponds oui | non")
-        assertEquals(listOf(listOf("`<br>`", "u\nv").map(::cell)), (blocks[0] as Block.Table).rows)
+        val blocks = Markdown.parse("| a | b | c |\n|---|---|---|\n| `<br>` | u<BR/>v | w |\n1 | 2 | 3\nRéponds oui | non")
+        assertEquals(listOf(listOf("`<br>`", "u\nv", "w"), listOf("1", "2", "3")).map { it.map(::cell) }, (blocks[0] as Block.Table).rows)
         assertEquals(Block.Paragraph(cell("Réponds oui | non")), blocks[1])
     }
 

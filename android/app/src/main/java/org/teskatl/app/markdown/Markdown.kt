@@ -167,10 +167,11 @@ object Markdown {
                     fun row(l: String) = cells(l, aligns.size).let { r -> List(aligns.size) { inlines(breakLines(r.getOrElse(it) { "" })) } }
                     val rows = mutableListOf<List<List<Inline>>>()
                     i += 2
-                    // Une ligne sans barre, ou sans celle du bord quand l'en-tête
-                    // l'a, est la suite du texte.
+                    // Une ligne sans barre est la suite du texte. Sans celle du bord
+                    // quand l'en-tête l'a, il lui faut le bon nombre de cellules.
                     val edge = line.trimStart().startsWith("|")
-                    fun continues(l: String) = (if (edge) l.trimStart().startsWith("|") else '|' in l) && !startsBlock(l)
+                    fun continues(l: String) = '|' in l && !startsBlock(l) &&
+                        (!edge || l.trimStart().startsWith("|") || cells(l).size == aligns.size)
                     while (i < lines.size && continues(lines[i])) rows += row(lines[i++])
                     blocks += Block.Table(row(line), aligns, rows)
                     continue
