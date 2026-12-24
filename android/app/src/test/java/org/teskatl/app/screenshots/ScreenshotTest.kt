@@ -191,7 +191,7 @@ class ScreenshotTest {
 
             Tests par paquet :
 
-            | Paquet | État | Tests |
+            | Paquet | État | `go test` |
             |:--|:-:|--:|
             | proto | ok | 41 |
             | remote | ok | 128 |

@@ -235,6 +235,13 @@ class LogicTest {
     }
 
     @Test
+    fun markdownTableLeavesCodeAndProseAlone() {
+        val blocks = Markdown.parse("| a | b |\n|---|---|\n| `<br>` | u<BR/>v |\nRéponds oui | non")
+        assertEquals(listOf(listOf("`<br>`", "u\nv").map(::cell)), (blocks[0] as Block.Table).rows)
+        assertEquals(Block.Paragraph(cell("Réponds oui | non")), blocks[1])
+    }
+
+    @Test
     fun markdownTableCutAnywhereStaysReadable() {
         val text = "Voici | là\n\n| a | b |\n|---|---|\n| `x\\|y` | 2 |\n"
         for (n in 0..text.length) {
