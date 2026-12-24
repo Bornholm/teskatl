@@ -1,7 +1,8 @@
 package org.teskatl.app.markdown
 
 // Analyse Markdown réduite aux besoins d'une conversation : titres,
-// paragraphes, listes, citations, séparateurs, blocs de code et différences.
+// paragraphes, listes, citations, séparateurs, tableaux, blocs de code et
+// différences.
 //
 // Elle tolère un texte incomplet, coupé à n'importe quel caractère pendant
 // la génération (F07-16) : un bloc de code non fermé court jusqu'à la fin,
@@ -15,7 +16,12 @@ sealed interface Block {
     data class Quote(val inlines: List<Inline>) : Block
     data class Code(val language: String?, val text: String, val closed: Boolean) : Block
     data object Rule : Block
+
+    // Chaque ligne a autant de cellules que [header], et [aligns] aussi.
+    data class Table(val header: List<List<Inline>>, val aligns: List<Align>, val rows: List<List<List<Inline>>>) : Block
 }
+
+enum class Align { START, CENTER, END }
 
 sealed interface Inline {
     data class Text(val text: String) : Inline
@@ -32,6 +38,53 @@ object Markdown {
     private val ordered = Regex("^\\s{0,3}(\\d{1,9})[.)]\\s+(.*)$")
     private val fence = Regex("^\\s{0,3}(```+|~~~+)\\s*([^`\\s]*)\\s*$")
     private val rule = Regex("^\\s{0,3}([-*_])(\\s*\\1){2,}\\s*$")
+
+    private val delimiterCell = Regex("^:?-+:?$")
+    private val lineBreak = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+
+    // Cellules d'une ligne de tableau. « \| » est une barre, même dans du code
+    // (GFM). Au-delà de [limit], le reste va dans la dernière cellule : GFM le
+    // jette, mais un modèle oublie souvent d'échapper une barre.
+    private fun cells(line: String, limit: Int = Int.MAX_VALUE): List<String> {
+        val s = line.trim().removePrefix("|").let { if (it.endsWith("|") && !it.endsWith("\\|")) it.dropLast(1) else it }
+        val out = mutableListOf<String>()
+        val cell = StringBuilder()
+        var i = 0
+        while (i < s.length) {
+            when {
+                s.startsWith("\\|", i) -> {
+                    cell.append('|')
+                    i++
+                }
+                s[i] == '|' && out.size + 1 < limit -> {
+                    out += cell.toString().trim()
+                    cell.clear()
+                }
+                else -> cell.append(s[i])
+            }
+            i++
+        }
+        out += cell.toString().trim()
+        return out
+    }
+
+    // Alignements lus dans la ligne de tirets, ou null si [header] et
+    // [delimiter] n'ouvrent pas un tableau.
+    private fun aligns(header: String, delimiter: String?): List<Align>? {
+        if (delimiter == null || '|' !in header || '|' !in delimiter) return null
+        val marks = cells(delimiter)
+        if (!marks.all(delimiterCell::matches) || marks.size != cells(header).size) return null
+        return marks.map {
+            when {
+                !it.endsWith(":") -> Align.START
+                it.startsWith(":") -> Align.CENTER
+                else -> Align.END
+            }
+        }
+    }
+
+    private fun startsBlock(line: String) = fence.matches(line) || heading.matches(line) || rule.matches(line) ||
+        bullet.matches(line) || ordered.matches(line) || line.trimStart().startsWith(">")
 
     fun parse(source: String): List<Block> {
         val lines = source.replace("\r\n", "\n").split('\n')
@@ -103,6 +156,17 @@ object Markdown {
                         i++
                     }
                     blocks += Block.Quote(inlines(quoted.joinToString("\n")))
+                    continue
+                }
+                aligns(line, lines.getOrNull(i + 1)) != null -> {
+                    flushPara()
+                    val aligns = aligns(line, lines[i + 1])!!
+                    fun row(l: String) = cells(l, aligns.size).let { r -> List(aligns.size) { inlines(r.getOrElse(it) { "" }.replace(lineBreak, "\n")) } }
+                    val rows = mutableListOf<List<List<Inline>>>()
+                    i += 2
+                    // Une ligne sans barre est la suite du texte.
+                    while (i < lines.size && '|' in lines[i] && !startsBlock(lines[i])) rows += row(lines[i++])
+                    blocks += Block.Table(row(line), aligns, rows)
                     continue
                 }
                 // Les espaces en tête de ligne d'un paragraphe ne comptent pas

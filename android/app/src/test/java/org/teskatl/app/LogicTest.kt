@@ -15,6 +15,7 @@ import org.teskatl.app.conversation.Timeline
 import org.teskatl.app.conversation.TimelineBuilder
 import org.teskatl.app.conversation.TimelineItem
 import org.teskatl.app.data.Demo
+import org.teskatl.app.markdown.Align
 import org.teskatl.app.markdown.Block
 import org.teskatl.app.markdown.DiffKind
 import org.teskatl.app.markdown.DiffParser
@@ -208,6 +209,39 @@ class LogicTest {
         assertTrue(blocks[0] is Block.Heading)
         assertTrue(blocks.any { it is Block.ListBlock })
         assertTrue(blocks.any { it is Block.Quote })
+    }
+
+    private fun cell(text: String) = Markdown.inlines(text)
+
+    @Test
+    fun markdownParsesTables() {
+        val blocks = Markdown.parse("Verdicts :\n| PR | État | Nb |\n|---|:-:|--:|\n| #1 | **ok** | 3 |\n| #2 |\nSuite")
+        assertEquals(3, blocks.size)
+        val t = blocks[1] as Block.Table
+        assertEquals(listOf("PR", "État", "Nb").map(::cell), t.header)
+        assertEquals(listOf(Align.START, Align.CENTER, Align.END), t.aligns)
+        assertEquals(listOf(listOf("#1", "**ok**", "3"), listOf("#2", "", "")).map { it.map(::cell) }, t.rows)
+        assertEquals(Block.Paragraph(cell("Suite")), blocks[2])
+    }
+
+    @Test
+    fun markdownTableCellsKeepTheirBars() {
+        // Sans barres au bord, barre échappée, barre oubliée dans du code.
+        val t = Markdown.parse("a | b\n--- | ---\nx \\| y | `p | q`\nun<br>deux | z\n- liste | non").let {
+            assertTrue(it[1] is Block.ListBlock)
+            it[0] as Block.Table
+        }
+        assertEquals(listOf(listOf("x | y", "`p | q`"), listOf("un\ndeux", "z")).map { it.map(::cell) }, t.rows)
+    }
+
+    @Test
+    fun markdownTableCutAnywhereStaysReadable() {
+        val text = "Voici | là\n\n| a | b |\n|---|---|\n| `x\\|y` | 2 |\n"
+        for (n in 0..text.length) {
+            for (t in Markdown.parse(text.take(n)).filterIsInstance<Block.Table>()) assertTrue(t.rows.all { it.size == t.aligns.size })
+        }
+        // Ni tirets seuls, ni nombre de colonnes différent.
+        for (s in listOf("a | b\n---", "| a | b |\n|---|", "a | b\nc | d", "|\n|")) assertTrue(s, Markdown.parse(s).none { it is Block.Table })
     }
 
     @Test

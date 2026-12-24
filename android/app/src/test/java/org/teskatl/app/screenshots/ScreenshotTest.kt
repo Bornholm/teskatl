@@ -177,6 +177,36 @@ class ScreenshotTest {
     @Test
     fun conversationTools() = conv("conversation_tools", toolsThenAnswer())
 
+    // Tableaux d'une réponse : le premier dépasse l'écran et défile, le
+    // second y tient ; le dernier est en cours de réception.
+    private fun tables(): org.teskatl.app.ui.conversation.ConversationUiState {
+        val b = org.teskatl.app.conversation.TimelineBuilder()
+        val text = """
+            Les PR ouvertes ont été revues :
+
+            | PR | Verdict | Révision | Rapport |
+            |---|---|---|---|
+            | #402 — 403 sur gel de cycle de vie (modèles personnels) | **Approved** | `60991b2` | `/tmp/conclave-review.37Mcif/review.md` |
+            | #386 — pseudonymizer, personnes `PER` en mode indécis | **Changes requested** | `8ceaf5b` | `/tmp/conclave-review.EmxIsj/review.md` |
+
+            Tests par paquet :
+
+            | Paquet | État | Tests |
+            |:--|:-:|--:|
+            | proto | ok | 41 |
+            | remote | ok | 128 |
+        """.trimIndent()
+        b.apply(SessionEvent.TurnStarted(1, now, "t"))
+        b.apply(SessionEvent.MessageStarted(2, now, "m", "t", MessageRole.AGENT, Origin.Agent))
+        b.apply(SessionEvent.MessageEnded(3, now, "m", MessageStatus.COMPLETE, text))
+        b.apply(SessionEvent.MessageStarted(4, now, "n", "t", MessageRole.AGENT, Origin.Agent))
+        b.apply(SessionEvent.MessageDelta(5, now, "n", "| Fichier | Rôle |\n|---|---|\n| `a.go` | lect"))
+        return conversation(ATLAS, session = { it.copy(state = SessionState.RUNNING) }).copy(timeline = b.build(emptyList(), emptyList()))
+    }
+
+    @Test
+    fun conversationTable() = conv("conversation_table", tables())
+
     @Test
     fun conversationToolsExpanded() {
         capture(rule, "conversation_tools_expanded") { ConversationScreen(toolsThenAnswer(), 10_000_000, ConversationActions()) }

@@ -4,9 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -33,6 +35,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -48,10 +51,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -112,9 +117,81 @@ fun MarkdownView(text: String, streaming: Boolean, modifier: Modifier = Modifier
                 } else {
                     CodeCard(languageLabel(block.language), block.text)
                 }
+                is Block.Table -> TableCard(block, last)
                 Block.Rule -> Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
             }
         }
+    }
+}
+
+private val MIN_COLUMN = 48.dp
+private val MAX_COLUMN = 220.dp
+
+// Tableau en grille. Une colonne prend la largeur de son contenu, bornée à
+// [MAX_COLUMN] si la place manque ; un tableau plus large que l'écran défile.
+@Composable
+private fun TableCard(table: Block.Table, cursor: Boolean) {
+    val c = Teskatl.colors
+    val scroll = rememberScrollState()
+    val rows = remember(table) { listOf(table.header) + table.rows }
+    val columns = table.aligns.size
+    CardBox(Modifier.fillMaxWidth(), border = c.outlineVariant, radius = Radius.code, padding = PaddingValues(0.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val viewport = constraints.maxWidth
+            Layout(
+                modifier = Modifier.horizontalScroll(scroll),
+                content = {
+                    rows.forEachIndexed { r, row ->
+                        row.forEachIndexed { i, cell ->
+                            val style = Teskatl.type.body.copy(
+                                fontWeight = if (r == 0) FontWeight.Bold else null,
+                                textAlign = when (table.aligns[i]) {
+                                    Align.START -> TextAlign.Start
+                                    Align.CENTER -> TextAlign.Center
+                                    Align.END -> TextAlign.End
+                                },
+                            )
+                            Prose(cell, style, cursor && r == rows.lastIndex && i == columns - 1, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                        }
+                    }
+                    // Fond de l'en-tête, puis un trait au-dessus de chaque ligne.
+                    Box(Modifier.background(c.surfaceContainerHigh))
+                    repeat(rows.size - 1) { Box(Modifier.background(c.outlineVariant)) }
+                },
+            ) { measurables, _ ->
+                val cells = measurables.take(rows.size * columns).chunked(columns)
+                val natural = List(columns) { i -> maxOf(MIN_COLUMN.roundToPx(), cells.maxOf { it[i].maxIntrinsicWidth(Constraints.Infinity) }) }
+                val widths = natural.map { minOf(it, MAX_COLUMN.roundToPx()) }.toIntArray()
+                // La place libre va aux colonnes bornées, puis à la dernière.
+                var free = maxOf(0, viewport - widths.sum())
+                for (i in widths.indices) {
+                    val more = minOf(free, natural[i] - widths[i])
+                    widths[i] += more
+                    free -= more
+                }
+                widths[columns - 1] += free
+                val width = widths.sum()
+                val placed = cells.map { row -> row.mapIndexed { i, m -> m.measure(Constraints.fixedWidth(widths[i])) } }
+                val heights = placed.map { row -> row.maxOf { it.height } }
+                val header = measurables[rows.size * columns].measure(Constraints.fixed(width, heights[0]))
+                val lines = measurables.drop(rows.size * columns + 1).map { it.measure(Constraints.fixed(width, 1.dp.roundToPx())) }
+                layout(width, heights.sum()) {
+                    header.place(0, 0)
+                    var y = 0
+                    placed.forEachIndexed { r, row ->
+                        if (r > 0) lines[r - 1].place(0, y)
+                        var x = 0
+                        row.forEachIndexed { i, p ->
+                            p.place(x, y)
+                            x += widths[i]
+                        }
+                        y += heights[r]
+                    }
+                }
+            }
+        }
+        if (scroll.maxValue > 0) Spacer(Modifier.height(8.dp))
+        ScrollIndicator(scroll)
     }
 }
 
@@ -242,7 +319,7 @@ fun DiffCard(diff: Diff, modifier: Modifier = Modifier, wrap: Boolean = false, l
                 TkIcons.Copy, small = true,
             )
         }
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
         val viewport = maxWidth
         val lines = if (wrap) Modifier.fillMaxWidth().padding(vertical = 8.dp)
         else Modifier.horizontalScroll(scroll).padding(vertical = 8.dp).width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = viewport)
