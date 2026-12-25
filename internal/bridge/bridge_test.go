@@ -285,10 +285,12 @@ func TestHistory(t *testing.T) {
 
 	second := launch(t, Options{Socket: env.Socket})
 	second.send(hello("a"), &proto.History{Events: user("autre-cle")})
-	second.event(proto.Event{Kind: proto.EventTurnEnded, TurnID: "t", StopReason: proto.StopEndTurn})
 	if w := second.welcome(); w.SessionID != id || !w.Resumed {
 		t.Fatalf("accueil %+v", w)
 	}
+	// Une longue conversation se lit moins vite que le démon ne répond.
+	second.send(&proto.History{Events: user("encore-une")})
+	second.event(proto.Event{Kind: proto.EventTurnEnded, TurnID: "t", StopReason: proto.StopEndTurn})
 	if n := count(journal(t, env, id, has(proto.EventTurnEnded)), proto.EventMessageEnded); n != 1 {
 		t.Errorf("%d messages, 1 attendu", n)
 	}
@@ -359,6 +361,7 @@ func TestStarter(t *testing.T) {
 	for _, c := range []struct{ unit, active, want string }{
 		{"enabled", "inactive", "service arrêté : systemctl --user start teskatl"},
 		{"enabled", "failed", "service en échec : systemctl --user start teskatl"},
+		{"enabled", "active", "service actif, mais il ne répond pas : systemctl --user restart teskatl"},
 		{"disabled", "activating", "service en cours de démarrage ou d'arrêt"},
 		{"disabled", "inactive", ""},
 	} {

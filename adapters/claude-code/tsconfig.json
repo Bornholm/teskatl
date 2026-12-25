@@ -12,6 +12,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["hooks/**/*.ts", "test/**/*.ts"],
-  "exclude": ["hooks/register.ts"]
+  "include": ["hooks/**/*.ts", "test/**/*.ts"]
 }

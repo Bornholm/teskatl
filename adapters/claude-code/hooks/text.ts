@@ -38,9 +38,23 @@ export function output(s: string): Pick<ToolCall, "output" | "truncated"> {
 	return s.length > MAX_OUTPUT ? { output: s.slice(0, MAX_OUTPUT), truncated: true } : { output: s };
 }
 
+/** Un JSON coupé ne se lirait plus : des arguments trop longs sont omis. */
 export function args(input: unknown): Pick<ToolCall, "arguments" | "truncated"> {
 	if (input === undefined) return {};
 	return JSON.stringify(input).length > MAX_ARGUMENTS ? { truncated: true } : { arguments: input };
+}
+
+/** Découpe un texte en morceaux d'au plus max unités, sans couper un caractère. */
+export function pieces(s: string, max: number): string[] {
+	const out: string[] = [];
+	for (let i = 0; i < s.length; ) {
+		let end = Math.min(i + max, s.length);
+		const last = s.charCodeAt(end - 1);
+		if (end < s.length && end - i > 1 && last >= 0xd800 && last < 0xdc00) end--;
+		out.push(s.slice(i, end));
+		i = end;
+	}
+	return out;
 }
 
 const tag = (name: string, s: string): string | undefined => new RegExp(`^\\s*<${name}>([\\s\\S]*?)</${name}>`).exec(s)?.[1];

@@ -1,0 +1,214 @@
+// Le câblage du mod, contre un faux Claude Code et un faux pont.
+
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+
+type Hook = ($: any, e: any, next: any) => any;
+
+/** Un processus tenu ouvert : ce qu'il reçoit, et ce qu'il écrit. */
+class Child {
+	readonly sent: any[] = [];
+	private readonly pieces: any[] = [];
+	private waiting: ((p: any) => void) | undefined;
+	closed = false;
+	write(piece: any): void {
+		if (this.waiting) this.waiting(piece);
+		else this.pieces.push(piece);
+		this.waiting = undefined;
+	}
+	/** Le pont transmet un message. */
+	say(m: object): void {
+		this.write({ stream: "stdout", text: `${JSON.stringify(m)}\n` });
+	}
+	read(): Promise<any> {
+		const p = this.pieces.shift();
+		return p ? Promise.resolve(p) : new Promise((ok) => (this.waiting = ok));
+	}
+	close(): void {
+		this.closed = true;
+		this.write({ exit: { code: 0 } });
+	}
+}
+
+let hooks: Map<string, Hook>;
+let children: Child[];
+let session: string;
+let status: (string | undefined)[];
+let runs: { argv: string[]; stdin: string }[];
+let env: Record<string, string>;
+/** Réponse à la prochaine instruction. */
+let submit: (p: any) => Promise<any>;
+let commands: any[];
+let aborted: string[];
+
+const $ = {
+	env: { get: async (n: string) => env[n] },
+	session: { id: async () => session, model: async () => "modele", cwd: async () => "/travail", version: async () => ({ version: "2" }), messages: async () => [{ role: "user", text: "avant", uuid: "h1", toolUses: [] }] },
+	process: {
+		open: async ({ argv }: any) => {
+			if (argv[0] === "absent") throw new Error("ENOENT");
+			const token = new Child();
+			children.push(token);
+			return { token };
+		},
+		send: async ({ token, text }: any) => {
+			if (token.closed) throw new Error("fermé");
+			token.sent.push(...text.trimEnd().split("\n").map((l: string) => JSON.parse(l)));
+		},
+		read: ({ token }: any) => token.read(),
+		close: async ({ token }: any) => token.close(),
+		run: async (argv: string[], { stdin }: any) => runs.push({ argv, stdin }),
+	},
+	clock: { sleep: (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms).unref()) },
+	ui: { status: (s?: string) => status.push(s), log: () => {} },
+	prompt: { submit: (p: any) => submit(p) },
+	command: { list: async () => [{ name: "cost" }], run: async (c: any) => (commands.push(c), { text: "3 centimes" }) },
+	turn: { abort: async ({ turnId }: any) => void aborted.push(turnId) },
+};
+
+const fire = (event: string, e: object, next: (e: any) => any = async () => ({})): Promise<any> => (hooks.get(event) as Hook)($, e, next);
+const settle = () => new Promise((ok) => setTimeout(ok, 5));
+const bridge = () => children[0] as Child;
+const sent = (type: string) => bridge().sent.filter((m) => m.type === type);
+const start = async () => {
+	await fire("session.start", { isInteractive: true });
+	await settle();
+};
+
+let instance = 0;
+beforeEach(async () => {
+	[hooks, children, session, status, runs, env, commands, aborted] = [new Map(), [], "s1", [], [], { HOME: "/moi" }, [], []];
+	submit = async () => ({});
+	// L'état du mod vit dans son module : un module neuf par essai.
+	const { register } = await import(`../hooks/register.ts?${++instance}`);
+	register((event: string, hook: Hook) => {
+		assert.ok(!hooks.has(event), `${event} en double`);
+		hooks.set(event, hook);
+	});
+});
+
+test("annonce puis historique", async () => {
+	await start();
+	assert.deepEqual(
+		bridge().sent.map((m) => m.type),
+		["hello", "history"],
+	);
+	assert.equal(bridge().sent[0].agent_session_id, "s1");
+	bridge().say({ type: "bridge", state: "held", message: "service arrêté" });
+	bridge().say({ type: "bridge", state: "connected" });
+	await settle();
+	assert.deepEqual(status, ["service arrêté", undefined]);
+});
+
+test("sessions non suivies", async () => {
+	await fire("session.start", { isInteractive: false });
+	env.TESKATL_DISABLE = "1";
+	await start();
+	assert.equal(children.length, 0);
+	env = { TESKATL_BIN: "absent" };
+	await start();
+	assert.deepEqual(status, ["commande teskatl introuvable"]);
+	assert.deepEqual(await fire("classic.PermissionRequest", { tool_name: "Bash", tool_input: {} }), {});
+	assert.equal(children.length, 0, "sans pont, le terminal décide seul");
+});
+
+test("instructions", async () => {
+	await start();
+	const prompts: any[] = [];
+	submit = async (p) => (prompts.push(p), {});
+	const say = async (id: string, text: string, delivery?: string) => {
+		bridge().say({ type: "prompt", command_id: id, content: [{ type: "text", text }], delivery });
+		await settle();
+		return sent("command_ack").at(-1);
+	};
+	assert.equal((await say("a", "salut", "steer")).status, "accepted");
+	assert.deepEqual(prompts[0], { text: "salut", asUser: true }, "sans tour, rien à réorienter");
+	await fire("turn.start", { turnId: "t", text: "salut" });
+	await say("b", "plutôt", "steer");
+	assert.equal(prompts[1].wait, false);
+	submit = async () => ({ drop: "the session was stopped and nobody has sent input since" });
+	const refused = await say("c", "encore");
+	assert.equal(refused.status, "rejected");
+	assert.match(refused.message, /terminal/);
+	await say("d", "/cost détail");
+	assert.deepEqual(commands, [{ command: "cost", args: "détail" }]);
+	submit = async (p) => (prompts.push(p), {});
+	await say("e", "/tmp/fichier");
+	assert.equal(prompts.at(-1).text, "/tmp/fichier");
+});
+
+test("interruption", async () => {
+	await start();
+	await fire("turn.start", { turnId: "t", text: "" });
+	bridge().say({ type: "cancel", command_id: "a", turn_id: "autre" });
+	bridge().say({ type: "cancel", command_id: "b", turn_id: "t" });
+	await settle();
+	assert.deepEqual(aborted, ["t"]);
+	assert.deepEqual(
+		sent("command_ack").map((a) => [a.command_id, a.status]),
+		[
+			["a", "rejected"],
+			["b", "accepted"],
+		],
+	);
+});
+
+test("approbation", async () => {
+	await start();
+	const e = { tool_name: "Bash", tool_input: { command: "ls" } };
+	for (const [decision, behavior] of [
+		["accept", "allow"],
+		["deny", "deny"],
+	] as const) {
+		const answer = fire("classic.PermissionRequest", e);
+		await settle();
+		const { id } = sent("approval_request").at(-1).approval;
+		bridge().say({ type: "approval_reply", command_id: id, approval_id: id, decision });
+		assert.equal((await answer).decision.behavior, behavior);
+		await settle();
+		assert.ok((children.at(-1) as Child).closed, "l'attente est libérée");
+		bridge().say({ type: "approval_reply", command_id: `${id}-tard`, approval_id: id, decision });
+		await settle();
+		assert.equal(sent("command_ack").at(-1).code, "approval_resolved");
+	}
+	const n = children.length;
+	const settled = { decision: { behavior: "deny" } };
+	assert.equal(await fire("classic.PermissionRequest", e, async () => settled), settled, "un hook de la personne a décidé");
+	assert.deepEqual(await fire("classic.PermissionRequest", { tool_name: "AskUserQuestion", tool_input: {} }), {});
+	assert.equal(children.length, n);
+	// Le pont s'arrête : la demande revient au terminal seul.
+	const answer = fire("classic.PermissionRequest", e);
+	await settle();
+	bridge().close();
+	assert.deepEqual(await answer, {});
+	await settle();
+	assert.ok(children.every((c) => c.closed));
+});
+
+test("changements de conversation", async () => {
+	await start();
+	const load = async (id: string, e: object) => {
+		await fire("session.load", e, async () => ((session = id), { id }));
+		await settle();
+		return [sent("bye").at(-1)?.reason, sent("hello").at(-1).link];
+	};
+	assert.deepEqual(await load("s2", { messages: [] }), ["new", { relation: "follows", agent_session_id: "s1" }]);
+	assert.deepEqual(await load("s1", { id: "s1" }), ["resume", { relation: "resumes", agent_session_id: "s1" }]);
+	assert.deepEqual(await load("s3", { messages: [{}] }), ["fork", { relation: "forks", agent_session_id: "s1" }]);
+	const n = bridge().sent.length;
+	await load("s3", { id: "s3", messages: [{}] });
+	assert.equal(bridge().sent.length, n, "un retour en arrière garde la conversation");
+});
+
+test("fin de session", async () => {
+	await start();
+	for (const reason of ["clear", "resume"]) await fire("session.end", { reason });
+	assert.equal(runs.length, 0);
+	bridge().close();
+	await settle();
+	await fire("session.end", { reason: "prompt_input_exit" });
+	assert.deepEqual(runs[0]?.argv, ["teskatl", "bridge", "--no-start"]);
+	const [hello, bye] = (runs[0]?.stdin ?? "").trimEnd().split("\n").map((l) => JSON.parse(l));
+	assert.equal(hello.agent_session_id, "s1");
+	assert.deepEqual(bye, { type: "bye", reason: "closed" });
+});

@@ -52,8 +52,9 @@ type link struct {
 	// reçu du démon.
 	sent uint64
 	acks []*proto.CommandAck
-	// welcomed : le démon a accueilli ce flux au moins une fois.
-	welcomed bool
+	// welcomed : le démon a accueilli ce flux au moins une fois. known : il
+	// suivait alors déjà la conversation, et l'historique est écarté.
+	welcomed, known bool
 	// delta est le fragment qui attend la suite.
 	delta   *proto.Event
 	timer   *time.Timer
@@ -96,6 +97,9 @@ func (l *link) push(m proto.Message) {
 		l.flushDelta()
 		l.enqueue(&proto.EventMsg{Event: m.Event})
 	case *proto.History:
+		if l.known {
+			return
+		}
 		l.flushDelta()
 		l.enqueue(&proto.History{Events: m.Events})
 	case *proto.ApprovalRequest:
@@ -339,6 +343,7 @@ func (l *link) welcome(w *proto.Welcome) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.welcomed && w.Resumed {
+		l.known = true
 		l.queue = slices.DeleteFunc(l.queue, func(it item) bool {
 			if it.typ != proto.TypeHistory {
 				return false
@@ -419,6 +424,8 @@ func (l *link) next() (line []byte, last bool) {
 		return l.queue[l.sent-l.first].numbered(l.sent), false
 	}
 	if len(l.acks) > 0 {
+		// Un accusé perdu avec la connexion n'est pas renvoyé : le démon a
+		// déjà clos la commande, au résultat inconnu, en la voyant tomber.
 		a := l.acks[0]
 		l.acks = l.acks[1:]
 		return encode(a), false

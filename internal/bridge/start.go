@@ -72,7 +72,10 @@ func serviceHold(show string) string {
 	if props["LoadState"] != "loaded" {
 		return ""
 	}
-	if slices.Contains([]string{"active", "activating", "deactivating", "reloading", "refreshing"}, props["ActiveState"]) {
+	if props["ActiveState"] == "active" {
+		return "service actif, mais il ne répond pas : systemctl --user restart teskatl"
+	}
+	if slices.Contains([]string{"activating", "deactivating", "reloading", "refreshing"}, props["ActiveState"]) {
 		return "service en cours de démarrage ou d'arrêt"
 	}
 	if !strings.HasPrefix(props["UnitFileState"], "enabled") {
