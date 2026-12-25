@@ -127,7 +127,10 @@ const receive = ($: any, m: Incoming): void => {
 			$.ui.status(m.state === "connected" ? undefined : (m.message ?? "démon Teskatl injoignable"));
 			return;
 		case "prompt":
-			void prompt($, m).catch((err) => reject(m.command_id, "agent_rejected", message(err)));
+			void prompt($, m).catch((err) => {
+				follower?.forget(m.command_id);
+				reject(m.command_id, "agent_rejected", message(err));
+			});
 			return;
 		case "cancel":
 			void cancel($, m).catch((err) => reject(m.command_id, "turn_ended", message(err)));
