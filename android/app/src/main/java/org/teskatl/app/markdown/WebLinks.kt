@@ -3,27 +3,30 @@ package org.teskatl.app.markdown
 // Adresses web écrites telles quelles dans un texte.
 object WebLinks {
     private val start = Regex("https?://[\\p{L}\\p{N}\\[]", RegexOption.IGNORE_CASE)
-    private val openable = Regex("^(https?://|mailto:).+", RegexOption.IGNORE_CASE)
+    private val openable = Regex("^(https?://|mailto:|tel:|sms:|geo:|market://).+", RegexOption.IGNORE_CASE)
 
     // Fin de l'adresse qui commence en [from], ou null s'il n'y en a pas. La
-    // ponctuation finale et une parenthèse fermée sans avoir été ouverte
-    // appartiennent à la phrase.
+    // ponctuation finale appartient à la phrase, comme une parenthèse fermée sans
+    // avoir été ouverte et tout ce qui la suit.
     fun end(s: String, from: Int, to: Int = s.length): Int? {
         if (s[from] != 'h' && s[from] != 'H') return null
         if (from > 0 && s[from - 1].isLetterOrDigit()) return null
         val m = start.matchAt(s, from)?.takeIf { it.range.last < to } ?: return null
-        var end = m.range.last + 1
-        while (end < to && !s[end].isWhitespace() && s[end] !in "<>`\"«»“”") end++
-        while (end > m.range.last + 1) {
-            val last = s[end - 1]
-            val open = when (last) { ')' -> '('; ']' -> '['; else -> null }
-            val drop = if (open == null) last in "?!.,:;*_~'’…" else {
-                val url = s.substring(from, end)
-                url.count { it == last } > url.count { it == open }
+        var end = m.range.last
+        var round = 0
+        var square = 0
+        while (end < to && !s[end].isWhitespace() && s[end] !in "<>`\"«»“”") {
+            when (s[end]) {
+                '(' -> round++
+                ')' -> if (round-- == 0) break
+                '[' -> square++
+                ']' -> if (square-- == 0) break
+                // Adresses énumérées sans espace.
+                ',', ';' -> if (start.matchesAt(s, end + 1)) break
             }
-            if (!drop) break
-            end--
+            end++
         }
+        while (end > m.range.last + 1 && s[end - 1] in "?!.,:;*_~'’…") end--
         return end
     }
 

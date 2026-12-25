@@ -235,6 +235,10 @@ class LogicTest {
         assertEquals(listOf(wiki to wiki), links("(cf. $wiki)"))
         assertEquals(listOf("page" to wiki), links("[page]($wiki \"Titre\")"))
         for (s in listOf("`$pr`", "https://", "http", "xhttps://a.org", "<b>")) assertEquals(s, emptyList<Any>(), links(s))
+        // Ce qui suit l'adresse sans espace n'en fait pas partie.
+        for (s in listOf("https://a.org,https://b.org", "https://a.org;https://b.org")) assertEquals(s, listOf("https://a.org", "https://b.org"), links(s).map { it.second })
+        for (s in listOf("(https://a.org)suite", "(https://a.org)[1]", "[https://a.org],", "https://a.org)))")) assertEquals(s, listOf("https://a.org"), links(s).map { it.second })
+        for (s in listOf("http://[::1]:80/x", "https://a.org/1,2;3")) assertEquals(s, listOf(s), links(s).map { it.second })
         val text = "Voir <$pr>, [page]($wiki) et **$pr**"
         for (n in 0..text.length) Markdown.inlines(text.take(n))
     }
@@ -246,6 +250,7 @@ class LogicTest {
             WebLinks.split("*Lis* http://a.org/x.\nMerci"),
         )
         assertEquals("https://a.org/X", WebLinks.target("Https://a.org/X"))
+        assertEquals("tel:+33100000000", WebLinks.target("tel:+33100000000"))
         for (s in listOf("src/main.go", "file:///etc/hosts", "intent://x", "")) assertEquals(s, null, WebLinks.target(s))
     }
 
