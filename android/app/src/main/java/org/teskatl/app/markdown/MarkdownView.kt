@@ -291,13 +291,13 @@ private fun AnnotatedString.Builder.appendLink(link: Inline.Link, color: Color) 
 
 // Texte sans Markdown dont les adresses web s'ouvrent au toucher.
 @Composable
-fun LinkedText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+fun LinkedText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
     val linked = remember(text, color) {
         buildAnnotatedString {
             for (part in WebLinks.split(text)) if (part is Inline.Link) appendLink(part, color) else append((part as Inline.Text).text)
         }
     }
-    Text(linked, modifier, style = style, color = color)
+    Text(linked, modifier, style = style, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
 // Nom lisible d'un langage de bloc de code.

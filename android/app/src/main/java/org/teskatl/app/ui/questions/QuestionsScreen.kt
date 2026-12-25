@@ -48,6 +48,7 @@ import org.teskatl.app.R
 import org.teskatl.app.data.AnswerDraft
 import org.teskatl.app.data.QuestionDraft
 import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.markdown.LinkedText
 import org.teskatl.app.model.Decider
 import org.teskatl.app.model.Question
 import org.teskatl.app.model.QuestionOption
@@ -201,7 +202,7 @@ private fun QuestionBlock(state: QuestionsUiState, q: Questionnaire, i: Int, que
         val rank = if (q.questions.size > 1) stringResource(R.string.question_rank, i + 1, q.questions.size) else null
         val label = listOfNotNull(rank, question.header).joinToString(" · ")
         if (label.isNotEmpty()) Text(label, style = Teskatl.type.labelStrong, color = c.primary)
-        Text(question.text, style = Teskatl.type.listTitle, color = c.onSurface, modifier = Modifier.semantics { heading() })
+        LinkedText(question.text, Teskatl.type.listTitle, c.onSurface, Modifier.semantics { heading() })
         val kept = q.resolution?.takeIf { it.outcome == QuestionOutcome.ANSWERED }
         if (kept != null) KeptAnswer(kept.answers.firstOrNull { it.question == i }?.let { answerText(question, it) })
         // Close ailleurs : la saisie reste lisible, sans passer pour la

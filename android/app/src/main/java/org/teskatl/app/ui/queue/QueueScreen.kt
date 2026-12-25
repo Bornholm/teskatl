@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 import org.teskatl.app.R
 import org.teskatl.app.ui.failureText
 import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.markdown.LinkedText
 import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.OutgoingCommand
@@ -152,7 +153,7 @@ private fun QueueCard(e: QueueEntry, onDelete: (String) -> Unit) {
                     )
                     e.session?.let { AgentChip(agentDisplay(it.agent)) }
                 }
-                Text(cmd.text, style = Teskatl.type.message, color = c.onSurface)
+                LinkedText(cmd.text, Teskatl.type.message, c.onSurface)
                 Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (cmd.undeliverable) {
                         Icon(TkIcons.Warning, null, Modifier.size(14.dp), tint = c.error)

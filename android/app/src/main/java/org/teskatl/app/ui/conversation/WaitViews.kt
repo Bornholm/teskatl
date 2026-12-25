@@ -129,9 +129,7 @@ fun QuestionBanner(waiting: List<Questionnaire>, answerable: Boolean, onOpen: (Q
     val q = waiting.firstOrNull() ?: return
     val count = waiting.sumOf { it.questions.size }
     WaitBox(TkIcons.Help, if (count == 1) stringResource(R.string.question_banner_one) else plural(R.plurals.question_banner, count)) {
-        Text(
-            q.questions.firstOrNull()?.text.orEmpty(), style = Teskatl.type.body, color = c.onAttentionContainer, maxLines = 3, overflow = TextOverflow.Ellipsis,
-        )
+        LinkedText(q.questions.firstOrNull()?.text.orEmpty(), Teskatl.type.body, c.onAttentionContainer, maxLines = 3)
         PillButton(stringResource(if (answerable) R.string.question_answer else R.string.question_read), { onOpen(q) }, Modifier.fillMaxWidth())
     }
 }
