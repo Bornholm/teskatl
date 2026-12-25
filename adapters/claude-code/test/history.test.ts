@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chunks, historyEvents, type Row } from "../hooks/history.ts";
-import { MAX_ARGUMENTS, MAX_OUTPUT, args, output, textOf, typed } from "../hooks/text.ts";
+import { MAX_ARGUMENTS, MAX_OUTPUT, args, output, pieces, textOf, typed } from "../hooks/text.ts";
 
 const user = (uuid: string, text: string): Row => ({ role: "user", text, uuid });
 const agent = (uuid: string, text: string, toolUses: Row["toolUses"] = []): Row => ({ role: "assistant", text, uuid, toolUses });
@@ -35,6 +35,12 @@ test("découpage", () => {
 	assert.ok(parts.length > 5 && parts.every((p) => p.length > 0));
 	assert.equal(chunks(events, 10).length, events.length, "un événement trop grand part seul");
 	assert.deepEqual(chunks([]), []);
+});
+
+test("morceaux", () => {
+	assert.deepEqual(pieces("ab😀cd", 3), ["ab", "😀c", "d"]);
+	assert.deepEqual(pieces("abc", 3), ["abc"]);
+	assert.deepEqual(pieces("", 3), []);
 });
 
 test("textes", () => {

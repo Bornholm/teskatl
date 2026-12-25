@@ -29,6 +29,7 @@ import type { Register } from "claude-code";
 import { Follower, isDialog } from "./follower.ts";
 import { chunks, historyEvents, type Row } from "./history.ts";
 import { CAPABILITIES, type ApprovalReply, type Cancel, type Hello, type Incoming, type Outgoing, type Prompt, type Resolution } from "./protocol.ts";
+import { pieces } from "./text.ts";
 
 /** Octets écrits au pont d'un coup, au plus. */
 const MAX_WRITE = 1 << 20;
@@ -89,7 +90,7 @@ const writer = async ($: any): Promise<void> => {
 			let text = queue.shift() as string;
 			while (queue.length > 0 && text.length + (queue[0] as string).length <= MAX_WRITE) text += queue.shift();
 			// Une ligne plus longue part en morceaux : le pont lit un flux.
-			for (let i = 0; i < text.length; i += MAX_WRITE) await $.process.send({ token: bridge, text: text.slice(i, i + MAX_WRITE) });
+			for (const piece of pieces(text, MAX_WRITE)) await $.process.send({ token: bridge, text: piece });
 		}
 		if (bridge && queue.length === 0 && holds.length === 0) await new Promise<void>((ok) => (wake = ok));
 	}
@@ -152,7 +153,10 @@ const prompt = async ($: any, m: Prompt): Promise<void> => {
 			// /compact peut durer.
 			ack(m.command_id);
 			$.command.run({ command: command[1], ...(command[2] ? { args: command[2] } : {}) }).then(
-				(r: { text?: string }) => follower === f && f.commandDone(r.text),
+				(r: { text?: string }) => {
+					if (follower === f) f.commandDone(r.text);
+					f.forget(m.command_id);
+				},
 				(err: unknown) => {
 					f.forget(m.command_id);
 					$.ui.log(`/${command[1]} : ${message(err)}`, { to: "debug" });
@@ -166,10 +170,11 @@ const prompt = async ($: any, m: Prompt): Promise<void> => {
 		(r: { drop?: string }) => r.drop,
 		(err: unknown) => message(err),
 	);
+	// Un refus peut suivre l'accusé : le message n'arrivera plus.
+	void submitted.then((drop: string | undefined) => drop && f.forget(m.command_id));
 	// Pendant un tour, l'envoi ne se résout qu'à l'entrée de l'instruction.
 	const drop = await (busy ? Promise.race([submitted, $.clock.sleep(QUEUED_AFTER)]) : submitted);
 	if (!drop) return ack(m.command_id);
-	f.forget(m.command_id);
 	// Après Échap ou Ctrl+C au terminal, Claude Code n'accepte plus rien d'un
 	// mod avant la prochaine saisie de la personne à ce terminal.
 	const stopped = /session was stopped/.test(drop);

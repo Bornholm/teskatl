@@ -47,7 +47,7 @@ The daemon, the local contract, the CLI and the mobile core must not know any ag
   TESKATL_CLAUDE_CONFORMANCE=1 go test ./adapters/claude-code
   ```
 
-  `claude plugin validate adapters/claude-code` also checks the plugin the way Claude Code loads it, `hooks/register.ts` included. `make adapter-claude-code` leaves that file out, because its types come from Claude Code.
+  `claude plugin validate adapters/claude-code` also checks the plugin the way Claude Code loads it, with Claude Code's own types. `make adapter-claude-code` tests `hooks/register.ts` with a fake engine, and types it loosely, because those types are not in the repository.
 
 When you run a daemon by hand during development, point it at throwaway paths so it does not touch your real one:
 
