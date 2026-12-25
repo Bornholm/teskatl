@@ -19,7 +19,9 @@ import org.teskatl.app.markdown.Align
 import org.teskatl.app.markdown.Block
 import org.teskatl.app.markdown.DiffKind
 import org.teskatl.app.markdown.DiffParser
+import org.teskatl.app.markdown.Inline
 import org.teskatl.app.markdown.Markdown
+import org.teskatl.app.markdown.WebLinks
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
 import org.teskatl.app.model.Capability
@@ -209,6 +211,42 @@ class LogicTest {
         assertTrue(blocks[0] is Block.Heading)
         assertTrue(blocks.any { it is Block.ListBlock })
         assertTrue(blocks.any { it is Block.Quote })
+    }
+
+    private fun links(text: String): List<Pair<String, String>> {
+        fun walk(l: List<Inline>): List<Inline.Link> = l.flatMap {
+            when (it) {
+                is Inline.Link -> listOf(it)
+                is Inline.Strong -> walk(it.children)
+                is Inline.Emphasis -> walk(it.children)
+                else -> emptyList()
+            }
+        }
+        return walk(Markdown.inlines(text)).map { it.text to it.url }
+    }
+
+    @Test
+    fun `une adresse web écrite telle quelle est un lien`() {
+        val pr = "https://example.org/a_b_c/pull/412"
+        for (s in listOf(pr, "Voir $pr.", "($pr)", "**$pr**", "*$pr*", "« $pr »", "<$pr>", "PR : $pr, prête", "[$pr]($pr)")) {
+            assertEquals(s, listOf(pr to pr), links(s))
+        }
+        val wiki = "https://example.org/wiki/A_(b)"
+        assertEquals(listOf(wiki to wiki), links("(cf. $wiki)"))
+        assertEquals(listOf("page" to wiki), links("[page]($wiki \"Titre\")"))
+        for (s in listOf("`$pr`", "https://", "http", "xhttps://a.org", "<b>")) assertEquals(s, emptyList<Any>(), links(s))
+        val text = "Voir <$pr>, [page]($wiki) et **$pr**"
+        for (n in 0..text.length) Markdown.inlines(text.take(n))
+    }
+
+    @Test
+    fun `un texte sans Markdown garde tout sauf ses adresses`() {
+        assertEquals(
+            listOf(Inline.Text("*Lis* "), Inline.Link("http://a.org/x", "http://a.org/x"), Inline.Text(".\nMerci")),
+            WebLinks.split("*Lis* http://a.org/x.\nMerci"),
+        )
+        assertEquals("https://a.org/X", WebLinks.target("Https://a.org/X"))
+        for (s in listOf("src/main.go", "file:///etc/hosts", "intent://x", "")) assertEquals(s, null, WebLinks.target(s))
     }
 
     private fun cell(text: String) = Markdown.inlines(text)

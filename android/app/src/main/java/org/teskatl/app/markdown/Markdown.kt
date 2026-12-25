@@ -186,7 +186,8 @@ object Markdown {
         return blocks
     }
 
-    // Analyse en ligne : `code`, **gras**, *italique* ou _italique_, liens.
+    // Analyse en ligne : `code`, **gras**, *italique* ou _italique_, liens et
+    // adresses web écrites telles quelles.
     fun inlines(text: String): List<Inline> = InlineParser(text).parse(0, text.length)
 
     private class InlineParser(val s: String) {
@@ -202,6 +203,14 @@ object Markdown {
             var i = from
             while (i < to) {
                 val c = s[i]
+                val web = WebLinks.end(s, i, to)
+                if (web != null) {
+                    flush()
+                    val url = s.substring(i, web)
+                    out += Inline.Link(url, url)
+                    i = web
+                    continue
+                }
                 when {
                     c == '\\' && i + 1 < to && s[i + 1] in "\\`*_[]()#+-.!>" -> {
                         buf.append(s[i + 1])
@@ -242,13 +251,24 @@ object Markdown {
                             continue
                         }
                     }
+                    // <https://…> : les chevrons ne se montrent pas.
+                    c == '<' && i + 1 < to -> {
+                        val end = s.indexOf('>', i + 1).takeIf { it in 0 until to }
+                        if (end != null && WebLinks.end(s, i + 1, end) == end) {
+                            i++
+                            flush()
+                            out += Inline.Link(s.substring(i, end), s.substring(i, end))
+                            i = end + 1
+                            continue
+                        }
+                    }
                     c == '[' -> {
                         val close = s.indexOf(']', i + 1).takeIf { it in 0 until to }
                         if (close != null && close + 1 < to && s[close + 1] == '(') {
-                            val paren = s.indexOf(')', close + 2).takeIf { it in 0 until to }
+                            val paren = closingParen(close + 2, to)
                             if (paren != null) {
                                 flush()
-                                out += Inline.Link(s.substring(i + 1, close), s.substring(close + 2, paren).trim())
+                                out += Inline.Link(s.substring(i + 1, close), destination(s.substring(close + 2, paren)))
                                 i = paren + 1
                                 continue
                             }
@@ -260,6 +280,22 @@ object Markdown {
             }
             flush()
             return out
+        }
+
+        // Parenthèse qui ferme la cible d'un lien : une adresse peut en
+        // contenir des paires.
+        private fun closingParen(from: Int, to: Int): Int? {
+            var depth = 0
+            for (i in from until to) when (s[i]) {
+                '(' -> depth++
+                ')' -> if (depth-- == 0) return i
+            }
+            return s.indexOf(')', from).takeIf { it in 0 until to }
+        }
+
+        // Cible sans ses chevrons ni le titre qui peut la suivre.
+        private fun destination(raw: String): String = raw.trim().let {
+            if (it.startsWith("<") && '>' in it) it.substring(1, it.indexOf('>')) else it.split(' ', '\n', limit = 2)[0]
         }
     }
 }

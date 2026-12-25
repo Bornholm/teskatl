@@ -279,11 +279,25 @@ private fun AnnotatedString.Builder.appendInlines(inlines: List<Inline>, c: Tesk
             }
             is Inline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendInlines(i.children, c) }
             is Inline.Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInlines(i.children, c) }
-            is Inline.Link -> withLink(
-                LinkAnnotation.Url(i.url, TextLinkStyles(SpanStyle(color = c.primary, textDecoration = TextDecoration.Underline))),
-            ) { append(i.text) }
+            is Inline.Link -> appendLink(i, c.primary)
         }
     }
+}
+
+private fun AnnotatedString.Builder.appendLink(link: Inline.Link, color: Color) {
+    val url = WebLinks.target(link.url) ?: return append(link.text)
+    withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = color, textDecoration = TextDecoration.Underline)))) { append(link.text) }
+}
+
+// Texte sans Markdown dont les adresses web s'ouvrent au toucher.
+@Composable
+fun LinkedText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+    val linked = remember(text, color) {
+        buildAnnotatedString {
+            for (part in WebLinks.split(text)) if (part is Inline.Link) appendLink(part, color) else append((part as Inline.Text).text)
+        }
+    }
+    Text(linked, modifier, style = style, color = color)
 }
 
 // Nom lisible d'un langage de bloc de code.
