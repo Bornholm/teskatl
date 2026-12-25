@@ -23,7 +23,7 @@ quoted=$(sed -n 's/^# (\(SHA256:[^)]*\)).*/\1/p' "$push")
 # package <version> : paquet généré pour cette version, avec de fausses sommes.
 package() {
 	local v=$1 f
-	for f in "teskatl-pi_$v" "teskatl_${v}_linux_amd64" "teskatl_${v}_linux_arm64"; do
+	for f in "teskatl-pi_$v" "teskatl-claude-code_$v" "teskatl_${v}_linux_amd64" "teskatl_${v}_linux_arm64"; do
 		printf '%064d  %s.tar.gz\n' 0 "$f"
 	done >"$tmp/sums"
 	sh scripts/aur.sh "v$v" "$tmp/sums" "$tmp/$v" >/dev/null
