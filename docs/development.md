@@ -3,7 +3,7 @@
 ## Requirements
 
 - Go 1.27 or newer, for the daemon, the relay and the mobile core.
-- Node.js, for the Pi extension's type check and tests. CI uses Node 26.
+- Node.js, for the type checks and tests of the adapters. CI uses Node 26.
 - For the app: JDK 21, the Android SDK and NDK 27.2.12479018 (see [android.md](android.md)).
 
 ## Make targets
@@ -16,6 +16,7 @@ make test-race    # go test -race ./...
 make lint         # make neutral, gofmt check, go vet
 make neutral      # no agent-specific names outside adapters/
 make adapter-pi   # Pi extension: npm ci, tsc --noEmit, node --test
+make adapter-claude-code   # same for the Claude Code plugin
 make aar          # Android archive of the mobile core, then mobile/check-aar.sh
 make dist VERSION=v0.2.0   # release archives in dist/, GNU tar required (see releasing.md)
 make test-release           # tests of the versions derived from release tags
@@ -26,7 +27,7 @@ make test-release-apk       # release APK signing with a throwaway keystore (And
 
 ## Agent neutrality
 
-The daemon, the local contract, the CLI and the mobile core must not know any agent (rule PF-09 of the specification). `make neutral` greps `cmd`, `internal`, `proto` and `mobile` for Pi's name and for Pi-specific event and API names, and fails on a match. Anything specific to an agent belongs in its adapter under `adapters/`.
+The daemon, the local contract, the CLI and the mobile core must not know any agent (rule PF-09 of the specification). `make neutral` greps `cmd`, `internal`, `proto` and `mobile` for the names of the supported agents and for Pi-specific event and API names, and fails on a match. Anything specific to an agent belongs in its adapter under `adapters/`.
 
 ## Tests
 
@@ -40,6 +41,14 @@ The daemon, the local contract, the CLI and the mobile core must not know any ag
   TESKATL_PI_CONFORMANCE=1 go test ./adapters/pi -run TestPiConformance
   ```
 
+- `adapters/claude-code` has the same kind of tests against a real interactive Claude Code, plus scenarios typed at its terminal. They use a temporary configuration and a fake Messages API server on `127.0.0.1`, so they need no account and spend no quota. They need `claude` and `script` in the `PATH`. With `TESKATL_CLAUDE_LOGS=<directory>`, a failed test leaves Claude Code's debug log and the bridge's log there:
+
+  ```sh
+  TESKATL_CLAUDE_CONFORMANCE=1 go test ./adapters/claude-code
+  ```
+
+  `claude plugin validate adapters/claude-code` also checks the plugin the way Claude Code loads it, `hooks/register.ts` included. `make adapter-claude-code` leaves that file out, because its types come from Claude Code.
+
 When you run a daemon by hand during development, point it at throwaway paths so it does not touch your real one:
 
 ```sh
@@ -52,10 +61,10 @@ teskatl daemon
 `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, with no secrets. Pushing a tag only runs the release workflow ([releasing.md](releasing.md)).
 
 - `make neutral`, `make lint`, `go test -race ./...`, `make test-release` and `make dist VERSION=v0.0.0-rc.1` (every published platform must build);
-- `make adapter-pi`;
+- `make adapter-pi` and `make adapter-claude-code`;
 - `make aar`, then `./gradlew assembleDebug testDebugUnitTest`, then `make test-release-apk`.
 
-The Pi conformance test does not run in CI.
+The tests against a real Pi or Claude Code do not run in CI.
 
 ## Repository layout
 
@@ -73,8 +82,10 @@ The Pi conformance test does not run in CI.
 | `internal/files` | storage of exchanged files |
 | `internal/store` | bbolt state file |
 | `internal/conformance`, `internal/testadapter` | adapter conformance suite, fake adapter |
+| `internal/bridge` | connection to the daemon for adapters that cannot hold one (`teskatl bridge`) |
 | `mobile` | gomobile core for the app |
 | `adapters/pi` | Pi extension (TypeScript) |
+| `adapters/claude-code` | Claude Code plugin (TypeScript) |
 | `android` | Android app |
 | `deploy/systemd` | systemd units for the daemon and the relay |
 | `scripts` | release scripts |

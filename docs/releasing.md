@@ -20,9 +20,10 @@ Started by hand (Actions tab, "Run workflow"), the workflow is a dry run. It bui
 | `teskatl_<version>_linux_{amd64,arm64}.tar.gz` | daemon and CLI, systemd user unit, `README.md`, user docs, `LICENSE` |
 | `teskatl_<version>_darwin_{amd64,arm64}.tar.gz` | daemon and CLI for macOS, built but untested |
 | `teskatl-relay_<version>_linux_{amd64,arm64}.tar.gz` | relay, systemd system unit, `README.md`, user docs, `LICENSE` |
-| `teskatl_<version>_linux_{amd64,arm64}.{deb,pkg.tar.zst}` | Debian and pacman packages: daemon, CLI, systemd user unit, Pi extension |
+| `teskatl_<version>_linux_{amd64,arm64}.{deb,pkg.tar.zst}` | Debian and pacman packages: daemon, CLI, systemd user unit, Pi extension, Claude Code plugin |
 | `teskatl-relay_<version>_linux_{amd64,arm64}.{deb,pkg.tar.zst}` | Debian and pacman packages: relay, systemd system unit |
 | `teskatl-pi_<version>.tar.gz` | Pi extension as source, with `LICENSE`: `tar xzf`, then `pi install ./teskatl-pi_<version>` |
+| `teskatl-claude-code_<version>.tar.gz` | Claude Code plugin as source, with `LICENSE`. Its `plugin.json` carries the release's version |
 | `teskatl_<version>_android.apk` | signed Android app (arm64-v8a and x86_64) |
 | `SHA256SUMS` | SHA-256 sums of all these files |
 

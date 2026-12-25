@@ -17,6 +17,10 @@ Another daemon already holds the socket or the state file. The Pi extension star
 
 Check that Pi and the daemon use the same `TESKATL_SOCKET`, and read the extension log (set `TESKATL_PI_LOG` to a file). `TESKATL_DISABLE=1` in Pi's environment turns the extension off.
 
+## Claude Code does not see the daemon
+
+The plugin shows the reason under Claude Code's prompt. `commande teskatl introuvable` means that `teskatl` is not in the `PATH` Claude Code runs with; set `TESKATL_BIN` to its full path. If it says that the command is too old, install the release that the plugin comes from. For the details, set `TESKATL_BRIDGE_LOG` to a file, or start `claude --debug`.
+
 ## The phone does not find the machine outside the local network
 
 - `teskatl doctor` must show a reserved circuit on the relay and a successful rendezvous registration. Without a relay, the machine is only reachable on its local network.

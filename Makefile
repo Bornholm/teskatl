@@ -1,4 +1,4 @@
-.PHONY: all build relay dist packages test-release test-release-apk test-packages test test-race lint neutral adapter-pi adapter-pi-deps aar aar-check install install-service install-relay uninstall uninstall-relay
+.PHONY: all build relay dist packages test-release test-release-apk test-packages test test-race lint neutral adapter-pi adapter-pi-deps adapter-claude-code aar aar-check install install-service install-relay uninstall uninstall-relay
 
 all: lint test
 
@@ -13,7 +13,7 @@ relay:
 	go build -trimpath -ldflags "-X main.version=$(VERSION)" -o build/bin/teskatl-relay ./cmd/teskatl-relay
 
 # Archives de release dans dist/ : binaires statiques des plateformes
-# publiées et extension Pi (voir scripts/dist.sh et docs/releasing.md).
+# publiées, extension Pi et mod Claude Code (voir scripts/dist.sh et docs/releasing.md).
 # VERSION est obligatoire ici : la valeur par défaut (git describe) n'est pas
 # un tag de release.
 dist:
@@ -101,7 +101,7 @@ lint: neutral
 # Le démon, le contrat, le CLI et la façade mobile ne connaissent aucun agent (PF-09) : aucun
 # nom d'agent ni de mécanisme propre à un agent dans leur code.
 NEUTRAL_DIRS := cmd internal proto mobile
-NEUTRAL_PATTERN := (?<![\p{L}\w])[Pp]i(?![\p{L}\w])|pi-coding-agent|earendil|sendUserMessage|deliverAs|agent_settled|agent_end|session_shutdown|session_start|message_update|tool_execution
+NEUTRAL_PATTERN := (?i:claude|anthropic)|(?<![\p{L}\w])[Pp]i(?![\p{L}\w])|pi-coding-agent|earendil|sendUserMessage|deliverAs|agent_settled|agent_end|session_shutdown|session_start|message_update|tool_execution
 
 neutral:
 	@if LC_ALL=C.UTF-8 grep -rnIP '$(NEUTRAL_PATTERN)' $(NEUTRAL_DIRS); then \
@@ -117,6 +117,16 @@ adapter-pi-deps:
 adapter-pi: adapter-pi-deps
 	cd $(ADAPTER_PI) && npx tsc --noEmit -p .
 	cd $(ADAPTER_PI) && node --test --test-timeout=20000 'test/*.test.ts'
+
+# Mod Claude Code : types et tests de sa partie qui ne dépend pas de Claude
+# Code. Les essais dans un vrai Claude Code demandent
+# TESKATL_CLAUDE_CONFORMANCE=1 (voir docs/development.md).
+ADAPTER_CLAUDE_CODE := adapters/claude-code
+
+adapter-claude-code:
+	cd $(ADAPTER_CLAUDE_CODE) && npm ci --ignore-scripts --no-audit --no-fund
+	cd $(ADAPTER_CLAUDE_CODE) && npx tsc --noEmit -p .
+	cd $(ADAPTER_CLAUDE_CODE) && node --test --test-timeout=20000 'test/*.test.ts'
 
 # Android : archive de la façade mobile (mobile/), pour l'application.
 # gomobile et gobind sont construits dans build/bin (ignoré par git), aux

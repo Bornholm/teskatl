@@ -1,6 +1,7 @@
 #!/bin/sh
 # Archives de release dans dist/ (ou $DIST_DIR) : teskatl et teskatl-relay
-# pour chaque plateforme publiée, et l'extension Pi en sources.
+# pour chaque plateforme publiée, l'extension Pi et le mod Claude Code en
+# sources.
 #
 # Usage : scripts/dist.sh <version>, par exemple v1.2.3 ou v1.2.3-rc.1
 # (format vérifié par scripts/release-version.sh). La version est
@@ -48,7 +49,7 @@ pack() {
 }
 
 # Documentation d'usage jointe aux binaires, reprise par les paquets.
-DOCS="cli configuration install pi-adapter relay troubleshooting"
+DOCS="claude-code-adapter cli configuration install pi-adapter relay troubleshooting"
 
 # binary <commande> <unité systemd> <os/arch>
 binary() {
@@ -84,3 +85,13 @@ mkdir -p "$work/$pi"
 cp -R adapters/pi/index.ts adapters/pi/src adapters/pi/package.json \
 	adapters/pi/package-lock.json adapters/pi/tsconfig.json LICENSE "$work/$pi/"
 pack "$pi"
+
+# Mod Claude Code : un plugin et son propre marketplace, dans le même
+# répertoire. Sa version est celle de la release : Claude Code s'y fie pour
+# les mises à jour.
+cc=teskatl-claude-code_$version
+mkdir -p "$work/$cc"
+cp -R adapters/claude-code/.claude-plugin adapters/claude-code/hooks adapters/claude-code/README.md LICENSE "$work/$cc/"
+rm -rf "$work/$cc/.claude-plugin/types"
+sed "s/\"version\": \"[^\"]*\"/\"version\": \"$version\"/" adapters/claude-code/.claude-plugin/plugin.json >"$work/$cc/.claude-plugin/plugin.json"
+pack "$cc"

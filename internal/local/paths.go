@@ -24,6 +24,12 @@ func DefaultSocketPath() string {
 	if p := os.Getenv(EnvSocket); p != "" {
 		return p
 	}
+	return UserSocketPath()
+}
+
+// UserSocketPath rend le chemin du socket sans tenir compte de
+// $TESKATL_SOCKET : celui où écoute le service systemd de l'utilisateur.
+func UserSocketPath() string {
 	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
 		return filepath.Join(d, "teskatl", "daemon.sock")
 	}

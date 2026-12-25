@@ -99,9 +99,9 @@ Going back to a development build from before v0.1.0 is not supported. Such a bu
 
 | Variable | Used by | Effect |
 |---|---|---|
-| `TESKATL_SOCKET` | CLI, daemon, Pi extension | daemon socket path |
+| `TESKATL_SOCKET` | CLI, daemon, adapters | daemon socket path |
 | `TESKATL_STATE` | CLI, daemon | state file path; config, identity and files sit next to it |
 | `TESKATL_CLIENT_STATE` | terminal client (`teskatl remote`, `--remote`) | state directory of the client |
 | `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` | CLI, daemon | base of the default socket and state paths |
 
-The Pi extension reads more variables (spawning, limits on the files it sends). They are listed in [pi-adapter.md](pi-adapter.md#environment-variables).
+The Pi extension reads more variables (spawning, limits on the files it sends). They are listed in [pi-adapter.md](pi-adapter.md#environment-variables). For the Claude Code plugin, see [claude-code-adapter.md](claude-code-adapter.md#environment-variables).

@@ -1,0 +1,66 @@
+# Claude Code plugin
+
+The plugin in `adapters/claude-code` connects a Claude Code session to the Teskatl daemon. It is a mod, a set of function hooks that Claude Code runs in its own process. It listens to what the session does, translates it into the common model, and submits the instructions that come from phones.
+
+It was tested with Claude Code 2.1.358. Function hooks are recent, so an older version may not load the plugin. An organization can also forbid plugins.
+
+## Installing
+
+The folder holds the plugin and a marketplace that lists it. The `teskatl` command must be in your `PATH`.
+
+```sh
+claude plugin marketplace add /path/to/teskatl/adapters/claude-code   # or /usr/share/teskatl/claude-code
+claude plugin install teskatl@teskatl
+```
+
+Then start `claude` as usual. Each session you open in a terminal shows up on the phone, with the conversation so far. To try the plugin in one session only, run `claude --plugin-dir /path/to/teskatl/adapters/claude-code`.
+
+Claude Code reads the plugin from that folder, so a package upgrade or a `git pull` updates it. Restart the open sessions to load the new version.
+
+To remove it, run `claude plugin uninstall teskatl@teskatl`, then `claude plugin marketplace remove teskatl`.
+
+`claude -p` and programs built on the Agent SDK are ignored, unless `TESKATL_HEADLESS=1` is set.
+
+## The connection to the daemon
+
+A mod cannot hold a socket open, so the plugin starts `teskatl bridge` next to each session. That process keeps the connection, buffers what the daemon has not logged yet, and reconnects. It starts the daemon under the same rules as the [Pi extension](pi-adapter.md#loading-the-extension), and leaves it alone if the systemd service is enabled.
+
+Without the daemon, or if the bridge stops, Claude Code works as if the plugin were not there. A line under the prompt says what is wrong.
+
+## Approvals
+
+Teskatl does not approve or refuse anything by itself, and does not change Claude Code's permission rules. When Claude Code asks you about a tool call, the dialog opens in the terminal as usual and the request also reaches the phone. The first answer wins, and the other side closes. The phone can accept once or refuse. The other choices, such as "don't ask again", stay in the terminal.
+
+A request that waits has no time limit. If the connection drops, it stays open in the terminal.
+
+Requests are rare in auto mode, because Claude Code decides most of them itself. Your own `PermissionRequest` hooks run first, and what they decide never reaches the phone.
+
+Claude Code also asks for things that are not a yes or no, such as a question with options or a plan to approve. The phone says that the session waits for an answer in the terminal, with the question, and you have to answer there.
+
+## Instructions
+
+- During a turn, an instruction can steer the agent, which reads it after the current tool call, or wait for the end of the turn.
+- An instruction that starts with `/` and names a command runs it, as in the terminal: `/compact`, `/clear`, your own commands and skills. The phone gets the text a command prints. A command that opens a screen shows it in the terminal only.
+- The terminal shows `Prompt from the teskatl plugin` above what comes from the phone.
+- After you press Escape or Ctrl+C in the terminal, Claude Code accepts nothing from a plugin until you type something there. The phone then gets a refusal that says so. Interrupting from the phone does not have this effect.
+
+`/clear`, `/resume` and `/branch` open another session on the phone, linked to the previous one.
+
+## Not supported yet
+
+- Files and images, in either direction. An image pasted in the terminal shows as `[image]`.
+- Answering questions from the phone, the task list, and changing the model. The phone does show the current model.
+- What happens inside a subagent. You see the call that starts it and its result. Its approval requests do reach the phone.
+- Dates in the history sent when a conversation is resumed. Claude Code does not give them to plugins. That history starts at the last compaction, and leaves out the instructions given during a turn.
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `TESKATL_SOCKET` | daemon socket path |
+| `TESKATL_BIN` | `teskatl` command to use (default `teskatl`) |
+| `TESKATL_NO_SPAWN=1` | never start the daemon |
+| `TESKATL_SPAWN=systemd` | start the systemd user service instead of a detached daemon |
+| `TESKATL_DISABLE=1` | disable the plugin |
+| `TESKATL_HEADLESS=1` | also follow sessions that have no terminal |
+| `TESKATL_BRIDGE_LOG` | log file of the bridge |

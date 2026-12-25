@@ -27,6 +27,7 @@ check_installed() {
 	systemd-analyze verify --man=no /usr/lib/systemd/system/teskatl-relay.service
 	XDG_RUNTIME_DIR=/tmp systemd-analyze --user verify --man=no /usr/lib/systemd/user/teskatl.service
 	[[ -f /usr/share/teskatl/pi/index.ts && -f /usr/share/teskatl/pi/package.json ]] || fail "extension Pi absente"
+	[[ -f /usr/share/teskatl/claude-code/.claude-plugin/marketplace.json && -f /usr/share/teskatl/claude-code/hooks/register.ts ]] || fail "mod Claude Code absent"
 	[[ -f /usr/share/doc/teskatl/docs/install.md ]] || fail "documentation absente"
 	# Activation pour le système, pour tous les utilisateurs ou pour un seul :
 	# un lien dans un répertoire .wants, ou une unité hors de celles du paquet.

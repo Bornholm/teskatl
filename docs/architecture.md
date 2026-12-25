@@ -21,7 +21,9 @@ A phone can pair with several machines, and a machine accepts several phones. Ea
 
 The daemon (`cmd/teskatl`) owns everything that has to outlive a phone connection. It keeps a log of each session in a bbolt file, numbers every event, holds the list of paired devices and stores exchanged files. Adapters and local clients reach it over a Unix socket in mode `0600`. Phones reach it over libp2p.
 
-An adapter connects one agent to the daemon. The Pi extension (`adapters/pi`) is the first. It runs inside Pi's process and opens no network connection.
+An adapter connects one agent to the daemon. The Pi extension (`adapters/pi`) runs inside Pi's process and opens no network connection.
+
+Some agents run their extensions in a sandbox that cannot hold a socket open. `teskatl bridge` does that part for them. The adapter starts it as a child process and exchanges the messages of the local protocol over its standard input and output. The bridge numbers them, keeps what the daemon has not logged yet, reconnects, and starts the daemon if needed. It knows no agent. The Claude Code plugin (`adapters/claude-code`) works this way. The bridge's own rules are in the package comment of `internal/bridge` (in French).
 
 The mobile core (`mobile/`) is a Go package bound to Kotlin with gomobile. It holds the phone's identity, the paired machines, a local copy of the history, the send queue and the file transfers, so the app can show history and accept input offline. Its API takes and returns JSON strings ([mobile-schema.md](mobile-schema.md)).
 
@@ -31,7 +33,7 @@ The relay (`cmd/teskatl-relay`) is optional. It is a Circuit v2 relay plus a ren
 
 The daemon and the app only know a common model: session, turn, message, tool call, approval request, file, state. Its names and states follow ACP, so an agent that speaks ACP should need only a short adapter.
 
-1. No Pi event or command name leaves the extension. `make neutral` enforces it on `cmd`, `internal`, `proto` and `mobile`.
+1. No event or command name of an agent leaves its adapter. `make neutral` enforces it on `cmd`, `internal`, `proto` and `mobile`.
 2. The local protocol is the contract for every adapter. The adapter translates, the daemon translates nothing.
 3. Each session declares its agent and its capabilities in `hello`, among them `streaming`, `steer`, `follow_up`, `cancel`, `approvals`, `questions`, `models`, `reasoning`, `images`, `file_upload` and `file_offer` (the full list is in `proto/model.go`). The app hides what a session cannot do.
 4. Whatever does not fit the common model goes into an `extra` field, under a key named after the agent, which readers may ignore.
