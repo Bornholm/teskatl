@@ -57,6 +57,7 @@ import org.teskatl.app.conversation.TimelineRow
 import org.teskatl.app.conversation.failureReason
 import org.teskatl.app.conversation.shortArgument
 import org.teskatl.app.conversation.toolNames
+import org.teskatl.app.markdown.LinkedText
 import org.teskatl.app.markdown.MarkdownView
 import org.teskatl.app.model.ApprovalRequest
 import org.teskatl.app.model.ApprovalState
@@ -134,7 +135,7 @@ fun UserMessageView(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (item.text.isNotEmpty()) Text(item.text, style = Teskatl.type.message, color = c.onPrimaryContainer)
+            if (item.text.isNotEmpty()) LinkedText(item.text, Teskatl.type.message, c.onPrimaryContainer)
             item.attachments.forEach { a ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(TkIcons.Attach, null, Modifier.size(14.dp), tint = c.onPrimaryContainer)

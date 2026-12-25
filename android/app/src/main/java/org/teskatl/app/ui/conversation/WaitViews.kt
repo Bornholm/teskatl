@@ -36,6 +36,7 @@ import java.time.Instant
 import org.teskatl.app.R
 import org.teskatl.app.conversation.TimelineItem
 import org.teskatl.app.data.TeskatlRepository
+import org.teskatl.app.markdown.LinkedText
 import org.teskatl.app.model.LocalPrompt
 import org.teskatl.app.model.PromptKind
 import org.teskatl.app.model.Question
@@ -94,7 +95,7 @@ fun AskedCard(item: TimelineItem.Asked, onOpen: () -> Unit) {
             q.questions.forEachIndexed { i, question ->
                 Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     question.header?.let { Text(it, style = Teskatl.type.labelStrong, color = c.onSurfaceVariant) }
-                    Text(question.text, style = Teskatl.type.body, color = c.onSurface)
+                    LinkedText(question.text, Teskatl.type.body, c.onSurface)
                     val answer = r?.answers?.firstOrNull { it.question == i }
                     if (r?.outcome == QuestionOutcome.ANSWERED) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
