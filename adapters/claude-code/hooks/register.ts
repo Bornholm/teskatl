@@ -1,0 +1,334 @@
+// Teskatl pour Claude Code : la session du terminal, suivie et pilotée par les
+// appareils appairés.
+//
+// Le mod écoute les événements de Claude Code et les traduit (follower.ts). La
+// connexion au démon est tenue par un processus à part, `teskatl bridge`, sur
+// son entrée et sa sortie standard : numérotation, renvois, reconnexion,
+// démarrage du démon (internal/bridge).
+//
+// Le mod n'autorise ni ne refuse rien de lui-même. Quand Claude Code demande
+// une approbation, le dialogue s'ouvre au terminal comme d'habitude et la
+// demande part aussi aux clients : la première réponse l'emporte.
+//
+// Variables d'environnement :
+//   TESKATL_DISABLE   désactiver le mod (1)
+//   TESKATL_HEADLESS  suivre aussi les sessions sans terminal, claude -p (1)
+//   TESKATL_BIN       commande teskatl (défaut : teskatl)
+// Celles du pont (TESKATL_SOCKET, TESKATL_NO_SPAWN, TESKATL_SPAWN,
+// TESKATL_BRIDGE_LOG) lui parviennent par l'environnement.
+//
+// Trois règles de Claude Code façonnent ce fichier :
+// - un hook a 40 s de temps propre ; seule l'attente dans un appel à $ ne
+//   compte pas. Une demande d'approbation attend donc sur la lecture d'un
+//   processus muet, que son issue ferme ;
+// - ce qu'un hook envoie est perdu si l'utilisateur l'interrompt. Les messages
+//   passent par une file, que vide une boucle lancée au démarrage ;
+// - $ n'est pas conservable, et chaque appel s'écrit $.nom.verbe.
+
+import type { Register } from "claude-code";
+import { Follower, isDialog } from "./follower.ts";
+import { chunks, historyEvents, type Row } from "./history.ts";
+import { CAPABILITIES, type ApprovalReply, type Cancel, type Hello, type Incoming, type Outgoing, type Prompt, type Resolution } from "./protocol.ts";
+
+/** Octets écrits au pont d'un coup, au plus. */
+const MAX_WRITE = 1 << 20;
+/** Attente d'une réponse de Claude Code avant d'accuser une instruction mise en file, en ms. */
+const QUEUED_AFTER = 1000;
+
+const instance = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+let conversations = 0;
+
+let bridge: any;
+let follower: Follower | undefined;
+/** Commande teskatl. */
+let bin = "teskatl";
+/** Annonce de la conversation courante ; absente si rien n'est suivi. */
+let hello: Hello | undefined;
+
+const queue: string[] = [];
+/** Attentes d'approbation à libérer. */
+const holds: any[] = [];
+let wake = (): void => {};
+
+const send = (m: Outgoing): void => {
+	if (!bridge) return;
+	queue.push(`${JSON.stringify(m)}\n`);
+	wake();
+};
+const ack = (command_id: string): void => send({ type: "command_ack", command_id, status: "accepted" });
+const reject = (command_id: string, code: string, message: string): void => send({ type: "command_ack", command_id, status: "rejected", code, message });
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** Le pont est parti : plus rien n'est suivi, et le terminal décide seul. */
+const lost = (): void => {
+	bridge = undefined;
+	queue.length = 0;
+	follower?.cancelApprovals();
+	follower = undefined;
+	wake();
+};
+
+/** Ouvre la conversation courante, avec son historique. */
+const open = async ($: any, link?: Hello["link"]): Promise<void> => {
+	const agent_session_id = await $.session.id();
+	const model = await $.session.model();
+	const cwd = await $.session.cwd();
+	const { version } = await $.session.version();
+	follower = new Follower(`${instance}.${++conversations}`, send, model);
+	hello = { type: "hello", agent: { name: "claude-code", version }, capabilities: CAPABILITIES, cwd, agent_session_id, model };
+	send(link ? { ...hello, link } : hello);
+	const rows = await $.session.messages({ last: 4096 });
+	if (Array.isArray(rows)) for (const events of chunks(historyEvents(rows as Row[]))) send({ type: "history", events });
+};
+
+/** Écrit la file au pont, tant qu'il vit. */
+const writer = async ($: any): Promise<void> => {
+	while (bridge || holds.length > 0) {
+		while (holds.length > 0) await $.process.close({ token: holds.shift() }).catch(() => {});
+		while (bridge && queue.length > 0) {
+			let text = queue.shift() as string;
+			while (queue.length > 0 && text.length + (queue[0] as string).length <= MAX_WRITE) text += queue.shift();
+			// Une ligne plus longue part en morceaux : le pont lit un flux.
+			for (let i = 0; i < text.length; i += MAX_WRITE) await $.process.send({ token: bridge, text: text.slice(i, i + MAX_WRITE) });
+		}
+		if (bridge && queue.length === 0 && holds.length === 0) await new Promise<void>((ok) => (wake = ok));
+	}
+};
+
+const reader = async ($: any): Promise<void> => {
+	let buffer = "";
+	let answered = false;
+	for (;;) {
+		const piece = await $.process.read({ token: bridge });
+		if (piece.exit) {
+			// Un teskatl plus ancien ne connaît pas la commande bridge.
+			if (!answered) $.ui.status("la commande teskatl est trop ancienne, ou ne démarre pas");
+			return;
+		}
+		if (piece.stream !== "stdout") continue;
+		answered = true;
+		buffer += piece.text;
+		for (let i = buffer.indexOf("\n"); i >= 0; i = buffer.indexOf("\n")) {
+			const line = buffer.slice(0, i);
+			buffer = buffer.slice(i + 1);
+			try {
+				receive($, JSON.parse(line) as Incoming);
+			} catch (err) {
+				$.ui.log(`message illisible : ${message(err)}`, { to: "debug" });
+			}
+		}
+	}
+};
+
+const receive = ($: any, m: Incoming): void => {
+	switch (m.type) {
+		case "bridge":
+			$.ui.status(m.state === "connected" ? undefined : (m.message ?? "démon Teskatl injoignable"));
+			return;
+		case "prompt":
+			void prompt($, m).catch((err) => reject(m.command_id, "agent_rejected", message(err)));
+			return;
+		case "cancel":
+			void cancel($, m).catch((err) => reject(m.command_id, "turn_ended", message(err)));
+			return;
+		case "approval_reply":
+			reply(m);
+			return;
+		case "error":
+			$.ui.log(`erreur du démon : ${m.message} (${m.code})`, { to: "debug" });
+	}
+};
+
+const prompt = async ($: any, m: Prompt): Promise<void> => {
+	const text = m.content.map((c) => c.text ?? "").join("\n");
+	const f = follower;
+	if (!f) return reject(m.command_id, "session_unavailable", "session fermée");
+	f.expect(text, { kind: "client", command_id: m.command_id, client: m.origin?.client });
+	const command = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+	if (command) {
+		const known: { name: string }[] = await $.command.list();
+		if (known.some((c) => c.name === command[1])) {
+			// L'accusé part d'abord : /clear ou /exit ferment la session, et
+			// /compact peut durer.
+			ack(m.command_id);
+			$.command.run({ command: command[1], ...(command[2] ? { args: command[2] } : {}) }).then(
+				(r: { text?: string }) => follower === f && f.commandDone(r.text),
+				(err: unknown) => {
+					f.forget(m.command_id);
+					$.ui.log(`/${command[1]} : ${message(err)}`, { to: "debug" });
+				},
+			);
+			return;
+		}
+	}
+	const busy = f.turn !== undefined;
+	const submitted = $.prompt.submit({ text, asUser: true, ...(busy && m.delivery === "steer" ? { wait: false } : {}) }).then(
+		(r: { drop?: string }) => r.drop,
+		(err: unknown) => message(err),
+	);
+	// Pendant un tour, l'envoi ne se résout qu'à l'entrée de l'instruction.
+	const drop = await (busy ? Promise.race([submitted, $.clock.sleep(QUEUED_AFTER)]) : submitted);
+	if (!drop) return ack(m.command_id);
+	f.forget(m.command_id);
+	// Après Échap ou Ctrl+C au terminal, Claude Code n'accepte plus rien d'un
+	// mod avant la prochaine saisie de la personne à ce terminal.
+	const stopped = /session was stopped/.test(drop);
+	reject(m.command_id, "agent_rejected", stopped ? "interrompu au terminal : la prochaine instruction doit y être tapée" : drop);
+};
+
+const cancel = async ($: any, m: Cancel): Promise<void> => {
+	if (!follower || follower.turn !== m.turn_id) return reject(m.command_id, "turn_ended", "ce tour n'est plus en cours");
+	follower.stop();
+	await $.turn.abort({ turnId: m.turn_id });
+	ack(m.command_id);
+};
+
+const reply = (m: ApprovalReply): void => {
+	const done = follower?.settle(m.approval_id, {
+		outcome: m.decision === "accept" ? "accepted" : "denied",
+		decided_by: { kind: "client", command_id: m.command_id, ...(m.origin?.client ? { client: m.origin.client } : {}) },
+	});
+	if (!done) reject(m.command_id, "approval_resolved", "demande déjà tranchée");
+};
+
+export const register: Register = (on) => {
+	on("session.start", async ($: any, e, next) => {
+		const r = await next(e);
+		if ((await $.env.get("TESKATL_DISABLE")) === "1") return r;
+		if (!e.isInteractive && (await $.env.get("TESKATL_HEADLESS")) !== "1") return r;
+		const home = (await $.env.get("HOME")) ?? "~";
+		bin = ((await $.env.get("TESKATL_BIN")) || "teskatl").replace(/^~(?=\/)/, home);
+		try {
+			bridge = (await $.process.open({ argv: [bin, "bridge"] })).token;
+		} catch (err) {
+			$.ui.status("commande teskatl introuvable");
+			$.ui.log(`teskatl bridge : ${message(err)}`, { to: "debug" });
+			return r;
+		}
+		void writer($).catch((err) => {
+			$.ui.log(`écriture au pont : ${message(err)}`, { to: "debug" });
+			lost();
+		});
+		void reader($)
+			.catch((err) => $.ui.log(`lecture du pont : ${message(err)}`, { to: "debug" }))
+			.then(lost);
+		await open($).catch((err) => $.ui.log(`ouverture : ${message(err)}`, { to: "debug" }));
+		return r;
+	});
+
+	// /clear, /resume et /branch changent de conversation sans session.start.
+	on("session.load", async ($: any, e, next) => {
+		const r = await next(e);
+		const before = hello?.agent_session_id;
+		if (!bridge || !before || r.id === undefined || r.id === before) return r;
+		const [reason, relation] = e.id !== undefined ? (["resume", "resumes"] as const) : e.messages?.length ? (["fork", "forks"] as const) : (["new", "follows"] as const);
+		follower?.cancelApprovals();
+		send({ type: "bye", reason });
+		await open($, { relation, agent_session_id: relation === "resumes" ? r.id : before }).catch((err) => $.ui.log(`ouverture : ${message(err)}`, { to: "debug" }));
+		return r;
+	});
+
+	// En quittant, Claude Code arrête le pont avant ce hook. Un second, le temps
+	// d'un échange, termine la session : sans lui, le démon attendrait son
+	// retour. Tout tient dans la seconde et demie laissée à ce hook.
+	on("session.end", async ($: any, e, next) => {
+		const last = hello;
+		if (last && e.reason !== "clear" && e.reason !== "resume") {
+			hello = undefined;
+			try {
+				if (bridge) await $.process.close({ token: bridge });
+				await $.process.run([bin, "bridge", "--no-start"], { stdin: `${JSON.stringify(last)}\n${JSON.stringify({ type: "bye", reason: "closed" })}\n`, timeoutMs: 1000 });
+			} catch (err) {
+				$.ui.log(`fin de session : ${message(err)}`, { to: "debug" });
+			}
+		}
+		return next(e);
+	});
+
+	on("session.append", async (_$, e, next) => {
+		if (e.agentId === undefined) follower?.row(e as any);
+		return next(e);
+	});
+
+	on("session.stop", (_$, e, next) => {
+		if (e.isTurnRunning) follower?.stop();
+		return next(e);
+	});
+
+	on("turn.start", (_$, e, next) => {
+		if (e.agentId === undefined) follower?.turnStart(e.turnId);
+		return next(e);
+	});
+
+	on("turn.step", async function* (_$, e, next) {
+		if (e.agentId !== undefined || !follower) return yield* next(e);
+		const f = follower;
+		f.step(e.turnId, e.model);
+		try {
+			const stream = next(e);
+			for (;;) {
+				const { done, value } = await stream.next();
+				if (done) return value;
+				if (value.kind === "text") f.chunk("text", value.text);
+				else if (value.kind === "thinking") f.chunk("thought", (value as any).text ?? (value as any).thinking ?? "");
+				yield value;
+			}
+		} finally {
+			f.stepEnd();
+		}
+	});
+
+	on("turn.complete", (_$, e, next) => {
+		if (e.agentId === undefined) follower?.turnEnd(e.turnId, e.reason);
+		return next(e);
+	});
+
+	on("tool.check", async (_$, e: any, next) => {
+		const r = await next(e);
+		follower?.checked(e.tool_use_id, e.tool, e.input, r.decision);
+		return r;
+	});
+
+	on("tool.call", async (_$, e: any, next) => {
+		const f = follower;
+		const dialog = isDialog(e.tool);
+		if (dialog) f?.dialogOpened(e.tool, e);
+		try {
+			return await next(e);
+		} finally {
+			if (dialog) f?.dialogClosed();
+			f?.returned(e.tool_use_id);
+		}
+	});
+
+	on("tool.run", (_$, e: any, next) => {
+		follower?.ran(e.tool_use_id);
+		return next(e);
+	});
+
+	on("classic.PermissionRequest", async ($: any, e, next) => {
+		// Les hooks de la personne décident d'abord.
+		const r = await next(e);
+		if (r.decision || !follower || isDialog(e.tool_name)) return r;
+		const { token } = await $.process.open({ argv: ["/bin/cat"] });
+		let resolution: Resolution | undefined;
+		const id = follower?.request(e.tool_name, e.tool_input, (res) => {
+			resolution = res;
+			holds.push(token);
+			wake();
+		});
+		if (id === undefined) {
+			holds.push(token);
+			return r;
+		}
+		await $.process.read({ token }).catch(() => {});
+		switch ((resolution as Resolution | undefined)?.outcome) {
+			case "accepted":
+				return { ...r, decision: { behavior: "allow" } };
+			case "denied":
+				return { ...r, decision: { behavior: "deny", message: "Refusé depuis Teskatl" } };
+			default:
+				return r;
+		}
+	});
+};

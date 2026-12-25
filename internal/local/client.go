@@ -45,8 +45,8 @@ func (c *lineConn) Read() (proto.Message, error) { return c.r.Read() }
 func (c *lineConn) Write(m proto.Message) error  { return c.w.Write(m) }
 func (c *lineConn) Close() error                 { return c.nc.Close() }
 
-// Dial se connecte au démon et se présente.
-func Dial(ctx context.Context, path, name, version string) (*Client, error) {
+// DialRaw ouvre une connexion au démon, sans se présenter.
+func DialRaw(ctx context.Context, path string) (net.Conn, error) {
 	// Un socket absent : le démon ne tourne pas. Un socket présent n'est
 	// digne de confiance que dans un répertoire à nous seul.
 	if _, err := os.Lstat(path); err != nil {
@@ -62,6 +62,15 @@ func Dial(ctx context.Context, path, name, version string) (*Client, error) {
 	nc, err := d.DialContext(ctx, "unix", path)
 	if err != nil {
 		return nil, fmt.Errorf("%w : %v", ErrDaemonUnreachable, err)
+	}
+	return nc, nil
+}
+
+// Dial se connecte au démon et se présente.
+func Dial(ctx context.Context, path, name, version string) (*Client, error) {
+	nc, err := DialRaw(ctx, path)
+	if err != nil {
+		return nil, err
 	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc

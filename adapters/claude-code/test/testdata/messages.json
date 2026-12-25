@@ -1,0 +1,215 @@
+[
+	{
+		"type": "event",
+		"event": {
+			"kind": "turn_started",
+			"turn_id": "t1"
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "message_started",
+			"turn_id": "t1",
+			"message_id": "u1",
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "liste"
+				}
+			],
+			"key": "u1",
+			"origin": {
+				"kind": "client",
+				"command_id": "c1",
+				"client": "téléphone"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "message_ended",
+			"turn_id": "t1",
+			"message_id": "u1",
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "liste"
+				}
+			],
+			"key": "u1",
+			"origin": {
+				"kind": "client",
+				"command_id": "c1",
+				"client": "téléphone"
+			},
+			"status": "complete"
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "session_updated",
+			"model": "modele-b",
+			"origin": {
+				"kind": "local_ui"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "message_started",
+			"turn_id": "t1",
+			"message_id": "i.m1",
+			"role": "agent"
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "message_delta",
+			"turn_id": "t1",
+			"message_id": "i.m1",
+			"part": "thought",
+			"text": "Je "
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "message_delta",
+			"turn_id": "t1",
+			"message_id": "i.m1",
+			"part": "thought",
+			"text": "regarde."
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "message_delta",
+			"turn_id": "t1",
+			"message_id": "i.m1",
+			"part": "text",
+			"text": "Voici"
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "message_ended",
+			"turn_id": "t1",
+			"message_id": "i.m1",
+			"role": "agent",
+			"content": [
+				{
+					"type": "thought",
+					"text": "Je regarde."
+				},
+				{
+					"type": "text",
+					"text": "Voici."
+				}
+			],
+			"status": "complete",
+			"key": "u3"
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "tool_call_started",
+			"turn_id": "t1",
+			"key": "tool:a",
+			"tool_call": {
+				"id": "a",
+				"name": "Bash",
+				"status": "pending",
+				"arguments": {
+					"command": "ls"
+				}
+			}
+		}
+	},
+	{
+		"type": "approval_request",
+		"approval": {
+			"id": "i.ap2",
+			"turn_id": "t1",
+			"source": "agent",
+			"tool_call": {
+				"id": "a",
+				"name": "Bash",
+				"arguments": {
+					"command": "ls"
+				}
+			}
+		}
+	},
+	{
+		"type": "approval_result",
+		"approval_id": "i.ap2",
+		"resolution": {
+			"outcome": "accepted",
+			"decided_by": {
+				"kind": "client",
+				"client": "téléphone",
+				"command_id": "c2"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "tool_call_updated",
+			"turn_id": "t1",
+			"tool_call": {
+				"id": "a",
+				"status": "in_progress"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "tool_call_ended",
+			"turn_id": "t1",
+			"key": "tool:a",
+			"tool_call": {
+				"id": "a",
+				"status": "completed",
+				"output": "fichier"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "local_prompt_opened",
+			"turn_id": "t1",
+			"local_prompt": {
+				"kind": "select",
+				"title": "Laquelle ?"
+			}
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "local_prompt_closed",
+			"turn_id": "t1"
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "turn_ended",
+			"turn_id": "t1",
+			"stop_reason": "end_turn"
+		}
+	}
+]

@@ -31,9 +31,11 @@ sum() {
 }
 
 pi=teskatl-pi_$version.tar.gz
+cc=teskatl-claude-code_$version.tar.gz
 amd64=teskatl_${version}_linux_amd64.tar.gz
 arm64=teskatl_${version}_linux_arm64.tar.gz
 pi_sum=$(sum "$pi")
+cc_sum=$(sum "$cc")
 amd64_sum=$(sum "$amd64")
 arm64_sum=$(sum "$arm64")
 mkdir -p "$out"
@@ -53,8 +55,8 @@ provides=("teskatl=\$pkgver")
 conflicts=('teskatl')
 options=('!strip' '!debug')
 install=teskatl-bin.install
-source=("$url/releases/download/$tag/$pi")
-sha256sums=('$pi_sum')
+source=("$url/releases/download/$tag/$pi" "$url/releases/download/$tag/$cc")
+sha256sums=('$pi_sum' '$cc_sum')
 source_x86_64=("$url/releases/download/$tag/$amd64")
 sha256sums_x86_64=('$amd64_sum')
 source_aarch64=("$url/releases/download/$tag/$arm64")
@@ -69,6 +71,11 @@ package() {
 	cd "\$srcdir/teskatl-pi_$version"
 	install -Dm644 -t "\$pkgdir/usr/share/teskatl/pi" index.ts package.json package-lock.json tsconfig.json
 	install -Dm644 -t "\$pkgdir/usr/share/teskatl/pi/src" src/*.ts
+
+	cd "\$srcdir/teskatl-claude-code_$version"
+	install -Dm644 -t "\$pkgdir/usr/share/teskatl/claude-code" README.md
+	install -Dm644 -t "\$pkgdir/usr/share/teskatl/claude-code/.claude-plugin" .claude-plugin/*.json
+	install -Dm644 -t "\$pkgdir/usr/share/teskatl/claude-code/hooks" hooks/*
 
 	cd "\$srcdir/teskatl_${version}_linux_\$goarch"
 	install -Dm755 teskatl "\$pkgdir/usr/bin/teskatl"
@@ -89,7 +96,8 @@ PKGBUILD
 		install teskatl-bin.install arch x86_64 arch aarch64 \
 		license AGPL-3.0-or-later provides "teskatl=$pkgver" conflicts teskatl \
 		options '!strip' options '!debug' \
-		source "$url/releases/download/$tag/$pi" sha256sums "$pi_sum" \
+		source "$url/releases/download/$tag/$pi" source "$url/releases/download/$tag/$cc" \
+		sha256sums "$pi_sum" sha256sums "$cc_sum" \
 		source_x86_64 "$url/releases/download/$tag/$amd64" sha256sums_x86_64 "$amd64_sum" \
 		source_aarch64 "$url/releases/download/$tag/$arm64" sha256sums_aarch64 "$arm64_sum"
 	printf '\npkgname = teskatl-bin\n'

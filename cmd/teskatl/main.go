@@ -50,6 +50,7 @@ func init() {
 		{name: "devices", summary: "liste, révoque ou renomme les appareils appairés", run: runDevices},
 		{name: "remote", summary: "client distant : appairage avec une machine, machines connues", run: runRemote},
 		{name: "version", summary: "affiche la version", run: func([]string) int { fmt.Println(version); return exitOK }},
+		{name: "bridge", hidden: true, run: runBridge},
 		{name: "testadapter", hidden: true, run: runTestAdapter},
 	}
 }

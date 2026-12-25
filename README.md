@@ -2,16 +2,16 @@
 
 Teskatl lets you follow and drive a coding agent running in a terminal from an Android phone. The name means "mirror" in Nahuatl.
 
-The phone shows the agent's messages and tool calls as they happen. From the phone you can send an instruction, interrupt a turn, and exchange files with the agent. Teskatl does not control what the agent runs. If an agent has its own approval requests, the phone can answer them. Pi has none, so use a Pi extension for that ([details](docs/pi-adapter.md#checking-what-the-agent-runs)). The agent keeps running in its terminal, and you can still type there.
+The phone shows the agent's messages and tool calls as they happen. From the phone you can send an instruction, interrupt a turn, and exchange files with the agent. Teskatl does not control what the agent runs. If an agent has its own approval requests, the phone can answer them. Claude Code has some. Pi has none, so use a Pi extension for that ([details](docs/pi-adapter.md#checking-what-the-agent-runs)). The agent keeps running in its terminal, and you can still type there.
 
-Pi is the first supported agent. The daemon and the app know nothing about Pi. An agent plugs in through an adapter that speaks a small local protocol, so other agents can follow.
+Teskatl supports Pi and Claude Code. The daemon and the app know nothing about either. An agent plugs in through an adapter that speaks a small local protocol, so other agents can follow.
 
 ## How it works
 
 ```text
  Android phone                         Development machine
  ┌────────────────────┐               ┌──────────────────────────┐
- │ Teskatl app        │               │ pi + Teskatl extension   │
+ │ Teskatl app        │               │ pi or claude, + adapter  │
  │ Go core (gomobile) │               └────────────┬─────────────┘
  └─────────┬──────────┘                            │ Unix socket, JSONL
            │   libp2p: direct, or through a relay  │
@@ -24,6 +24,7 @@ Pi is the first supported agent. The daemon and the app know nothing about Pi. A
 
 - `teskatl` is a daemon and a CLI. It keeps a log of every agent session and serves it to paired phones over libp2p.
 - `adapters/pi` is the Pi extension. Each `pi` you start becomes a session the phone can see.
+- `adapters/claude-code` is the same for Claude Code, as a plugin.
 - `android/` is the app. Its core (network, pairing, local history, send queue) is Go code built with gomobile, in `mobile/`.
 - `teskatl-relay` is an optional Circuit v2 relay and rendezvous server, for reaching a machine outside the local network.
 
@@ -49,10 +50,17 @@ Teskatl is young. It is tested on Linux, and the app on the Android emulator. Th
    teskatl doctor
    ```
 
-3. Load the Pi extension, then start Pi as usual.
+3. Add the adapter of your agent, then start the agent as usual. For Pi:
 
    ```sh
    pi install /path/to/teskatl/adapters/pi
+   ```
+
+   For Claude Code ([details](docs/claude-code-adapter.md)):
+
+   ```sh
+   claude plugin marketplace add /path/to/teskatl/adapters/claude-code
+   claude plugin install teskatl@teskatl
    ```
 
 4. Pair the phone. Install the APK from the releases, then run the command below and scan the QR code in the app, or type the short code.
@@ -69,6 +77,7 @@ See [docs/README.md](docs/README.md) for the full index.
 - [Configuration](docs/configuration.md)
 - [Command line](docs/cli.md)
 - [Pi extension](docs/pi-adapter.md)
+- [Claude Code plugin](docs/claude-code-adapter.md)
 - [Android app](docs/android.md)
 - [Hosting a relay](docs/relay.md)
 - [Troubleshooting](docs/troubleshooting.md)

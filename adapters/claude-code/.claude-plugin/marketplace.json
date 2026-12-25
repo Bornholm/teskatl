@@ -1,0 +1,12 @@
+{
+  "name": "teskatl",
+  "owner": { "name": "William Petit" },
+  "description": "Teskatl, to follow and drive terminal coding agents from an Android phone",
+  "plugins": [
+    {
+      "name": "teskatl",
+      "source": "./",
+      "description": "Follow and drive this Claude Code session from your phone, through the Teskatl daemon of this machine"
+    }
+  ]
+}

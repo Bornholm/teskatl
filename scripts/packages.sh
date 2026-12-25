@@ -83,7 +83,10 @@ package() {
 		mkdir -p "$tree/usr/share/teskatl/pi"
 		tar -xzf "$out/teskatl-pi_$version.tar.gz" -C "$tree/usr/share/teskatl/pi" \
 			--strip-components=1 --no-same-permissions
-		rm "$tree/usr/share/teskatl/pi/LICENSE"
+		mkdir -p "$tree/usr/share/teskatl/claude-code"
+		tar -xzf "$out/teskatl-claude-code_$version.tar.gz" -C "$tree/usr/share/teskatl/claude-code" \
+			--strip-components=1 --no-same-permissions
+		rm "$tree/usr/share/teskatl/pi/LICENSE" "$tree/usr/share/teskatl/claude-code/LICENSE"
 	else
 		install -Dm644 "$dir/unit" "$tree/usr/lib/systemd/system/$1.service"
 	fi

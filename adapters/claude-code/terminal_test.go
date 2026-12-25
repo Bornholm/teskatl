@@ -1,0 +1,377 @@
+package claudecode
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bornholm/teskatl/internal/conformance"
+	"github.com/bornholm/teskatl/internal/local"
+	"github.com/bornholm/teskatl/proto"
+)
+
+const timeout = 20 * time.Second
+
+// dialogDelay : un dialogue ignore les touches juste après son ouverture.
+const dialogDelay = 1500 * time.Millisecond
+
+// session suit une session comme un client, à côté du terminal.
+type session struct {
+	*testing.T
+	env    *conformance.Env
+	client *local.Client
+	term   *terminal
+	id     string
+	sub    *local.ClientSubscription
+	// seen garde les événements lus depuis le dernier turn_started.
+	seen []proto.Event
+	n    int
+}
+
+func open(t *testing.T, m *machine, args ...string) *session {
+	env := conformance.NewEnv(t)
+	s := &session{T: t, env: env, client: env.Dial(t), term: m.start(t, env.Socket, args...)}
+	t.Cleanup(s.term.stop)
+	s.follow(s.idle(""))
+	return s
+}
+
+// idle attend une session prête, autre que celle donnée.
+func (s *session) idle(not string) string {
+	s.Helper()
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		for _, i := range s.env.Registry.List() {
+			if i.State == proto.StateIdle && i.ID != not {
+				return i.ID
+			}
+		}
+	}
+	s.Fatal("aucune session prête")
+	return ""
+}
+
+func (s *session) follow(id string) {
+	s.Helper()
+	sub, err := s.client.Subscribe(context.Background(), id, 0)
+	if err != nil {
+		s.Fatal(err)
+	}
+	s.id, s.sub = id, sub
+}
+
+func (s *session) until(kind string) proto.Event {
+	s.Helper()
+	timer := time.After(timeout)
+	for {
+		select {
+		case r := <-s.sub.Records():
+			if r.Event.Kind == proto.EventTurnStarted {
+				s.seen = nil
+			}
+			s.seen = append(s.seen, r.Event)
+			if r.Event.Kind == kind {
+				return r.Event
+			}
+		case <-timer:
+			s.Fatalf("pas de %s ; reçu : %s", kind, s.summary())
+		}
+	}
+}
+
+// summary résume les événements lus : messages terminés, appels et issues.
+func (s *session) summary() string {
+	var out []string
+	for _, ev := range s.seen {
+		switch ev.Kind {
+		case proto.EventMessageEnded:
+			who := ev.Role
+			if ev.Origin != nil {
+				who += "/" + ev.Origin.Kind
+			}
+			for _, c := range ev.Content {
+				out = append(out, fmt.Sprintf("%s:%s=%s", who, c.Type, strings.TrimSpace(c.Text)))
+			}
+		case proto.EventToolCallEnded:
+			out = append(out, "outil="+ev.ToolCall.Status)
+		case proto.EventApprovalResolved:
+			out = append(out, ev.Approval.Resolution.Outcome+"/"+ev.Approval.Resolution.DecidedBy.Kind)
+		case proto.EventLocalPromptOpened:
+			out = append(out, "dialogue="+ev.LocalPrompt.Kind+":"+ev.LocalPrompt.Title)
+		case proto.EventLocalPromptClosed:
+			out = append(out, "dialogue fermé")
+		case proto.EventTurnEnded:
+			out = append(out, "fin="+ev.StopReason)
+		}
+	}
+	return strings.Join(out, " | ")
+}
+
+func (s *session) want(want string) {
+	s.Helper()
+	if got := s.summary(); got != want {
+		s.Errorf("\nreçu    %s\nattendu %s", got, want)
+	}
+}
+
+func (s *session) keys(k string) {
+	s.Helper()
+	if _, err := s.term.Write([]byte(k)); err != nil {
+		s.Fatal(err)
+	}
+}
+
+// line tape une ligne et la valide.
+func (s *session) line(l string) {
+	s.Helper()
+	s.keys(l)
+	time.Sleep(300 * time.Millisecond)
+	s.keys("\r")
+}
+
+func (s *session) send(text, delivery string) {
+	s.Helper()
+	s.n++
+	acks, err := s.client.Prompt(proto.Prompt{CommandID: fmt.Sprintf("p%d", s.n), SessionID: s.id, Content: proto.TextContent(text), Delivery: delivery})
+	if err != nil {
+		s.Fatal(err)
+	}
+	s.accepted(acks)
+}
+
+func (s *session) accepted(acks <-chan proto.CommandAck) {
+	s.Helper()
+	var last proto.CommandAck
+	for a := range acks {
+		last = a
+	}
+	if last.Status != proto.AckAccepted {
+		s.Fatalf("accusé %+v", last)
+	}
+}
+
+func (s *session) accept(ap *proto.Approval) {
+	s.Helper()
+	acks, err := s.client.Reply(proto.ApprovalReply{CommandID: "r" + ap.ID, SessionID: s.id, ApprovalID: ap.ID, Decision: proto.DecisionAccept})
+	if err != nil {
+		s.Fatal(err)
+	}
+	s.accepted(acks)
+}
+
+func TestTerminal(t *testing.T) {
+	s := open(t, newMachine(t))
+
+	s.line("bonjour")
+	s.until(proto.EventTurnEnded)
+	s.want("user/local_ui:text=bonjour | agent:thought=Je salue. | agent:text=Bonjour. | fin=end_turn")
+
+	// Approbations tranchées au terminal.
+	s.line("OUTIL")
+	s.until(proto.EventApprovalRequested)
+	time.Sleep(dialogDelay)
+	s.keys("\r")
+	s.until(proto.EventTurnEnded)
+	s.want("user/local_ui:text=OUTIL | agent:text=Je lance. | accepted/local_ui | outil=completed | agent:text=Fini. | fin=end_turn")
+
+	s.send("OUTIL", "")
+	s.until(proto.EventApprovalRequested)
+	time.Sleep(dialogDelay)
+	s.keys("\x1b")
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=OUTIL | agent:text=Je lance. | denied/local_ui | outil=refused | fin=cancelled")
+
+	// Consigne donnée pendant un tour, depuis un client puis au clavier.
+	s.send("OUTIL", "")
+	ap := s.until(proto.EventApprovalRequested)
+	s.send("consigne du téléphone", proto.DeliverySteer)
+	s.accept(ap.Approval)
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=OUTIL | agent:text=Je lance. | accepted/client | outil=completed | user/client:text=consigne du téléphone | agent:text=Lu : [consigne du téléphone] | fin=end_turn")
+
+	// À la suite : elle ouvre son propre tour.
+	s.send("OUTIL", "")
+	ap = s.until(proto.EventApprovalRequested)
+	s.send("après", proto.DeliveryFollowUp)
+	s.accept(ap.Approval)
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=OUTIL | agent:text=Je lance. | accepted/client | outil=completed | agent:text=Fini. | fin=end_turn")
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=après | agent:thought=Je salue. | agent:text=Bonjour. | fin=end_turn")
+
+	s.line("LONG")
+	s.until(proto.EventMessageDelta)
+	s.line("au clavier")
+	time.Sleep(300 * time.Millisecond)
+	s.keys("\x1b")
+	if end := s.until(proto.EventTurnEnded); end.StopReason != proto.StopCancelled {
+		t.Errorf("fin %+v", end)
+	}
+	s.until(proto.EventTurnEnded)
+	s.want("user/local_ui:text=au clavier | agent:thought=Je salue. | agent:text=Bonjour. | fin=end_turn")
+
+	// Après une interruption au terminal, Claude Code attend une saisie locale.
+	s.line("LONG")
+	s.until(proto.EventMessageDelta)
+	s.keys("\x1b")
+	s.until(proto.EventTurnEnded)
+	acks, err := s.client.Prompt(proto.Prompt{CommandID: "refusé", SessionID: s.id, Content: proto.TextContent("trop tôt")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last proto.CommandAck
+	for a := range acks {
+		last = a
+	}
+	if last.Code != proto.CodeAgentRejected || !strings.Contains(last.Message, "terminal") {
+		t.Errorf("accusé %+v", last)
+	}
+	s.line("bonjour")
+	s.until(proto.EventTurnEnded)
+
+	// Un dialogue que Teskatl ne tranche pas.
+	s.send("QUESTION", "")
+	s.until(proto.EventLocalPromptOpened)
+	time.Sleep(dialogDelay)
+	s.keys("\r")
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=QUESTION | dialogue=select:Quelle couleur ? | dialogue fermé | outil=completed | agent:text=Fini. | fin=end_turn")
+
+	s.send("PANNE", "")
+	if end := s.until(proto.EventTurnEnded); end.StopReason != proto.StopError || !strings.Contains(end.Error, "panne factice") {
+		t.Errorf("fin %+v", end)
+	}
+}
+
+// Une demande peut attendre plus longtemps que le budget d'un hook (40 s).
+func TestLateApproval(t *testing.T) {
+	s := open(t, newMachine(t))
+	s.send("OUTIL", "")
+	ap := s.until(proto.EventApprovalRequested)
+	time.Sleep(50 * time.Second)
+	s.accept(ap.Approval)
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=OUTIL | agent:text=Je lance. | accepted/client | outil=completed | agent:text=Fini. | fin=end_turn")
+}
+
+func (s *session) info(id string) proto.SessionInfo {
+	i, _ := s.env.Registry.Get(id)
+	return i
+}
+
+// next attend la conversation qui remplace la courante, et la suit.
+func (s *session) next(reason, relation string) {
+	s.Helper()
+	old := s.id
+	id := s.idle(old)
+	if i := s.info(old); i.State != proto.StateEnded || i.EndReason != reason {
+		s.Errorf("ancienne session %s, motif %q", i.State, i.EndReason)
+	}
+	i := s.info(id)
+	if i.Link == nil || i.Link.Relation != relation {
+		s.Errorf("lien %+v, attendu %s", i.Link, relation)
+	} else if relation != proto.RelationResumes && i.Link.SessionID != old {
+		s.Errorf("lien vers %s, attendu %s", i.Link.SessionID, old)
+	}
+	s.follow(id)
+}
+
+func TestConversations(t *testing.T) {
+	s := open(t, newMachine(t))
+	s.line("première")
+	s.until(proto.EventTurnEnded)
+	first := s.info(s.id)
+
+	s.line("/clear")
+	s.next(proto.EndNew, proto.RelationFollows)
+	s.send("seconde", "")
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=seconde | agent:thought=Je salue. | agent:text=Bonjour. | fin=end_turn")
+
+	s.line("/resume " + first.AgentSessionID)
+	s.next(proto.EndResume, proto.RelationResumes)
+	if got := s.info(s.id); got.AgentSessionID != first.AgentSessionID {
+		t.Errorf("conversation %s, attendue %s", got.AgentSessionID, first.AgentSessionID)
+	}
+	s.send("suite", "")
+	s.until(proto.EventTurnEnded)
+	var texts []string
+	for _, r := range s.journal() {
+		if r.Event.Kind == proto.EventMessageEnded && r.Event.Role == proto.RoleUser {
+			texts = append(texts, r.Event.Content[0].Text)
+		}
+	}
+	if got := strings.Join(texts, ","); got != "première,suite" {
+		t.Errorf("messages de la conversation reprise : %s", got)
+	}
+
+	s.line("/branch")
+	s.next(proto.EndFork, proto.RelationForks)
+
+	// Une commande venue d'un client.
+	s.send("/clear", "")
+	s.next(proto.EndNew, proto.RelationFollows)
+	s.send("/exit", "")
+	for deadline := time.Now().Add(timeout); s.info(s.id).State != proto.StateEnded; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("session %s après /exit", s.info(s.id).State)
+		}
+	}
+	if r := s.info(s.id).EndReason; r != proto.EndClosed {
+		t.Errorf("motif %q", r)
+	}
+}
+
+// journal relit la session depuis son début.
+func (s *session) journal() (recs []proto.Record) {
+	s.Helper()
+	sub, err := s.env.Dial(s.T).Subscribe(context.Background(), s.id, 0)
+	if err != nil {
+		s.Fatal(err)
+	}
+	for last := s.info(s.id).LastSeq; ; {
+		select {
+		case r := <-sub.Records():
+			if recs = append(recs, r); r.Seq >= last {
+				return recs
+			}
+		case <-time.After(timeout):
+			s.Fatal("journal incomplet")
+		}
+	}
+}
+
+// Sans démon ni commande teskatl, Claude Code travaille comme sans le mod.
+func TestWithoutTeskatl(t *testing.T) {
+	m := newMachine(t)
+	real := m.teskatl
+	for _, c := range []struct{ name, bin string }{{"daemon", real}, {"command", "/nonexistent/teskatl"}} {
+		t.Run(c.name, func(t *testing.T) {
+			m.teskatl = c.bin
+			term := m.start(t, t.TempDir()+"/absent.sock")
+			defer term.stop()
+			time.Sleep(3 * time.Second)
+			for _, k := range []string{"OUTIL", "\r"} {
+				fmt.Fprint(term, k)
+				time.Sleep(500 * time.Millisecond)
+			}
+			time.Sleep(2 * time.Second)
+			fmt.Fprint(term, "\r")
+			deadline := time.Now().Add(timeout)
+			for {
+				entries, _ := os.ReadDir(m.work)
+				if len(entries) > 0 {
+					os.Remove(m.work + "/" + entries[0].Name())
+					return
+				}
+				if time.Now().After(deadline) {
+					b, _ := os.ReadFile(term.screen)
+					t.Fatalf("l'outil n'a pas tourné ; écran : %q", string(b[max(0, len(b)-1500):]))
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		})
+	}
+}

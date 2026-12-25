@@ -33,12 +33,14 @@ The package starts nothing. If you already run Teskatl from `~/.local/bin`, read
 ```sh
 systemctl --user daemon-reload
 systemctl --user enable --now teskatl
-pi install /usr/share/teskatl/pi
+pi install /usr/share/teskatl/pi                                   # Pi
+claude plugin marketplace add /usr/share/teskatl/claude-code      # Claude Code
+claude plugin install teskatl@teskatl
 ```
 
-The Pi extension comes with the package. It recognizes the packaged service like the one from `make install-service`.
+Both adapters come with the package. They recognize the packaged service like the one from `make install-service`.
 
-After an upgrade, the daemon that is running keeps the old version until you restart it. Then run `/reload` in each open Pi session. The first start of a new version may convert the state file; see [upgrading an older file](configuration.md#upgrading-an-older-file).
+After an upgrade, the daemon that is running keeps the old version until you restart it. Then run `/reload` in each open Pi session, and restart the open Claude Code sessions. The first start of a new version may convert the state file; see [upgrading an older file](configuration.md#upgrading-an-older-file).
 
 ```sh
 systemctl --user daemon-reload
@@ -46,7 +48,7 @@ systemctl --user restart teskatl
 teskatl status          # shows the new version
 ```
 
-Before you remove the package, stop the daemon with `systemctl --user disable --now teskatl` and run `pi remove /usr/share/teskatl/pi`. Removing or purging the package never deletes `~/.local/state/teskatl`, which holds your sessions, the machine's identity and the paired devices.
+Before you remove the package, stop the daemon with `systemctl --user disable --now teskatl` and run `pi remove /usr/share/teskatl/pi` or `claude plugin uninstall teskatl@teskatl`. Removing or purging the package never deletes `~/.local/state/teskatl`, which holds your sessions, the machine's identity and the paired devices.
 
 ### Switching to a package
 
@@ -84,9 +86,10 @@ Each [GitHub release](https://github.com/Bornholm/teskatl/releases) publishes:
 | `teskatl_<version>_linux_{amd64,arm64}.tar.gz` | daemon and CLI, systemd user unit |
 | `teskatl_<version>_darwin_{amd64,arm64}.tar.gz` | daemon and CLI for macOS, built but untested |
 | `teskatl-relay_<version>_linux_{amd64,arm64}.tar.gz` | relay, systemd system unit |
-| `teskatl_<version>_linux_{amd64,arm64}.{deb,pkg.tar.zst}` | Debian and pacman packages of the daemon and the Pi extension |
+| `teskatl_<version>_linux_{amd64,arm64}.{deb,pkg.tar.zst}` | Debian and pacman packages of the daemon and both adapters |
 | `teskatl-relay_<version>_linux_{amd64,arm64}.{deb,pkg.tar.zst}` | Debian and pacman packages of the relay |
 | `teskatl-pi_<version>.tar.gz` | Pi extension, as source |
+| `teskatl-claude-code_<version>.tar.gz` | Claude Code plugin, as source |
 | `teskatl_<version>_android.apk` | signed Android app (arm64-v8a and x86_64) |
 | `SHA256SUMS` | SHA-256 sums of all the files above |
 
@@ -101,7 +104,7 @@ install -Dm644 teskatl_<version>_linux_amd64/teskatl.service ~/.config/systemd/u
 
 The unit runs `~/.local/bin/teskatl`. If you put the binary elsewhere, edit `ExecStart` in the unit.
 
-For the Pi extension, see [pi-adapter.md](pi-adapter.md). For the app, see [android.md](android.md).
+For the Pi extension, see [pi-adapter.md](pi-adapter.md). For the Claude Code plugin, see [claude-code-adapter.md](claude-code-adapter.md). For the app, see [android.md](android.md).
 
 ## From source
 
