@@ -449,6 +449,7 @@ fun WireCommand.toCommand(attachment: (String) -> AttachmentRef? = { null }): Ou
     createdAt = instantOf(createdAt) ?: EPOCH,
     failure = failure?.toFailure(),
     undeliverable = undeliverable,
+    updatedAt = instantOf(updatedAt) ?: instantOf(createdAt) ?: EPOCH,
 )
 
 // États d'une commande pas encore arrivée à son issue.

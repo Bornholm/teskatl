@@ -567,6 +567,9 @@ data class OutgoingCommand(
     val failure: Failure? = null,
     // Vrai si la session visée est terminée : la commande ne partira jamais.
     val undeliverable: Boolean = false,
+    // Dernier changement d'état : l'acceptation, pour une commande acceptée.
+    // Bien après [createdAt] si elle a été écrite hors ligne.
+    val updatedAt: Instant = createdAt,
 ) {
     val ref get() = SessionRef(machineId, sessionId)
 }

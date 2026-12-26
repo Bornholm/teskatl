@@ -208,6 +208,7 @@ fun UserMessageView(
         }
         if (cmd != null) {
             val note = when {
+                item.unread -> stringResource(R.string.cmd_unread_note)
                 cmd.undeliverable -> cmd.failure?.let { failureText(it) } ?: stringResource(R.string.cmd_undeliverable)
                 cmd.state == CommandState.QUEUED -> stringResource(if (offline) R.string.cmd_queued_note_offline else R.string.cmd_queued_note)
                 cmd.state == CommandState.UNKNOWN -> stringResource(R.string.cmd_unknown_note)

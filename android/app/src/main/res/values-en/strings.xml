@@ -177,6 +177,7 @@
     <string name="cmd_failed_note">The machine did not accept the instruction.</string>
     <string name="cmd_follow_up_note">Will be handled after the current turn.</string>
     <string name="cmd_steer_note">Delivered to the agent during the current turn.</string>
+    <string name="cmd_unread_note">Accepted, but missing from the conversation: the agent probably never read it.</string>
     <string name="cmd_undeliverable">Undeliverable: session ended</string>
     <string name="conv_offline">Offline.</string>
     <string name="conv_offline_synced">Offline. History synced %1$s.</string>
