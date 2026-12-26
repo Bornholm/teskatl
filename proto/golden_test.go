@@ -153,6 +153,7 @@ var samples = []struct {
 		{ID: "acme/small", Name: "Small", Provider: "acme", Context: 32000},
 	}}},
 	{"set_model", &SetModel{CommandID: "cmd-11", SessionID: "a1b2c3d4e5f6", Model: "acme/small"}},
+	{"set_title", &SetTitle{CommandID: "cmd-13", Title: "Refonte du menu", Origin: &Origin{Kind: OriginClient, Client: "Pixel"}}},
 	{"set_reasoning", &SetReasoning{CommandID: "cmd-12", Level: "high", Origin: &Origin{Kind: OriginClient, Client: "Pixel"}}},
 	{"event_model_changed", &EventMsg{Seq: 39, Event: Event{Kind: EventSessionUpdated, Model: "acme/large", Reasoning: &Reasoning{Level: "medium", Levels: []string{"off", "medium", "high"}},
 		Capabilities: []string{CapModels, CapReasoning, CapImages}, Origin: &Origin{Kind: OriginClient, Client: "Pixel", CommandID: "cmd-11"}}}},

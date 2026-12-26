@@ -588,6 +588,13 @@ class FakeTeskatlRepository(
         return ChangeResult.Applied
     }
 
+    override suspend fun renameSession(ref: SessionRef, title: String): ChangeResult {
+        if (!canDeliver(ref)) return ChangeResult.Refused(UNREACHABLE)
+        delay(300)
+        sessionState.update { all -> all[ref]?.let { all + (ref to it.copy(title = title)) } ?: all }
+        return ChangeResult.Applied
+    }
+
     private fun update(ref: SessionRef, model: String?, reasoning: Reasoning?, images: Boolean) {
         write(ref) { modelChanged(clock(), model, reasoning?.level, Origin.Device("Ce téléphone", thisDevice = true)) }
         sessionState.update { all ->

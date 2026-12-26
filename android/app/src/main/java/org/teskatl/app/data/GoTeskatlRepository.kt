@@ -940,6 +940,9 @@ class GoTeskatlRepository(
     override suspend fun setReasoning(ref: SessionRef, level: String): ChangeResult =
         change { api, id -> api.setReasoning(ref.machineId, ref.sessionId, level, id) }
 
+    override suspend fun renameSession(ref: SessionRef, title: String): ChangeResult =
+        change { api, id -> api.setTitle(ref.machineId, ref.sessionId, title, id) }
+
     private suspend fun change(send: (CoreApi, String) -> String): ChangeResult {
         val id = newDecision()
         return call { decode(send(it, id), WireChangeResult.serializer()) }.fold({ it.toResult() }, { ChangeResult.Refused(failureOf(it)) })

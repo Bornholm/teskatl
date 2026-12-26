@@ -680,6 +680,14 @@ func (c *Core) SetReasoning(machineID, sessionID, level, commandID string) (stri
 	})
 }
 
+// SetTitle change le titre d'une session (change_result), aux mêmes
+// conditions que SetModel. L'agent garde le titre avec la session.
+func (c *Core) SetTitle(machineID, sessionID, title, commandID string) (string, error) {
+	return c.change(machineID, sessionID, strings.TrimSpace(title), commandID, func(ctx context.Context, ml *machineLink, id string) (proto.CommandAck, error) {
+		return ml.link.SetTitle(ctx, proto.SetTitle{CommandID: id, SessionID: sessionID, Title: title})
+	})
+}
+
 func (c *Core) change(machineID, sessionID, value, commandID string, send func(context.Context, *machineLink, string) (proto.CommandAck, error)) (string, error) {
 	ml, err := c.linkOf(machineID)
 	if err != nil {

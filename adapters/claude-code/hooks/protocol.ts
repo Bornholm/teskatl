@@ -35,6 +35,7 @@ export interface Event {
 	tool_call?: ToolCall;
 	local_prompt?: { kind: "confirm" | "select"; title?: string };
 	model?: string;
+	title?: string;
 	key?: string;
 	origin?: Origin;
 }
@@ -51,6 +52,7 @@ export interface Hello {
 	cwd: string;
 	agent_session_id: string;
 	model?: string;
+	title?: string;
 	link?: { relation: "follows" | "resumes" | "forks"; agent_session_id: string };
 }
 
@@ -85,6 +87,13 @@ export interface ApprovalReply {
 	origin?: { client?: string };
 }
 
+export interface SetTitle {
+	type: "set_title";
+	command_id: string;
+	title: string;
+	origin?: { client?: string };
+}
+
 /** État de la connexion, du pont (internal/bridge). */
 export interface BridgeStatus {
 	type: "bridge";
@@ -92,6 +101,6 @@ export interface BridgeStatus {
 	message?: string;
 }
 
-export type Incoming = Prompt | Cancel | ApprovalReply | BridgeStatus | { type: "welcome" } | { type: "error"; code: string; message: string };
+export type Incoming = Prompt | Cancel | ApprovalReply | SetTitle | BridgeStatus | { type: "welcome" } | { type: "error"; code: string; message: string };
 
-export const CAPABILITIES = ["streaming", "steer", "follow_up", "cancel", "approvals", "history", "tool_details", "local_ui", "session_links"];
+export const CAPABILITIES = ["streaming", "steer", "follow_up", "cancel", "approvals", "history", "tool_details", "title", "local_ui", "session_links"];

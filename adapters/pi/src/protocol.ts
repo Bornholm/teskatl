@@ -178,6 +178,7 @@ export const Capabilities = {
 	images: "images",
 	models: "models",
 	reasoning: "reasoning",
+	title: "title",
 	questions: "questions",
 	fileUpload: "file_upload",
 	fileOffer: "file_offer",
@@ -321,6 +322,14 @@ export interface SetReasoning {
 	origin?: Origin;
 }
 
+/** Changement du titre de la session. */
+export interface SetTitle {
+	type: "set_title";
+	command_id: string;
+	title: string;
+	origin?: Origin;
+}
+
 /** Réponse d'un client à un questionnaire. */
 export interface QuestionReply {
 	type: "question_reply";
@@ -348,7 +357,7 @@ export interface DaemonError {
 	message: string;
 }
 
-export type Incoming = Welcome | Refused | Prompt | Cancel | QuestionReply | ListModels | SetModel | SetReasoning | FileOfferResult | DaemonError | { type: string };
+export type Incoming = Welcome | Refused | Prompt | Cancel | QuestionReply | ListModels | SetModel | SetReasoning | SetTitle | FileOfferResult | DaemonError | { type: string };
 
 // Codes de rejet utilisés par l'adaptateur.
 export const Codes = {

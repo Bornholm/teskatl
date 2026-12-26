@@ -105,7 +105,7 @@ func (c *Config) defaults() {
 			proto.CapStreaming, proto.CapSteer, proto.CapFollowUp,
 			proto.CapToolDetails, proto.CapSessionLinks,
 			proto.CapApprovals, proto.CapQuestions, proto.CapCancel,
-			proto.CapModels, proto.CapReasoning,
+			proto.CapModels, proto.CapReasoning, proto.CapTitle,
 			proto.CapFileUpload, proto.CapFileOffer,
 		}
 		if c.Transcript != "" || len(c.History) > 0 {
@@ -398,6 +398,8 @@ func (a *Adapter) Run(ctx context.Context) error {
 			a.onSetModel(m)
 		case *proto.SetReasoning:
 			a.onSetReasoning(m)
+		case *proto.SetTitle:
+			a.onSetTitle(m)
 		case *proto.QuestionReply:
 			a.onQuestionReply(m)
 		case *proto.FileOfferResult:

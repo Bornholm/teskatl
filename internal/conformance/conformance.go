@@ -288,6 +288,13 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 				t.Errorf("liste de modèles sans la capacité : %v", err)
 			}
 		}
+		if !info.HasCapability(proto.CapTitle) {
+			acks, err := client.SetTitle(proto.SetTitle{CommandID: newCommandID("cap-title"), SessionID: info.ID, Title: "x"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkRejected(t, acks, opts.Timeout, proto.CodeCapabilityMissing)
+		}
 		if !info.HasCapability(proto.CapCancel) {
 			acks, err := client.Cancel(proto.Cancel{CommandID: newCommandID("cap-cancel"), SessionID: info.ID, TurnID: "t-x"})
 			if err != nil {
@@ -305,6 +312,9 @@ func Run(t *testing.T, launch Launcher, opts Options) {
 	}
 	if info.HasCapability(proto.CapModels) {
 		t.Run("models", (&scenario{env: env, client: client, col: col, info: info, opts: opts}).changeModel)
+	}
+	if info.HasCapability(proto.CapTitle) {
+		t.Run("title", (&scenario{env: env, client: client, col: col, info: info, opts: opts}).changeTitle)
 	}
 	runQuestions(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})
 	runFiles(t, &scenario{env: env, client: client, col: col, info: info, opts: opts})

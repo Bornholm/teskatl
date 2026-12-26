@@ -92,3 +92,23 @@ func (s *scenario) changeModel(t *testing.T) {
 		t.Errorf("niveau de la session : %+v, attendu %s", info.Reasoning, level)
 	}
 }
+
+// changeTitle renomme la session deux fois ; un titre vide est refusé.
+func (s *scenario) changeTitle(t *testing.T) {
+	for title, want := range map[string]string{" \n": "", "Refonte du menu": "Refonte du menu", "  Été :\nla suite ": "Été : la suite"} {
+		acks, err := s.client.SetTitle(proto.SetTitle{CommandID: newCommandID("title"), SessionID: s.info.ID, Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" {
+			checkRejected(t, acks, s.opts.Timeout, proto.CodeBadRequest)
+			continue
+		}
+		if ack := finalAck(t, acks, s.opts.Timeout); ack.Status != proto.AckAccepted {
+			t.Fatalf("%q : %+v", title, ack)
+		}
+		if info := s.modelChanged(t, "changement de titre", func(ev proto.Event) bool { return ev.Title == want }); info.Title != want {
+			t.Errorf("titre de la session : %q, attendu %q", info.Title, want)
+		}
+	}
+}

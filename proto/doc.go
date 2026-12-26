@@ -144,6 +144,13 @@
 // session_updated avec son origine. Une capacité qui dépend du modèle, comme
 // "images", y change aussi : l'événement porte alors toutes les capacités.
 //
+// # Titre
+//
+// Une session peut porter un titre, donné par la personne ou par l'agent :
+// "hello" l'annonce, et session_updated dit ses changements. Un client le
+// change par "set_title" si la session déclare la capacité "title". Le titre
+// est gardé par l'agent, pas par le démon.
+//
 // # Tâches
 //
 // Un agent qui tient une liste de tâches la publie en entier par
@@ -215,7 +222,7 @@
 // pour les fichiers "file_announce", "file_write", "file_read", "list_files". Il
 // envoie aussi des commandes visant une session ("prompt", "approval_reply",
 // "cancel", "question_reply", "set_model",
-// "set_reasoning"), que le démon accuse par "command_ack" : reçue, puis acceptée
+// "set_reasoning", "set_title"), que le démon accuse par "command_ack" : reçue, puis acceptée
 // par l'agent ou rejetée.
 // Un abonnement reçoit des "record" : un événement de session avec son numéro
 // de séquence, croissant et sans réutilisation dans la session, y compris

@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -207,6 +208,7 @@ private fun SessionChoice(s: Session, selected: Boolean, onClick: () -> Unit) {
             Text(
                 s.displayName, style = Teskatl.type.code.copy(fontWeight = FontWeight.Medium, fontSize = Teskatl.type.body.fontSize),
                 color = if (selected) c.onPrimaryContainer else c.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AgentChip(agentDisplay(s.agent))

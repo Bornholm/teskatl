@@ -28,8 +28,8 @@
 import type { Register } from "claude-code";
 import { Follower, isDialog } from "./follower.ts";
 import { chunks, historyEvents, type Row } from "./history.ts";
-import { CAPABILITIES, type ApprovalReply, type Cancel, type Hello, type Incoming, type Outgoing, type Prompt, type Resolution } from "./protocol.ts";
-import { pieces } from "./text.ts";
+import { CAPABILITIES, type ApprovalReply, type Cancel, type Hello, type Incoming, type Origin, type Outgoing, type Prompt, type Resolution, type SetTitle } from "./protocol.ts";
+import { pieces, textOf } from "./text.ts";
 
 /** Octets écrits au pont d'un coup, au plus. */
 const MAX_WRITE = 1 << 20;
@@ -45,6 +45,8 @@ let follower: Follower | undefined;
 let bin = "teskatl";
 /** Annonce de la conversation courante ; absente si rien n'est suivi. */
 let hello: Hello | undefined;
+/** Nom de la conversation, celui de /rename. */
+let title: string | undefined;
 
 const queue: string[] = [];
 /** Attentes d'approbation à libérer. */
@@ -59,6 +61,13 @@ const send = (m: Outgoing): void => {
 const ack = (command_id: string): void => send({ type: "command_ack", command_id, status: "accepted" });
 const reject = (command_id: string, code: string, message: string): void => send({ type: "command_ack", command_id, status: "rejected", code, message });
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+const named = (name: unknown, origin: Origin = { kind: "local_ui" }): void => {
+	if (typeof name !== "string" || !name.trim() || name === title) return;
+	title = name;
+	if (hello) hello.title = name;
+	follower?.named(name, origin);
+};
 
 /** Le pont est parti : plus rien n'est suivi, et le terminal décide seul. */
 const lost = (): void => {
@@ -76,7 +85,7 @@ const open = async ($: any, link?: Hello["link"]): Promise<void> => {
 	const cwd = await $.session.cwd();
 	const { version } = await $.session.version();
 	follower = new Follower(`${instance}.${++conversations}`, send, model);
-	hello = { type: "hello", agent: { name: "claude-code", version }, capabilities: CAPABILITIES, cwd, agent_session_id, model };
+	hello = { type: "hello", agent: { name: "claude-code", version }, capabilities: CAPABILITIES, cwd, agent_session_id, model, title };
 	send(link ? { ...hello, link } : hello);
 	const rows = await $.session.messages({ last: 4096 });
 	if (Array.isArray(rows)) for (const events of chunks(historyEvents(rows as Row[]))) send({ type: "history", events });
@@ -138,6 +147,9 @@ const receive = ($: any, m: Incoming): void => {
 		case "approval_reply":
 			reply(m);
 			return;
+		case "set_title":
+			void rename($, m).catch((err) => reject(m.command_id, "agent_rejected", message(err)));
+			return;
 		case "error":
 			$.ui.log(`erreur du démon : ${m.message} (${m.code})`, { to: "debug" });
 	}
@@ -188,6 +200,18 @@ const cancel = async ($: any, m: Cancel): Promise<void> => {
 	if (!follower || follower.turn !== m.turn_id) return reject(m.command_id, "turn_ended", "ce tour n'est plus en cours");
 	follower.stop();
 	await $.turn.abort({ turnId: m.turn_id });
+	ack(m.command_id);
+};
+
+const rename = async ($: any, m: SetTitle): Promise<void> => {
+	if (!follower) return reject(m.command_id, "session_unavailable", "session fermée");
+	const f = follower;
+	// Pendant un tour, Claude Code garde la commande jusqu'à la fin.
+	const renamed = $.command.run({ command: "rename", args: m.title }).then(() => {
+		if (follower === f) named(m.title, { kind: "client", command_id: m.command_id, client: m.origin?.client });
+	});
+	renamed.catch((err: unknown) => $.ui.log(`/rename : ${message(err)}`, { to: "debug" }));
+	await (f.turn !== undefined ? Promise.race([renamed, $.clock.sleep(QUEUED_AFTER)]) : renamed);
 	ack(m.command_id);
 };
 
@@ -254,7 +278,26 @@ export const register: Register = (on) => {
 	});
 
 	on("session.append", async (_$, e, next) => {
-		if (e.agentId === undefined) follower?.row(e as any);
+		if (e.agentId === undefined) {
+			follower?.row(e as any);
+			// /rename, tapé au terminal ou envoyé par un client ; sans argument,
+			// Claude Code choisit le nom.
+			if (e.door === "command") named(/^<local-command-stdout>Session renamed to: (.+)<\/local-command-stdout>$/.exec(textOf((e as any).message?.content))?.[1]);
+		}
+		return next(e);
+	});
+
+	// Ces deux hooks portent le nom de la conversation, d'où qu'il vienne.
+	on("classic.SessionStart", (_$, e: any, next) => {
+		// Pendant un changement de conversation, il précède l'annonce de la
+		// nouvelle : le nom est le sien, pas celui de la courante.
+		if (e.session_id !== undefined && e.session_id === hello?.agent_session_id) named(e.session_title);
+		else title = e.session_title;
+		return next(e);
+	});
+
+	on("classic.UserPromptSubmit", (_$, e: any, next) => {
+		named(e.session_title);
 		return next(e);
 	});
 

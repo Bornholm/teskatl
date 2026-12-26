@@ -43,6 +43,9 @@ const (
 	TypeListModels   = "list_models"
 	TypeSetModel     = "set_model"
 	TypeSetReasoning = "set_reasoning"
+	// TypeSetTitle : changement du titre d'une session. Aussi client vers
+	// démon.
+	TypeSetTitle = "set_title"
 	// TypeModels : la liste, de l'adaptateur vers le démon, puis du démon
 	// vers le client.
 	TypeModels = "models"
@@ -503,6 +506,7 @@ var decoders = map[string]func() Message{
 	TypeModels:          func() Message { return &Models{} },
 	TypeSetModel:        func() Message { return &SetModel{} },
 	TypeSetReasoning:    func() Message { return &SetReasoning{} },
+	TypeSetTitle:        func() Message { return &SetTitle{} },
 	TypeGetStatus:       func() Message { return &GetStatus{} },
 	TypeStatus:          func() Message { return &Status{} },
 	TypeListSessions:    func() Message { return &ListSessions{} },

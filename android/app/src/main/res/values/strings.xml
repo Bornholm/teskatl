@@ -322,6 +322,11 @@
     <string name="section_output">Sortie</string>
     <string name="send">Envoyer</string>
     <string name="send_queue">Mettre en file d\'envoi</string>
+    <string name="session_rename">Renommer</string>
+    <string name="session_rename_title">Renommer la session</string>
+    <string name="session_name">Nom</string>
+    <string name="session_rename_help">L\'agent garde ce nom avec la session.</string>
+    <string name="session_rename_waits">L\'agent changera le nom à la fin du tour en cours.</string>
     <string name="session_copy_id">Copier l\'ID de session</string>
     <string name="session_ended_at">Session terminée %1$s</string>
     <string name="session_files">Fichiers de la session</string>

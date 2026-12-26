@@ -34,6 +34,7 @@ import org.teskatl.app.model.ConnectionState
 import org.teskatl.app.model.Decider
 import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.FollowStatus
+import org.teskatl.app.model.ChangeResult
 import org.teskatl.app.model.InterruptResult
 import org.teskatl.app.model.Machine
 import org.teskatl.app.model.NetworkState
@@ -150,6 +151,8 @@ sealed interface UiMessage {
     data class LateDecision(val effective: ApprovalState, val decider: Decider?) : UiMessage
     data class Error(val reason: org.teskatl.app.model.Failure) : UiMessage
     data object Copied : UiMessage
+    // Le nouveau nom attend la fin du tour.
+    data object RenameWaits : UiMessage
     // Fichiers choisis qui n'ont pas pu être joints.
     data class ImportFailed(val tooLarge: Int, val unreadable: Int) : UiMessage
 }
@@ -359,6 +362,20 @@ class ConversationViewModel(
                     interruptTurn.value = null
                     show(UiMessage.Error(r.reason))
                 }
+            }
+        }
+    }
+
+    fun rename(name: String) {
+        val title = name.trim()
+        if (title.isEmpty() || title == state.value.session?.title) return
+        viewModelScope.launch {
+            when (val r = repo.renameSession(ref, title)) {
+                ChangeResult.Applied -> {
+                    repo.refreshSession(ref)
+                    if (repo.session(ref).first()?.title != title) show(UiMessage.RenameWaits)
+                }
+                is ChangeResult.Refused -> show(UiMessage.Error(r.reason))
             }
         }
     }

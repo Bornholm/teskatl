@@ -200,6 +200,44 @@ test("changements de conversation", async () => {
 	assert.equal(bridge().sent.length, n, "un retour en arrière garde la conversation");
 });
 
+test("nom de la conversation", async () => {
+	await fire("classic.SessionStart", { source: "startup", session_title: "Menu" });
+	await start();
+	assert.equal(sent("hello")[0].title, "Menu");
+	const row = (text: string) => ({ door: "command", uuid: "u", message: { type: "system", content: [{ type: "text", text }] } });
+	await fire("session.append", row("<local-command-stdout>Session renamed to: Refonte du menu</local-command-stdout>"));
+	await fire("classic.UserPromptSubmit", { prompt: "x", session_title: "Refonte du menu" });
+	await fire("classic.UserPromptSubmit", { prompt: "x" });
+	bridge().say({ type: "set_title", command_id: "a", title: "Été", origin: { client: "Pixel" } });
+	await settle();
+	assert.deepEqual(commands, [{ command: "rename", args: "Été" }]);
+	assert.equal(sent("command_ack").at(-1).status, "accepted");
+	assert.deepEqual(
+		sent("event").map(({ event }) => [event.title, event.origin.kind, event.origin.client]),
+		[
+			["Refonte du menu", "local_ui", undefined],
+			["Été", "client", "Pixel"],
+		],
+	);
+	// SessionStart passe pendant session.load, avant l'annonce.
+	const n = sent("event").length;
+	const load = async (id: string, session_title?: string) => {
+		await fire("session.load", { id }, async () => {
+			await fire("classic.SessionStart", { session_id: id, session_title });
+			session = id;
+			return { id };
+		});
+		await settle();
+		return sent("hello").at(-1).title;
+	};
+	assert.equal(await load("s2", "Ancienne"), "Ancienne");
+	assert.equal(await load("s3"), undefined);
+	assert.equal(sent("event").length, n);
+	await fire("classic.SessionStart", { session_id: "s3", session_title: "Tardif" });
+	await settle();
+	assert.equal(sent("event").at(-1).event.title, "Tardif");
+});
+
 test("fin de session", async () => {
 	await start();
 	for (const reason of ["clear", "resume"]) await fire("session.end", { reason });

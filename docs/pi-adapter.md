@@ -63,6 +63,10 @@ An instruction that starts with `/` and names a command runs it, as in Pi's term
 
 Text that starts with `/` without naming a command, such as a path, is sent as is.
 
+## Session name
+
+The phone shows the name you gave with `/name`, and the folder's name otherwise. You can also rename the session from the phone, in the conversation's menu, or with `/title` in `teskatl attach`.
+
 ## Model and reasoning level
 
 You can change the session's model and reasoning level from a paired phone, or with `/model` and `/reasoning` in `teskatl attach`. The list holds the models Pi can use now. The current one comes first, then the ones you picked with `/scoped-models` or `enabledModels`, marked as favorites.

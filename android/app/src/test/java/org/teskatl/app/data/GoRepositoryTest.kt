@@ -180,6 +180,7 @@ class FakeCore : CoreApi {
         return """{"models":[{"id":"acme/large","name":"Large","provider":"acme"}],"total":551,"offset":$offset}"""
     }
     override fun setModel(machineId: String, sessionId: String, modelId: String, commandId: String): String { calls += "model:$modelId"; return change() }
+    override fun setTitle(machineId: String, sessionId: String, title: String, commandId: String): String { calls += "title:$title"; return change() }
     override fun setReasoning(machineId: String, sessionId: String, level: String, commandId: String): String { calls += "level:$level"; return change() }
     var answer: () -> String = { """{"outcome":"applied"}""" }
     override fun answerQuestions(machineId: String, sessionId: String, questionnaireId: String, answerJson: String, commandId: String): String {
@@ -397,6 +398,8 @@ class GoRepositoryTest {
         assertEquals(listOf("acme/4", "acme/6", "acme/5", "acme/3", "acme/2"), s.repo.recentModels(M, agent).first().map { it.id })
         assertTrue(s.repo.recentModels(M, "autre").first().isEmpty())
         assertEquals(org.teskatl.app.model.ChangeResult.Applied, s.repo.setReasoning(ref, "high"))
+        assertEquals(org.teskatl.app.model.ChangeResult.Applied, s.repo.renameSession(ref, "Menu"))
+        assertTrue("title:Menu" in s.core.calls)
         assertEquals(8, s.core.calls.count { it.startsWith("model:") })
         s.repo.forgetMachine(M, requestRevocation = false)
         assertTrue(s.repo.recentModels(M, agent).first().isEmpty())

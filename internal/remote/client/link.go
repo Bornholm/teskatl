@@ -436,6 +436,19 @@ func (l *Link) SetReasoning(ctx context.Context, p proto.SetReasoning) (proto.Co
 	return finalAck(ctx, ch)
 }
 
+// SetTitle change le titre d'une session et rend l'accusé final.
+func (l *Link) SetTitle(ctx context.Context, p proto.SetTitle) (proto.CommandAck, error) {
+	conn, err := l.current()
+	if err != nil {
+		return proto.CommandAck{}, err
+	}
+	ch, err := conn.SetTitle(p)
+	if err != nil {
+		return proto.CommandAck{}, err
+	}
+	return finalAck(ctx, ch)
+}
+
 // Follow est le suivi d'une session à travers les reconnexions.
 type Follow struct {
 	l       *Link

@@ -62,6 +62,16 @@ func (a *Adapter) onSetReasoning(m *proto.SetReasoning) {
 	_ = a.w.Write(&proto.CommandAck{CommandID: m.CommandID, Status: proto.AckAccepted})
 }
 
+func (a *Adapter) onSetTitle(m *proto.SetTitle) {
+	o := proto.Origin{Kind: proto.OriginClient}
+	if m.Origin != nil {
+		o = *m.Origin
+	}
+	o.CommandID = m.CommandID
+	_ = a.Emit(proto.Event{Kind: proto.EventSessionUpdated, Title: m.Title, Origin: &o})
+	_ = a.w.Write(&proto.CommandAck{CommandID: m.CommandID, Status: proto.AckAccepted})
+}
+
 func (a *Adapter) publishModel(origin *proto.Origin, commandID string) {
 	st := a.state
 	st.mu.Lock()

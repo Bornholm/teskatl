@@ -57,6 +57,8 @@ const (
 	// CapReasoning : un client peut changer le niveau de raisonnement
 	// (set_reasoning), quand SessionInfo.Reasoning est présent.
 	CapReasoning = "reasoning"
+	// CapTitle : un client peut changer le titre de la session (set_title).
+	CapTitle = "title"
 	// CapImages : une instruction peut contenir des images. Elle suit le
 	// modèle de la session.
 	CapImages = "images"

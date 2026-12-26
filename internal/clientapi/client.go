@@ -421,6 +421,12 @@ func (c *Client) SetReasoning(p proto.SetReasoning) (<-chan proto.CommandAck, er
 	return c.command(p.CommandID, &p)
 }
 
+// SetTitle change le titre d'une session. Les accusés arrivent comme pour
+// Prompt.
+func (c *Client) SetTitle(p proto.SetTitle) (<-chan proto.CommandAck, error) {
+	return c.command(p.CommandID, &p)
+}
+
 func (c *Client) command(commandID string, m proto.Message) (<-chan proto.CommandAck, error) {
 	if commandID == "" {
 		return nil, errors.New("commande sans identifiant")

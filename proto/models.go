@@ -103,6 +103,25 @@ type SetReasoning struct {
 	Origin    *Origin `json:"origin,omitempty"`
 }
 
+// SetTitle change le titre d'une session, que l'agent garde avec elle. Un
+// client la vise sur une session ; le démon la transmet à l'adaptateur sans
+// SessionID. L'adaptateur publie session_updated, avec son origine, puis
+// accuse. Si l'agent ne se renomme qu'entre deux tours, l'accusé dit que la
+// commande est prise, et session_updated suit la fin du tour.
+type SetTitle struct {
+	CommandID string `json:"command_id"`
+	SessionID string `json:"session_id,omitempty"`
+	// Title tient sur une ligne ; le démon le nettoie et refuse un titre
+	// vide ou de plus de MaxTitle caractères.
+	Title string `json:"title"`
+	// Origin est fixé par le démon.
+	Origin *Origin `json:"origin,omitempty"`
+}
+
+// MaxTitle borne le titre qu'un client donne à une session, en caractères.
+const MaxTitle = 200
+
+func (SetTitle) MessageType() string     { return TypeSetTitle }
 func (ListModels) MessageType() string   { return TypeListModels }
 func (Models) MessageType() string       { return TypeModels }
 func (SetModel) MessageType() string     { return TypeSetModel }
