@@ -15,7 +15,7 @@ type placed struct {
 }
 
 // placeFiles dépose les fichiers d'une instruction et y met leur chemin
-// absolu. En cas d'échec, aucun ne reste.
+// absolu. En cas d'échec, aucun ne reste ; errStop si la session se ferme.
 func (l *link) placeFiles(p *proto.Prompt) error {
 	var done []placed
 	for _, c := range p.Content {
@@ -36,6 +36,10 @@ func (l *link) placeFiles(p *proto.Prompt) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.closing {
+		remove(done)
+		return errStop
+	}
 	if l.placed == nil {
 		l.placed = map[string][]placed{}
 	}
