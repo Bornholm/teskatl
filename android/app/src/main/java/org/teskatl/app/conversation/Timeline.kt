@@ -147,7 +147,7 @@ class TimelineBuilder {
 
     // Date de chaque élément de [entries], null si elle est inconnue.
     private val times = mutableListOf<Instant?>()
-    private var lastTurnEnd: Instant? = null
+    private val turnEnds = mutableListOf<Pair<Instant, TurnEndReason>>()
     private val messages = mutableMapOf<String, Entry.Msg>()
     private val tools = mutableMapOf<String, ToolCall>()
     private val approvals = mutableMapOf<String, ApprovalRequest>()
@@ -173,7 +173,7 @@ class TimelineBuilder {
         lastSeq = e.seq
         if (e.dated) lastEventAt = e.at
         if (e !is SessionEvent.HistoryGap && e.dated) closeGap(e.at)
-        if (e is SessionEvent.TurnEnded && e.dated) lastTurnEnd = e.at
+        if (e is SessionEvent.TurnEnded && e.dated) turnEnds += e.at to e.reason
         fold(e, before)
         while (times.size < entries.size) times += e.at.takeIf { e.dated }
     }
@@ -304,10 +304,8 @@ class TimelineBuilder {
 
     // Construit le fil. [commands] sont les commandes de ce téléphone : celles
     // déjà vues dans le journal donnent leur état au message, les autres
-    // suivent, dans l'ordre de création. Une instruction acceptée attend au
-    // plus la fin du tour : passé celle-ci sans message, l'agent l'a perdue
-    // (un tour en erreur abandonne sa file) et elle se place à la date de son
-    // acceptation. [transfers] donnent l'état courant des fichiers de
+    // suivent, dans l'ordre de création. Une instruction acceptée que l'agent
+    // n'a pas lue ([missed]) se place à la date de son acceptation. [transfers] donnent l'état courant des fichiers de
     // l'agent. [since] est la date du début du fil quand des événements plus
     // anciens ne sont pas chargés : une instruction acceptée avant cette date
     // a son message parmi eux, elle ne suit pas le fil.
@@ -320,10 +318,10 @@ class TimelineBuilder {
         val items = ArrayList<TimelineItem>(entries.size + commands.size)
         val inLog = entries.mapNotNullTo(mutableSetOf()) { (it as? Entry.Msg)?.commandId }
         val left = commands.filter { it.id !in inLog && it.state != CommandState.DRAFT }
-            .filterNot { since != null && it.state == CommandState.ACCEPTED_BY_AGENT && it.createdAt.isBefore(since) }
+            .filterNot { since != null && it.state == CommandState.ACCEPTED_BY_AGENT && it.updatedAt.isBefore(since) }
             .sortedBy { it.createdAt }
         val (unread, waiting) = left.partition { c ->
-            c.state == CommandState.ACCEPTED_BY_AGENT && lastTurnEnd?.isAfter(c.updatedAt) == true
+            c.state == CommandState.ACCEPTED_BY_AGENT && missed(c.updatedAt)
         }
         val lost = ArrayDeque(unread.sortedBy { it.updatedAt })
         entries.forEachIndexed { i, e ->
@@ -359,7 +357,15 @@ class TimelineBuilder {
         return Timeline(items, lastSeq, currentTurn, pending, lastEventAt, tasks)
     }
 
+    // Une instruction acceptée à [at] et restée sans message n'attend plus
+    // rien : un tour en erreur ou interrompu abandonne sa file. Après une fin
+    // normale, elle peut encore ouvrir le tour suivant.
+    private fun missed(at: Instant): Boolean {
+        val ends = turnEnds.filter { it.first.isAfter(at) }
+        return ends.size > 1 || ends.any { it.second != TurnEndReason.COMPLETED }
+    }
+
     private fun sent(c: OutgoingCommand, unread: Boolean) = TimelineItem.UserMessage(
-        "cmd-${c.id}", c.text, c.attachments, Origin.Device("", thisDevice = true), c.createdAt, c, unread,
+        "cmd-${c.id}", c.text, c.attachments, Origin.Device("", thisDevice = true), if (unread) c.updatedAt else c.createdAt, c, unread,
     )
 }
