@@ -477,7 +477,7 @@ private fun TimelineRowView(
         is TimelineRow.Group -> ToolGroupLine(row) { onToggle(row) }
         is TimelineRow.Member -> Box(Modifier.padding(start = 16.dp)) { tool(row.item) }
         is TimelineRow.Single -> when (val item = row.item) {
-            is TimelineItem.UserMessage -> UserMessageView(item, offline, actions.editFailed, actions.retry, actions.deleteCommand)
+            is TimelineItem.UserMessage -> UserMessageView(item, offline, actions.editFailed, actions.retry, actions.deleteCommand, actions.copied)
             is TimelineItem.AgentMessage -> AgentMessageView(item, actions.copied)
             is TimelineItem.Asked -> AskedCard(item) { actions.questions(item.questionnaire.id) }
             is TimelineItem.Tool -> tool(item)
