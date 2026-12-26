@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,11 +39,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -116,6 +124,46 @@ fun commandLook(state: CommandState): Look? {
     }
 }
 
+// Un appui long copie le message entier, tel qu'il a été écrit. Le geste est
+// lu avant le contenu : un lien le prendrait pour un toucher et s'ouvrirait.
+@Composable
+private fun Modifier.copyOnLongPress(text: String, onCopied: () -> Unit): Modifier {
+    val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+    val label = stringResource(R.string.action_copy_message)
+    val copy by rememberUpdatedState {
+        clipboard.setText(AnnotatedString(text))
+        onCopied()
+    }
+    return semantics(mergeDescendants = true) {
+        onLongClick(label) {
+            copy()
+            true
+        }
+    }.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // Null si le doigt est encore posé, sans avoir bougé, au bout du délai.
+            val ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val finger = event.changes.singleOrNull { it.id == down.id }
+                    val still = finger != null && event.changes.size == 1 && finger.pressed &&
+                        (finger.position - down.position).getDistance() <= viewConfiguration.touchSlop
+                } while (still)
+                true
+            }
+            if (ended != null) return@awaitEachGesture
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            copy()
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+        }
+    }
+}
+
 @Composable
 fun UserMessageView(
     item: TimelineItem.UserMessage,
@@ -123,6 +171,7 @@ fun UserMessageView(
     onEdit: (OutgoingCommand) -> Unit,
     onRetry: (OutgoingCommand) -> Unit,
     onDelete: (OutgoingCommand) -> Unit = {},
+    onCopied: () -> Unit = {},
 ) {
     val c = Teskatl.colors
     val cmd = item.command
@@ -132,6 +181,7 @@ fun UserMessageView(
                 .widthIn(max = 320.dp)
                 .clip(RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp))
                 .background(c.primaryContainer)
+                .then(if (item.text.isNotEmpty()) Modifier.copyOnLongPress(item.text, onCopied) else Modifier)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
