@@ -194,6 +194,7 @@
     <string name="cmd_failed_note">La machine n\'a pas accepté l\'instruction.</string>
     <string name="cmd_follow_up_note">Sera traitée après le tour en cours.</string>
     <string name="cmd_steer_note">Remise à l\'agent pendant le tour en cours.</string>
+    <string name="cmd_unread_note">Acceptée, mais absente de la conversation : l\'agent ne l\'a sans doute pas lue.</string>
     <string name="cmd_undeliverable">Non distribuable : session terminée</string>
     <string name="conv_offline">Hors ligne.</string>
     <string name="conv_offline_synced">Hors ligne. Historique synchronisé %1$s.</string>

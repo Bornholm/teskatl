@@ -129,6 +129,34 @@ class LogicTest {
         assertEquals(CommandState.ACCEPTED_BY_AGENT, items[0].command?.state)
     }
 
+    // Un tour en erreur abandonne les instructions en file : sans message,
+    // elles reprennent la place de leur date au lieu de suivre le fil.
+    @Test
+    fun acceptedInstructionWithoutMessageKeepsItsPlace() {
+        val b = TimelineBuilder()
+        fun sent(id: String, at: Long) = OutgoingCommand(id, "m", "s", id, DeliveryMode.STEER, state = CommandState.ACCEPTED_BY_AGENT, createdAt = t(at))
+        // Écrite hors ligne avant tout le reste, acceptée pendant le second tour.
+        val commands = listOf(sent("perdue", 5), sent("en attente", 3).copy(updatedAt = t(45)))
+        fun shown() = b.build(commands, emptyList()).items.map {
+            when (it) {
+                is TimelineItem.UserMessage -> if (it.unread) "${it.text} (non lue)" else it.text
+                is TimelineItem.TurnEnd -> "fin"
+                else -> "?"
+            }
+        }
+        b.apply(SessionEvent.TurnStarted(1, t(0), "t1"))
+        b.apply(SessionEvent.MessageStarted(2, t(0), "u1", "t1", MessageRole.USER, Origin.LocalUi, "un"))
+        // Le tour court encore : l'agent peut toujours les lire.
+        assertEquals(listOf("un", "en attente", "perdue"), shown())
+        b.apply(SessionEvent.TurnEnded(3, t(10), "t1", org.teskatl.app.model.TurnEndReason.ERROR))
+        b.apply(SessionEvent.TurnStarted(4, t(40), "t2"))
+        b.apply(SessionEvent.MessageStarted(5, t(40), "u2", "t2", MessageRole.USER, Origin.LocalUi, "deux"))
+        assertEquals(listOf("un", "perdue (non lue)", "fin", "deux", "en attente"), shown())
+        // Lue tard, l'instruction rejoint son message.
+        b.apply(SessionEvent.MessageStarted(6, t(50), "u3", "t2", MessageRole.USER, Origin.Device("x", true), "perdue", commandId = "perdue"))
+        assertEquals(listOf("un", "fin", "deux", "perdue", "en attente"), shown())
+    }
+
     @Test
     fun gapDropsTurnDuration() {
         val b = TimelineBuilder()

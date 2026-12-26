@@ -32,6 +32,8 @@ sealed interface TimelineItem {
         val at: Instant?,
         // Commande de ce téléphone qui a produit le message, avec son état.
         val command: OutgoingCommand?,
+        // Instruction acceptée qui n'est jamais entrée dans la conversation.
+        val unread: Boolean = false,
     ) : TimelineItem
 
     data class AgentMessage(
@@ -142,6 +144,10 @@ class TimelineBuilder {
     }
 
     private val entries = mutableListOf<Entry>()
+
+    // Date de chaque élément de [entries], null si elle est inconnue.
+    private val times = mutableListOf<Instant?>()
+    private var lastTurnEnd: Instant? = null
     private val messages = mutableMapOf<String, Entry.Msg>()
     private val tools = mutableMapOf<String, ToolCall>()
     private val approvals = mutableMapOf<String, ApprovalRequest>()
@@ -167,6 +173,12 @@ class TimelineBuilder {
         lastSeq = e.seq
         if (e.dated) lastEventAt = e.at
         if (e !is SessionEvent.HistoryGap && e.dated) closeGap(e.at)
+        if (e is SessionEvent.TurnEnded && e.dated) lastTurnEnd = e.at
+        fold(e, before)
+        while (times.size < entries.size) times += e.at.takeIf { e.dated }
+    }
+
+    private fun fold(e: SessionEvent, before: Instant?) {
         when (e) {
             is SessionEvent.TurnStarted -> {
                 currentTurn = e.turnId
@@ -292,27 +304,37 @@ class TimelineBuilder {
 
     // Construit le fil. [commands] sont les commandes de ce téléphone : celles
     // déjà vues dans le journal donnent leur état au message, les autres
-    // suivent, dans l'ordre de création. [transfers] donnent l'état courant
-    // des fichiers de l'agent. [since] est la date du début du fil quand des
-    // événements plus anciens ne sont pas chargés : une instruction acceptée
-    // avant cette date a son message parmi eux, elle ne suit pas le fil.
+    // suivent, dans l'ordre de création. Une instruction acceptée attend au
+    // plus la fin du tour : passé celle-ci sans message, l'agent l'a perdue
+    // (un tour en erreur abandonne sa file) et elle se place à la date de son
+    // acceptation. [transfers] donnent l'état courant des fichiers de
+    // l'agent. [since] est la date du début du fil quand des événements plus
+    // anciens ne sont pas chargés : une instruction acceptée avant cette date
+    // a son message parmi eux, elle ne suit pas le fil.
     fun build(commands: List<OutgoingCommand>, transfers: List<Transfer>, since: Instant? = null): Timeline {
         val byCommand = commands.associateBy { it.id }
         val transferById = transfers.associateBy { it.id }
         val transferByFile = transfers.filter { it.fileId != null }.associateBy { it.fileId }
-        val seenCommands = mutableSetOf<String>()
         // Appels montrés par leurs questions. Un échec garde sa ligne.
         val asking = questions.values.mapNotNull { it.questionnaire.toolCallId }.toSet()
         val items = ArrayList<TimelineItem>(entries.size + commands.size)
-        for (e in entries) {
+        val inLog = entries.mapNotNullTo(mutableSetOf()) { (it as? Entry.Msg)?.commandId }
+        val left = commands.filter { it.id !in inLog && it.state != CommandState.DRAFT }
+            .filterNot { since != null && it.state == CommandState.ACCEPTED_BY_AGENT && it.createdAt.isBefore(since) }
+            .sortedBy { it.createdAt }
+        val (unread, waiting) = left.partition { c ->
+            c.state == CommandState.ACCEPTED_BY_AGENT && lastTurnEnd?.isAfter(c.updatedAt) == true
+        }
+        val lost = ArrayDeque(unread.sortedBy { it.updatedAt })
+        entries.forEachIndexed { i, e ->
+            times[i]?.let { at -> while (lost.isNotEmpty() && lost.first().updatedAt.isBefore(at)) items += sent(lost.removeFirst(), unread = true) }
             // Un message d'agent fini sans texte (il n'a fait qu'appeler un
             // outil) n'a rien à montrer.
-            if (e is Entry.Msg && e.role != MessageRole.USER && e.status == MessageStatus.COMPLETE && e.full().isBlank()) continue
-            if (e is Entry.ToolRef && e.id in asking && tools.getValue(e.id).status.let { it != ToolStatus.FAILED && it != ToolStatus.REFUSED }) continue
+            if (e is Entry.Msg && e.role != MessageRole.USER && e.status == MessageStatus.COMPLETE && e.full().isBlank()) return@forEachIndexed
+            if (e is Entry.ToolRef && e.id in asking && tools.getValue(e.id).status.let { it != ToolStatus.FAILED && it != ToolStatus.REFUSED }) return@forEachIndexed
             items += when (e) {
                 is Entry.Msg -> if (e.role == MessageRole.USER) {
                     val cmd = e.commandId?.let { byCommand[it] }
-                    if (cmd != null) seenCommands += cmd.id
                     TimelineItem.UserMessage("msg-${e.id}", e.full(), e.attachments, e.origin, e.at.takeIf { _ -> e.dated }, cmd)
                 } else {
                     TimelineItem.AgentMessage("msg-${e.id}", e.full(), e.status, e.at, (e.origin as? Origin.Extension)?.name)
@@ -331,15 +353,13 @@ class TimelineBuilder {
                 is Entry.Plain -> e.item
             }
         }
-        commands.filter { it.id !in seenCommands && it.state != CommandState.DRAFT }
-            .filterNot { since != null && it.state == CommandState.ACCEPTED_BY_AGENT && it.createdAt.isBefore(since) }
-            .sortedBy { it.createdAt }
-            .forEach { c ->
-                items += TimelineItem.UserMessage(
-                    "cmd-${c.id}", c.text, c.attachments, Origin.Device("", thisDevice = true), c.createdAt, c,
-                )
-            }
+        lost.forEach { items += sent(it, unread = true) }
+        waiting.forEach { items += sent(it, unread = false) }
         val pending = approvals.values.filter { it.state == ApprovalState.PENDING }.maxByOrNull { it.requestedAt }
         return Timeline(items, lastSeq, currentTurn, pending, lastEventAt, tasks)
     }
+
+    private fun sent(c: OutgoingCommand, unread: Boolean) = TimelineItem.UserMessage(
+        "cmd-${c.id}", c.text, c.attachments, Origin.Device("", thisDevice = true), c.createdAt, c, unread,
+    )
 }
