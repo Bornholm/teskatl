@@ -23,7 +23,7 @@ test("historique", () => {
 	]);
 	assert.ok(events.every((e) => e.key));
 	assert.deepEqual(
-		events.filter((e) => e.kind.endsWith("_ended")).map((e) => (e.tool_call ? `${e.tool_call.id} ${e.tool_call.status} ${e.tool_call.output ?? ""}` : `${e.role} ${e.content?.[0]?.text}`)),
+		events.filter((e) => e.kind.endsWith("_ended")).map((e) => (e.tool_call ? `${e.tool_call.id} ${e.tool_call.status} ${e.tool_call.output ?? ""}` : `${e.role} ${(e.content?.[0] as { text: string } | undefined)?.text}`)),
 		["user bonjour", "agent Je lance.", "a completed fichier", "b failed non", "c failed ", "user /revue main", "agent Vu."],
 	);
 });

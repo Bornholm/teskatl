@@ -135,6 +135,22 @@ test("instructions", async () => {
 	submit = async (p) => (prompts.push(p), {});
 	await say("e", "/tmp/fichier");
 	assert.equal(prompts.at(-1).text, "/tmp/fichier");
+
+	const file = { id: "f1", name: "ecran.png", size: 3, mime_type: "image/png" };
+	const join = async (id: string, text: string) => {
+		bridge().say({ type: "prompt", command_id: id, content: [{ type: "text", text }, { type: "file", file: { ...file, path: "/travail/.teskatl/inbox/ecran.png" } }] });
+		await settle();
+		return sent("command_ack").at(-1);
+	};
+	assert.equal((await join("f", "/cost")).code, "bad_request");
+	assert.equal((await join("g", "regarde")).status, "accepted");
+	const said = "regarde\n[Image jointe, à lire : /travail/.teskatl/inbox/ecran.png]";
+	assert.equal(prompts.at(-1).text, said);
+	await fire("session.append", { door: "prompt", uuid: "u1", message: { type: "user", content: [{ type: "text", text: said }] } });
+	assert.deepEqual(sent("event").at(-1).event.content, [
+		{ type: "text", text: "regarde" },
+		{ type: "file", file },
+	]);
 });
 
 test("interruption", async () => {

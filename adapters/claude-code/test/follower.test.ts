@@ -32,7 +32,7 @@ const brief = (out: Outgoing[]): string[] =>
 		if (m.type !== "event") return m.type;
 		const e = m.event;
 		if (e.tool_call) return `${e.kind} ${e.tool_call.id} ${e.tool_call.status}`;
-		if (e.kind === "message_ended") return `${e.role} ${e.status} ${e.content?.map((c) => `${c.type}:${c.text}`).join("+")}${e.origin ? ` ${e.origin.kind}` : ""}`;
+		if (e.kind === "message_ended") return `${e.role} ${e.status} ${e.content?.map((c) => `${c.type}:${"text" in c ? c.text : c.file.name}`).join("+")}${e.origin ? ` ${e.origin.kind}` : ""}`;
 		if (e.kind === "turn_ended") return `turn_ended ${e.stop_reason}${e.error ? ` ${e.error}` : ""}`;
 		return e.kind;
 	});

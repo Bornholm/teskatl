@@ -9,6 +9,11 @@
 // démarre le démon s'il manque. Il écrit sur la sortie ce que le démon envoie
 // à l'adaptateur, et un message "bridge" quand la connexion change d'état.
 //
+// Le pont dépose lui-même les fichiers joints à une instruction dans la boîte
+// de réception du répertoire de travail : l'adaptateur reçoit leur chemin
+// absolu dans FileInfo.Path. Quand il accepte l'instruction, le pont publie les
+// "file_received" ; s'il la refuse, il retire les fichiers.
+//
 // Plusieurs conversations peuvent se suivre sur un même pont : "bye" termine
 // la session, et le "hello" suivant en ouvre une autre, sur un autre flux. La
 // fin de l'entrée ferme la connexion sans terminer la session, sauf si un
