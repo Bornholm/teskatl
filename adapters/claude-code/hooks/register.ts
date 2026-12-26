@@ -75,6 +75,7 @@ const named = (name: unknown): void => {
 /** Le pont est parti : plus rien n'est suivi, et le terminal décide seul. */
 const lost = (): void => {
 	bridge = undefined;
+	naming = undefined;
 	queue.length = 0;
 	follower?.cancelApprovals();
 	follower = undefined;
@@ -277,6 +278,7 @@ export const register: Register = (on) => {
 		const [reason, relation] = e.id !== undefined ? (["resume", "resumes"] as const) : e.messages?.length ? (["fork", "forks"] as const) : (["new", "follows"] as const);
 		follower?.cancelApprovals();
 		send({ type: "bye", reason });
+		naming = undefined;
 		await open($, { relation, agent_session_id: relation === "resumes" ? r.id : before }).catch((err) => $.ui.log(`ouverture : ${message(err)}`, { to: "debug" }));
 		return r;
 	});
