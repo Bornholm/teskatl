@@ -141,6 +141,29 @@ class ViewModelTest {
     }
 
     @Test
+    fun renamingShowsTheNameOrSaysItWaits() = runTest(dispatcher) {
+        val r = repo()
+        val vm = ConversationViewModel(r, site)
+        collect(vm)
+        advanceUntilIdle()
+        vm.rename("  ")
+        vm.rename(" Refonte du menu ")
+        advanceUntilIdle()
+        assertEquals("Refonte du menu", vm.state.value.session?.displayName)
+        assertNull(vm.state.value.message)
+        // Pendant un tour, l'agent accepte puis attend la fin.
+        val busy = object : org.teskatl.app.data.TeskatlRepository by r {
+            override suspend fun renameSession(ref: SessionRef, title: String) = org.teskatl.app.model.ChangeResult.Applied
+        }
+        val waiting = ConversationViewModel(busy, site)
+        collect(waiting)
+        advanceUntilIdle()
+        waiting.rename("Autre")
+        runCurrent()
+        assertEquals(org.teskatl.app.ui.conversation.UiMessage.RenameWaits, waiting.state.value.message)
+    }
+
+    @Test
     fun offlineSendIsQueued() = runTest(dispatcher) {
         val r = repo()
         r.setNetwork(NetworkState.OFFLINE)

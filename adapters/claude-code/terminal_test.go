@@ -278,14 +278,39 @@ func (s *session) next(reason, relation string) {
 	s.follow(id)
 }
 
+// titled attend un nouveau nom, et son origine.
+func (s *session) titled(title, origin string) {
+	s.Helper()
+	ev := s.until(proto.EventSessionUpdated)
+	if ev.Title != title || ev.Origin == nil || ev.Origin.Kind != origin {
+		s.Errorf("nom %q, origine %+v ; attendu %q, %s", ev.Title, ev.Origin, title, origin)
+	}
+}
+
 func TestConversations(t *testing.T) {
 	s := open(t, newMachine(t))
 	s.line("première")
 	s.until(proto.EventTurnEnded)
+	s.line("/rename Au clavier")
+	s.titled("Au clavier", proto.OriginLocalUI)
 	first := s.info(s.id)
 
 	s.line("/clear")
 	s.next(proto.EndNew, proto.RelationFollows)
+	// Pendant un tour, depuis un client.
+	s.send("OUTIL", "")
+	ap := s.until(proto.EventApprovalRequested)
+	if got := s.info(s.id).Title; got != "Au clavier" {
+		t.Errorf("nom après /clear : %q", got)
+	}
+	acks, err := s.client.SetTitle(proto.SetTitle{CommandID: "nom", SessionID: s.id, Title: "Du téléphone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Claude Code la garde jusqu'à la fin du tour.
+	s.accepted(acks)
+	s.accept(ap.Approval)
+	s.titled("Du téléphone", proto.OriginClient)
 	s.send("seconde", "")
 	s.until(proto.EventTurnEnded)
 	s.want("user/client:text=seconde | agent:thought=Je salue. | agent:text=Bonjour. | fin=end_turn")
@@ -294,6 +319,9 @@ func TestConversations(t *testing.T) {
 	s.next(proto.EndResume, proto.RelationResumes)
 	if got := s.info(s.id); got.AgentSessionID != first.AgentSessionID {
 		t.Errorf("conversation %s, attendue %s", got.AgentSessionID, first.AgentSessionID)
+	}
+	if got := s.info(s.id).Title; got != "Au clavier" {
+		t.Errorf("nom de la conversation reprise : %q", got)
 	}
 	s.send("suite", "")
 	s.until(proto.EventTurnEnded)

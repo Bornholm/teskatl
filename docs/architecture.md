@@ -35,14 +35,14 @@ The daemon and the app only know a common model: session, turn, message, tool ca
 
 1. No event or command name of an agent leaves its adapter. `make neutral` enforces it on `cmd`, `internal`, `proto` and `mobile`.
 2. The local protocol is the contract for every adapter. The adapter translates, the daemon translates nothing.
-3. Each session declares its agent and its capabilities in `hello`, among them `streaming`, `steer`, `follow_up`, `cancel`, `approvals`, `questions`, `models`, `reasoning`, `images`, `file_upload` and `file_offer` (the full list is in `proto/model.go`). The app hides what a session cannot do.
+3. Each session declares its agent and its capabilities in `hello`, among them `streaming`, `steer`, `follow_up`, `cancel`, `approvals`, `questions`, `models`, `reasoning`, `title`, `images`, `file_upload` and `file_offer` (the full list is in `proto/model.go`). The app hides what a session cannot do.
 4. Whatever does not fit the common model goes into an `extra` field, under a key named after the agent, which readers may ignore.
 
 ## Local protocol
 
 JSON lines over the Unix socket, one object per line with a `type` field. The first message sets the connection's role: `hello` for an adapter announcing a session, `client_hello` for a local client such as the CLI. The daemon answers `welcome` or `refused`.
 
-An adapter then sends `event`, `history` (events from before it connected), `command_ack` and `approval_result`, and ends with `bye`. The daemon sends it `prompt`, `approval_reply`, `question_reply`, `set_model`, `set_reasoning` and `cancel`, each with an idempotency ID. Adapters can number their messages in a named stream, so after a daemon restart they resend what the daemon did not log and nothing is lost silently.
+An adapter then sends `event`, `history` (events from before it connected), `command_ack` and `approval_result`, and ends with `bye`. The daemon sends it `prompt`, `approval_reply`, `question_reply`, `set_model`, `set_reasoning`, `set_title` and `cancel`, each with an idempotency ID. Adapters can number their messages in a named stream, so after a daemon restart they resend what the daemon did not log and nothing is lost silently.
 
 The full contract, with every message and error code, is the package comment of `proto/doc.go` (in French). `proto/testdata/` has a golden file for each message.
 

@@ -136,6 +136,11 @@ export class Follower {
 		}
 	}
 
+	/** La conversation change de nom. */
+	named(title: string, origin: Origin): void {
+		this.emit({ kind: "session_updated", title, origin });
+	}
+
 	/** La personne, ou un client, interrompt le tour. */
 	stop(): void {
 		this.stopped = true;

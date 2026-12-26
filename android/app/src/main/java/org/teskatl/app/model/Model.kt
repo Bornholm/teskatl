@@ -65,7 +65,8 @@ enum class Capability(val wire: String) {
     SESSION_LINKS("session_links"),
     QUESTIONS("questions"),
     MODELS("models"),
-    REASONING("reasoning");
+    REASONING("reasoning"),
+    TITLE("title");
 
     companion object {
         // Lit une liste de capacités du contrat, en ignorant les inconnues.
@@ -120,8 +121,9 @@ data class Session(
 
     val ref get() = SessionRef(machineId, id)
 
-    // Nom court affiché : dernier élément du répertoire de travail.
-    val displayName get() = workingDirectory.trimEnd('/').substringAfterLast('/').ifEmpty { workingDirectory }
+    // Nom court affiché : le titre de la session, sinon le dernier élément du
+    // répertoire de travail.
+    val displayName get() = title ?: workingDirectory.trimEnd('/').substringAfterLast('/').ifEmpty { workingDirectory }
 
     // Identifiant distinctif court (F06-03).
     val shortId get() = id.takeLast(4)

@@ -46,6 +46,10 @@ Claude Code also asks for things that are not a yes or no, such as a question wi
 
 `/clear`, `/resume` and `/branch` open another session on the phone, linked to the previous one.
 
+## Session name
+
+The phone shows the name you gave with `/rename`, and the folder's name otherwise. You can also rename the session from the phone, in the conversation's menu. Claude Code runs a plugin's `/rename` between turns, so a name given during a turn appears when the turn ends. A session already open when the plugin loads shows its name at the next prompt.
+
 ## Not supported yet
 
 - Files and images, in either direction. An image pasted in the terminal shows as `[image]`.

@@ -231,6 +231,12 @@ interface TeskatlRepository {
 
     suspend fun setReasoning(ref: SessionRef, level: String): ChangeResult
 
+    /**
+     * Renomme la session dans l'agent. Pendant un tour, l'agent peut attendre
+     * la fin pour l'appliquer.
+     */
+    suspend fun renameSession(ref: SessionRef, title: String): ChangeResult
+
     /** Modèles choisis depuis ce téléphone pour cet agent, les derniers d'abord. */
     fun recentModels(machineId: String, agent: String): Flow<List<ModelInfo>>
 

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bornholm/teskatl/proto"
 )
@@ -175,6 +176,26 @@ func (r *Registry) SetReasoning(p proto.SetReasoning, origin proto.Origin, notif
 				return proto.CodeUnknownLevel, "le modèle courant n'accepte pas ce niveau de raisonnement", nil
 			}
 			return "", "", nil
+		},
+	})
+}
+
+// SetTitle soumet un changement de titre, aux mêmes conditions que SetModel.
+func (r *Registry) SetTitle(p proto.SetTitle, origin proto.Origin, notify Notify) {
+	out := p
+	out.SessionID, out.Origin = "", &origin
+	out.Title = strings.TrimSpace(line(p.Title))
+	r.submit(submission{
+		sessionID: p.SessionID, commandID: p.CommandID, notify: notify, out: &out,
+		check: func(e *entry) (string, string, *proto.Resolution) {
+			if out.Title == "" {
+				return proto.CodeBadRequest, "titre vide", nil
+			}
+			if utf8.RuneCountInString(out.Title) > proto.MaxTitle {
+				return proto.CodeBadRequest, "titre trop long", nil
+			}
+			code, msg := checkSetting(e, proto.CapTitle)
+			return code, msg, nil
 		},
 	})
 }

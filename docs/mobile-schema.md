@@ -102,6 +102,7 @@ The Java package is `org.teskatl.core.mobile`. Package functions are static meth
 | `(*Core) Models(machineID, sessionID, query string, offset, limit int64) (string, error)` | `models(String, String, String, long, long)` | `models_page` |
 | `(*Core) SetModel(machineID, sessionID, modelID, commandID string) (string, error)` | `setModel(String ×4)` | `change_result` |
 | `(*Core) SetReasoning(machineID, sessionID, level, commandID string) (string, error)` | `setReasoning(String ×4)` | `change_result` |
+| `(*Core) SetTitle(machineID, sessionID, title, commandID string) (string, error)` | `setTitle(String ×4)` | `change_result` |
 | `(*Core) Interrupting(machineID, sessionID string) (string, error)` | `interrupting(String, String)` | turn being interrupted, or `""` |
 | `(*Core) StorageUsage() (string, error)` | `storageUsage()` | `storage` |
 | `(*Core) PurgeMachineHistory(machineID string) error` | `purgeMachineHistory(String)` | |
@@ -229,6 +230,8 @@ A session as described by the daemon contract (`proto.SessionInfo`, see `proto/d
 `reasoning` is how much the current model thinks before it answers: `level`, and `levels`, the values it accepts from lowest to highest. The agent names the levels, so show them as they are. The field is missing if the model has no such setting. If it is present and `capabilities` contains `reasoning`, `setReasoning` changes the level. Changing the model can change both `level` and `levels`.
 
 `capabilities` can change during a session. `images` follows the current model, so read it from the session each time and not once at the start.
+
+`title` is the session's name, chosen by the person or by the agent. If `capabilities` contains `title`, `setTitle` changes it, up to 200 characters. An agent that is running a turn may apply it only when the turn ends: the result is `applied` and `title` changes later.
 
 `local_prompt` is present while a dialog waits for an answer in the agent's terminal: `kind` (`confirm`, `select`, `input`, or `other` for a screen that may not need an answer), `title` (optional) and `opened_at`. The phone cannot answer it. It stays set while the session is `unavailable`, because the dialog may still be open; do not ask for an answer then. The same goes for `questions`. `state` stays `running` during a turn, so check this field before showing the agent as working. An `awaiting_approval` state takes precedence, since the phone can act on it.
 
@@ -407,7 +410,7 @@ Examples: `mobile/testdata/pair_*.json`.
 
 ### `change_result`
 
-Returned by `setModel` and `setReasoning`. `outcome` is `applied` or `refused`. `failure` is `unknown_model`, `model_unavailable` (the agent knows the model but has no credentials for it), `unknown_level`, `machine_unreachable`, `result_unknown`, and so on. The core neither queues nor resends a change. After `result_unknown`, read `model` and `reasoning` from the session.
+Returned by `setModel`, `setReasoning` and `setTitle`. `outcome` is `applied` or `refused`. `failure` is `unknown_model`, `model_unavailable` (the agent knows the model but has no credentials for it), `unknown_level`, `machine_unreachable`, `result_unknown`, and so on. The core neither queues nor resends a change. After `result_unknown`, read `model` and `reasoning` from the session.
 
 A change applies to this session only and leaves the user's default model alone. During a turn, the answer being written finishes with the old model, and the next request to a model in the same turn uses the new one. Changing the model can also reset the reasoning level to the user's default for that model. Examples: `mobile/testdata/change_*.json`.
 

@@ -66,7 +66,7 @@ import { ASK_TOOL, Channels, QuestionManager } from "./src/questions.ts";
 import { checksService, serviceHold } from "./src/service.ts";
 import { Serial } from "./src/serial.ts";
 import { parseTasks, tasksOf, TODO_TOOL } from "./src/tasks.ts";
-import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Content, type Event, type Hello, type Link, type ListModels, type ModelInfo, type Origin, type Reasoning, type SetModel, type SetReasoning, type TaskList } from "./src/protocol.ts";
+import { Capabilities, Codes, PROTOCOL_VERSIONS, type ByeReason, type Cancel, type Content, type Event, type Hello, type Link, type ListModels, type ModelInfo, type Origin, type Reasoning, type SetModel, type SetReasoning, type SetTitle, type TaskList } from "./src/protocol.ts";
 import { EXTRA_KEY, Translator, historyEvents, toContent, type PiEntry, type PiMessage, type PiStreamEvent, type PiToolEvent } from "./src/translate.ts";
 
 const AGENT_NAME = "pi";
@@ -129,6 +129,7 @@ interface Settings {
 	model?: string;
 	reasoning?: Reasoning;
 	capabilities: string[];
+	title?: string;
 }
 
 /** Niveau de Pi du nom demandé, si le modèle l'accepte. */
@@ -185,6 +186,7 @@ class Runtime {
 			onListModels: (m) => this.listModels(m),
 			onSetModel: (m) => this.setModel(m),
 			onSetReasoning: (m) => this.setReasoning(m),
+			onSetTitle: (m) => this.setTitle(m),
 			onFileOfferResult: (r) => this.offers.onResult(r),
 			onStatus: (s, detail) => {
 				// Une coupure ne fait pas échouer les offres en attente : le
@@ -438,7 +440,7 @@ class Runtime {
 		}
 	}
 
-	/** Modèle, raisonnement et capacités à cet instant. */
+	/** Modèle, raisonnement, capacités et titre à cet instant. */
 	private settings(): Settings {
 		const m = this.piModel();
 		const real = this.ctx.model;
@@ -446,12 +448,13 @@ class Runtime {
 			model: m ? modelId(m) : undefined,
 			reasoning: real ? reasoningOf(m, this.pi.getThinkingLevel(), getSupportedThinkingLevels(real)) : undefined,
 			capabilities: this.capabilities(),
+			title: this.pi.getSessionName() || undefined,
 		};
 	}
 
 	/**
-	 * Publie ce qui a changé du modèle, du raisonnement et des capacités. Un
-	 * changement en cours à la demande d'un appareil prend son origine.
+	 * Publie ce qui a changé du modèle, du raisonnement, des capacités et du
+	 * titre. Un changement en cours à la demande d'un appareil prend son origine.
 	 */
 	publishSettings(): void {
 		const was = this.published;
@@ -461,6 +464,7 @@ class Runtime {
 		if (now.model && now.model !== was.model) ev.model = now.model;
 		if (JSON.stringify(now.reasoning) !== JSON.stringify(was.reasoning)) ev.reasoning = now.reasoning ?? { level: "", levels: [] };
 		if (now.capabilities.join() !== was.capabilities.join()) ev.capabilities = now.capabilities;
+		if (now.title && now.title !== was.title) ev.title = now.title;
 		if (Object.keys(ev).length === 1) return;
 		ev.origin = this.changing ?? { kind: "local_ui" };
 		this.emit([ev]);
@@ -504,6 +508,13 @@ class Runtime {
 		});
 	}
 
+	private setTitle(m: SetTitle): void {
+		this.change(m.command_id, m.origin, async () => {
+			this.pi.setSessionName(m.title);
+			return undefined;
+		});
+	}
+
 	/**
 	 * Applique un changement demandé par un appareil, l'un après l'autre :
 	 * il est publié avec son origine, puis accusé. L'erreur de Pi reste au
@@ -518,7 +529,7 @@ class Runtime {
 				refused = await apply();
 				this.publishSettings();
 			} catch (err) {
-				log(`réglage du modèle : ${String(err)}`);
+				log(`réglage : ${String(err)}`);
 				refused = [Codes.agentRejected, "Pi a refusé le changement"];
 			} finally {
 				this.changing = undefined;
@@ -549,6 +560,7 @@ class Runtime {
 			Capabilities.fileOffer,
 			Capabilities.models,
 			Capabilities.reasoning,
+			Capabilities.title,
 		];
 		if (this.imagesAllowed()) caps.push(Capabilities.images);
 		if (this.ctx.mode === "tui" && this.hasTool(ASK_TOOL)) caps.push(Capabilities.questions);
@@ -557,7 +569,7 @@ class Runtime {
 	}
 
 	private hello(): Hello {
-		const { model, reasoning, capabilities } = this.settings();
+		const { model, reasoning, capabilities, title } = this.settings();
 		const sm = this.ctx.sessionManager;
 		const hello: Hello = {
 			type: "hello",
@@ -568,7 +580,7 @@ class Runtime {
 			agent_session_id: sm.getSessionId(),
 			model,
 			reasoning,
-			title: this.pi.getSessionName() || undefined,
+			title,
 			link: this.startLink,
 			local_prompt: this.prompted.current,
 			questions: this.questions.pending,
@@ -797,9 +809,5 @@ export default function teskatl(pi: ExtensionAPI): void {
 	pi.on("input", (e, ctx) => run("input", ctx, (rt) => rt.prompts.onInput(e.text, e.source)));
 	pi.on("model_select", (_e, ctx) => run("model_select", ctx, (rt) => rt.publishSettings()));
 	pi.on("thinking_level_select", (_e, ctx) => run("thinking_level_select", ctx, (rt) => rt.publishSettings()));
-	pi.on("session_info_changed", (e, ctx) =>
-		run("session_info_changed", ctx, (rt) => {
-			if (e.name) rt.emit([{ kind: "session_updated", title: e.name }]);
-		}),
-	);
+	pi.on("session_info_changed", (_e, ctx) => run("session_info_changed", ctx, (rt) => rt.publishSettings()));
 }

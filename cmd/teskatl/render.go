@@ -168,7 +168,7 @@ func (r *renderer) record(rec proto.Record) {
 			r.line(ansiDim, "· raisonnement : %s%s", reasoningText(ev.Reasoning), originLabel(ev.Origin))
 		}
 		if ev.Title != "" {
-			r.line(ansiDim, "· titre : %s", ev.Title)
+			r.line(ansiDim, "· titre : %s%s", ev.Title, originLabel(ev.Origin))
 		}
 	case proto.EventTurnStarted:
 		r.line(ansiDim, "── tour %s", ev.TurnID)

@@ -38,6 +38,7 @@ Une ligne finie par \ continue sur la suivante.
   /model <modèle>    change le modèle de la session : identifiant, ou
                      recherche qui n'en garde qu'un
   /reasoning [niveau]  montre ou change le niveau de raisonnement
+  /title <titre>     change le titre de la session
   /file <chemin> [texte]   envoie un fichier à l'agent, avec une instruction
   /save [fichier] [destination]   récupère un fichier offert (le dernier,
                      ou celui dont l'identifiant commence ainsi) ; rien
@@ -417,6 +418,12 @@ func runAttach(args []string) int {
 					continue
 				}
 				others[commandID] = kindModel
+			case actionTitle:
+				if ch, err = c.SetTitle(proto.SetTitle{CommandID: commandID, SessionID: info.ID, Title: act.arg}); err != nil {
+					out.line(ansiRed, "titre inchangé : %v", err)
+					continue
+				}
+				others[commandID] = kindModel
 			case actionAnswer, actionDecline:
 				if len(questions) == 0 {
 					out.line(ansiRed, "aucune question en attente")
@@ -630,6 +637,7 @@ const (
 	actionModels
 	actionModel
 	actionReasoning
+	actionTitle
 )
 
 // Genres de commandes autres que les instructions, pour leurs accusés.
@@ -677,6 +685,11 @@ func parseInput(in string) (action, error) {
 			return action{kind: actionModel, arg: rest}, nil
 		case "/reasoning":
 			return action{kind: actionReasoning, arg: rest}, nil
+		case "/title":
+			if rest == "" {
+				return action{}, fmt.Errorf("/title attend un titre")
+			}
+			return action{kind: actionTitle, arg: rest}, nil
 		case "/answer":
 			return action{kind: actionAnswer, arg: rest}, nil
 		case "/decline":

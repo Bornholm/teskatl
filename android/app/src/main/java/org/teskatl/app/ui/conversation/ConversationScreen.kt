@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -95,6 +96,7 @@ import org.teskatl.app.ui.IconBtn
 import org.teskatl.app.ui.LocalNow
 import org.teskatl.app.ui.Navigator
 import org.teskatl.app.ui.PathLine
+import org.teskatl.app.ui.LabeledField
 import org.teskatl.app.ui.PillButton
 import org.teskatl.app.ui.Screen
 import org.teskatl.app.ui.TextAction
@@ -142,6 +144,7 @@ class ConversationActions(
     val loadOlder: () -> Unit = {},
     val questions: (String) -> Unit = {},
     val models: () -> Unit = {},
+    val rename: (String) -> Unit = {},
 )
 
 @Composable
@@ -195,6 +198,7 @@ fun ConversationRoute(repo: TeskatlRepository, nav: Navigator, ref: SessionRef, 
             loadOlder = vm::loadOlder,
             questions = { nav.push(Screen.Questions(ref, it)) },
             models = { nav.push(Screen.Models(ref)) },
+            rename = vm::rename,
         ),
     )
 }
@@ -246,7 +250,14 @@ private fun ConversationHeader(state: ConversationUiState, machineName: String, 
     val c = Teskatl.colors
     val session = state.session ?: return
     var menu by remember { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
+    if (renaming) {
+        RenameDialog(session.displayName, { renaming = false }) {
+            renaming = false
+            actions.rename(it)
+        }
+    }
     Column {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 4.dp, top = 8.dp),
@@ -254,7 +265,7 @@ private fun ConversationHeader(state: ConversationUiState, machineName: String, 
         ) {
             IconBtn(TkIcons.Back, stringResource(R.string.back_to_sessions), actions.back)
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                Text(session.title ?: session.displayName, style = Teskatl.type.conversationTitle, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(session.displayName, style = Teskatl.type.conversationTitle, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 PathLine(session.workingDirectory, prefix = if (machineName.isEmpty()) "" else "$machineName · ", style = Teskatl.type.label)
             }
             if (state.filesSupported) IconBtn(TkIcons.File, stringResource(R.string.session_files), actions.files)
@@ -265,6 +276,9 @@ private fun ConversationHeader(state: ConversationUiState, machineName: String, 
                         { Text(stringResource(if (state.notificationsMuted) R.string.session_unmute else R.string.session_mute)) },
                         { menu = false; actions.toggleNotifications() },
                     )
+                    if (session.can(Capability.TITLE) && state.composer?.link == Link.OK) {
+                        DropdownMenuItem({ Text(stringResource(R.string.session_rename)) }, { menu = false; renaming = true })
+                    }
                     DropdownMenuItem({ Text(stringResource(R.string.session_copy_id)) }, {
                         menu = false
                         clipboard.setText(AnnotatedString(session.id))
@@ -283,6 +297,28 @@ private fun ConversationHeader(state: ConversationUiState, machineName: String, 
             state.machine?.let { connectionChip(it.connection, state.network) }
         }
     }
+}
+
+// Longueur que le contrat accepte (proto.MaxTitle).
+private const val MAX_TITLE = 200
+
+@Composable
+private fun RenameDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    val c = Teskatl.colors
+    var name by rememberSaveable { mutableStateOf(current) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surfaceContainerHigh,
+        title = { Text(stringResource(R.string.session_rename_title), style = Teskatl.type.screenTitle, color = c.onSurface) },
+        text = {
+            LabeledField(
+                stringResource(R.string.session_name), name, { name = it.take(MAX_TITLE) },
+                supporting = stringResource(R.string.session_rename_help), onDone = { if (name.isNotBlank()) onSave(name) },
+            )
+        },
+        dismissButton = { PillButton(stringResource(R.string.action_cancel), onDismiss, kind = BtnKind.TEXT) },
+        confirmButton = { PillButton(stringResource(R.string.session_rename), { onSave(name) }, kind = BtnKind.TEXT, enabled = name.isNotBlank()) },
+    )
 }
 
 @Composable
@@ -520,6 +556,7 @@ private fun Snack(m: UiMessage, onDismiss: () -> Unit, modifier: Modifier) {
     val c = Teskatl.colors
     val text = when (m) {
         UiMessage.Copied -> stringResource(R.string.copied)
+        UiMessage.RenameWaits -> stringResource(R.string.session_rename_waits)
         is UiMessage.Error -> failureText(m.reason)
         is UiMessage.ImportFailed -> org.teskatl.app.ui.importFailureText(m.tooLarge, m.unreadable)
         is UiMessage.LateDecision -> stringResource(R.string.late_decision, lateReason(m.effective, m.decider))

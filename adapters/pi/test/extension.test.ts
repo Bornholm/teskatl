@@ -21,6 +21,7 @@ class Bench {
 	readonly dir = mkdtempSync(join(tmpdir(), "tk-ext-"));
 	readonly lines: Line[] = [];
 	readonly tools: { name: string }[] = [];
+	title: string | undefined;
 	readonly commands = new Map<string, (args: string, ctx: unknown) => Promise<void>>();
 	readonly sent: { content: unknown; options: unknown }[] = [];
 	reload: () => Promise<void> = async () => {
@@ -96,7 +97,12 @@ class Bench {
 				if (run) void run("", { reload: () => this.reload() });
 				else if (!options.expandPromptTemplates) void this.fire("input", { text: content, source: "extension" });
 			},
-			getSessionName: () => undefined,
+			getSessionName: () => this.title,
+			// Comme Pi : l'événement suit, sans être attendu.
+			setSessionName: (name: string) => {
+				this.title = name;
+				void this.fire("session_info_changed", { name });
+			},
 			getThinkingLevel: () => "off",
 			setModel: (m: unknown) => this.setModel(m),
 		};
@@ -202,6 +208,23 @@ describe("extension", () => {
 		assert.equal(ev.model, "acme/small");
 		assert.deepEqual(ev.origin, { kind: "client", client: "Pixel", command_id: "m2" });
 		assert.ok(!ev.capabilities?.includes("images"));
+	});
+
+	it("renomme la session à la demande d'un client, ou suit le terminal", async () => {
+		const b = await start();
+		b.send({ type: "set_title", command_id: "t1", title: "Refonte", origin: { kind: "client", client: "Pixel" } });
+		await b.until(() => b.of("command_ack").length === 1);
+		assert.equal(b.of("command_ack")[0].status, "accepted");
+		b.title = "Menu";
+		await b.fire("session_info_changed", { name: "Menu" });
+		await b.until(() => b.events("session_updated").length === 2);
+		assert.deepEqual(
+			b.events("session_updated").map((e) => [e.title, e.origin]),
+			[
+				["Refonte", { kind: "client", client: "Pixel", command_id: "t1" }],
+				["Menu", { kind: "local_ui" }],
+			],
+		);
 	});
 
 	const ask = (b: Bench, id: string, text: string) => b.send({ type: "prompt", command_id: id, content: [{ type: "text", text }] });

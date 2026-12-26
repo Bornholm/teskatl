@@ -272,6 +272,13 @@ func Serve(c Conn, h *proto.ClientHello, opts Options) {
 				reg.SetReasoning(p, origin, acker(id))
 			}
 
+		case *proto.SetTitle:
+			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
+				p := *m
+				p.SessionID = id
+				reg.SetTitle(p, origin, acker(id))
+			}
+
 		case *proto.QuestionReply:
 			if id, ok := resolveCommand(m.CommandID, m.SessionID); ok {
 				p := *m

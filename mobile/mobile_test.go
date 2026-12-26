@@ -667,6 +667,9 @@ func TestModels(t *testing.T) {
 	if res := decode[changeResult](t, must(c.SetReasoning(m.ID, d.session, "high", ""))); res.Outcome != ChangeRefused || res.Failure.Code != proto.CodeUnknownLevel {
 		t.Errorf("niveau sur un modèle qui n'en a pas : %+v", res)
 	}
+	if res := decode[changeResult](t, must(c.SetTitle(m.ID, d.session, " Refonte du menu ", ""))); res.Outcome != ChangeApplied {
+		t.Errorf("titre : %+v", res)
+	}
 	key := m.ID + "/" + d.session
 	r.wait(t, "changement vu", func() bool {
 		seen := false
@@ -675,7 +678,7 @@ func TestModels(t *testing.T) {
 		}
 		for _, s := range r.sessions[m.ID] {
 			if s.ID == d.session {
-				return seen && s.Model == "scripted/mini" && s.Reasoning == nil && !s.HasCapability(proto.CapImages)
+				return seen && s.Title == "Refonte du menu" && s.Model == "scripted/mini" && s.Reasoning == nil && !s.HasCapability(proto.CapImages)
 			}
 		}
 		return false

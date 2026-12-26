@@ -305,6 +305,11 @@
     <string name="section_output">Output</string>
     <string name="send">Send</string>
     <string name="send_queue">Add to the send queue</string>
+    <string name="session_rename">Rename</string>
+    <string name="session_rename_title">Rename the session</string>
+    <string name="session_name">Name</string>
+    <string name="session_rename_help">The agent keeps this name with the session.</string>
+    <string name="session_rename_waits">The agent will change the name when the current turn ends.</string>
     <string name="session_copy_id">Copy session identifier</string>
     <string name="session_ended_at">Session ended %1$s</string>
     <string name="session_files">Session files</string>
