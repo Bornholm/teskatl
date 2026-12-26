@@ -158,6 +158,27 @@ class LogicTest {
     }
 
     @Test
+    fun unreadInstructionFollowsItsAcceptance() {
+        fun build(reason: org.teskatl.app.model.TurnEndReason, since: java.time.Instant? = null, again: Boolean = false): List<TimelineItem> {
+            val b = TimelineBuilder()
+            b.apply(SessionEvent.MessageStarted(1, t(10), "u1", "t1", MessageRole.USER, Origin.LocalUi, "un"))
+            b.apply(SessionEvent.TurnEnded(2, t(30), "t1", reason))
+            if (again) b.apply(SessionEvent.TurnEnded(3, t(40), "t2", reason))
+            // Écrite hors ligne avant le début du fil, acceptée pendant le tour.
+            val c = OutgoingCommand("c", "m", "s", "c", DeliveryMode.STEER, state = CommandState.ACCEPTED_BY_AGENT, createdAt = t(1), updatedAt = t(20))
+            return b.build(listOf(c), emptyList(), since).items
+        }
+        fun List<TimelineItem>.rank() = indexOfFirst { it is TimelineItem.UserMessage && it.unread }
+        val lost = build(org.teskatl.app.model.TurnEndReason.ERROR, since = t(10))
+        assertEquals(1, lost.rank())
+        assertEquals(t(20), (lost[1] as TimelineItem.UserMessage).at)
+        assertEquals(1, build(org.teskatl.app.model.TurnEndReason.INTERRUPTED).rank())
+        // Après une fin normale, elle peut encore ouvrir le tour suivant.
+        assertEquals(-1, build(org.teskatl.app.model.TurnEndReason.COMPLETED).rank())
+        assertEquals(1, build(org.teskatl.app.model.TurnEndReason.COMPLETED, again = true).rank())
+    }
+
+    @Test
     fun gapDropsTurnDuration() {
         val b = TimelineBuilder()
         b.apply(SessionEvent.TurnStarted(1, t(0), "t1"))
