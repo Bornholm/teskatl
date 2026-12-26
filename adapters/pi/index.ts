@@ -459,6 +459,8 @@ class Runtime {
 	publishSettings(): void {
 		const was = this.published;
 		const now = this.settings();
+		// Un titre ne s'efface pas : les clients gardent le dernier.
+		now.title ??= was.title;
 		this.published = now;
 		const ev: Event = { kind: "session_updated" };
 		if (now.model && now.model !== was.model) ev.model = now.model;
@@ -511,6 +513,7 @@ class Runtime {
 	private setTitle(m: SetTitle): void {
 		this.change(m.command_id, m.origin, async () => {
 			this.pi.setSessionName(m.title);
+			this.notify(`Teskatl : session renommée « ${m.title} », depuis l'appareil ${m.origin?.client ?? "?"}`);
 			return undefined;
 		});
 	}

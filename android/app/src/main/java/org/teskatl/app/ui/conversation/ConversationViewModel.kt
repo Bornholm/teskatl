@@ -372,8 +372,7 @@ class ConversationViewModel(
         viewModelScope.launch {
             when (val r = repo.renameSession(ref, title)) {
                 ChangeResult.Applied -> {
-                    repo.refreshSession(ref)
-                    if (repo.session(ref).first()?.title != title) show(UiMessage.RenameWaits)
+                    if (repo.refreshSession(ref) && repo.session(ref).first()?.title != title) show(UiMessage.RenameWaits)
                 }
                 is ChangeResult.Refused -> show(UiMessage.Error(r.reason))
             }

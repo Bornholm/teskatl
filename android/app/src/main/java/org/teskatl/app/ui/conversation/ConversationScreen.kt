@@ -253,7 +253,7 @@ private fun ConversationHeader(state: ConversationUiState, machineName: String, 
     var renaming by rememberSaveable { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     if (renaming) {
-        RenameDialog(session.displayName, { renaming = false }) {
+        RenameDialog(session.title.orEmpty(), { renaming = false }) {
             renaming = false
             actions.rename(it)
         }
