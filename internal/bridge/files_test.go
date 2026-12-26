@@ -67,6 +67,16 @@ func TestFiles(t *testing.T) {
 		t.Errorf("fichier d'une instruction refusée : %v", err)
 	}
 
+	// La conversation change avant l'accusé.
+	p, _ = prompt("quitté")
+	a.send(&proto.Bye{Reason: proto.EndNew})
+	h.AgentSessionID = "b"
+	a.send(h)
+	id = a.welcome().SessionID
+	if _, err := os.Stat(p.Content[0].File.Path); !os.IsNotExist(err) {
+		t.Errorf("fichier d'une conversation quittée : %v", err)
+	}
+
 	// Une boîte de réception remplacée par un lien : l'adaptateur ne voit rien.
 	if err := os.Rename(inbox, inbox+".old"); err != nil {
 		t.Fatal(err)

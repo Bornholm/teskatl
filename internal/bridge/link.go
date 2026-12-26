@@ -209,6 +209,11 @@ func (l *link) close(bye *proto.Bye) {
 		return
 	}
 	l.flushDelta()
+	// Plus aucun accusé ne viendra pour ces instructions.
+	for _, done := range l.placed {
+		remove(done)
+	}
+	l.placed = nil
 	l.closing, l.bye = true, bye
 	close(l.closed)
 }
@@ -379,7 +384,9 @@ func (l *link) read(r *proto.Reader) error {
 			continue
 		}
 		if p, ok := m.(*proto.Prompt); ok {
-			if err := l.placeFiles(p); err != nil {
+			if err := l.placeFiles(p); errors.Is(err, errStop) {
+				continue
+			} else if err != nil {
 				l.b.o.Logger.Warn("pièce jointe non déposée", "command", p.CommandID, "err", err)
 				l.push(&proto.CommandAck{CommandID: p.CommandID, Status: proto.AckRejected, Code: proto.CodeAgentRejected, Message: "pièce jointe non déposée : " + err.Error()})
 				continue
