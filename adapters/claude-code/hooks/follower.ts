@@ -52,13 +52,13 @@ export class Follower {
 	private lastText = "";
 	private model: string | undefined;
 	/** Message de l'agent en cours d'écriture. */
-	private message: { id: string; content: Content[] } | undefined;
+	private message: { id: string; content: { type: "text" | "thought"; text: string }[] } | undefined;
 	/** Ce que la personne a tapé et qui attend son tour. */
 	private held: { uuid: string; text: string; command: boolean }[] = [];
 	/** Consignes tapées pendant un tour, pas encore lues par l'agent. */
 	private queued: string[] = [];
 	/** Instructions de clients, pour relier leur message à leur commande. */
-	private expected: { text: string; origin: Origin }[] = [];
+	private expected: { text: string; origin: Origin; shown: Content[] }[] = [];
 	private calls = new Map<string, Call>();
 	/** Appels que Claude Code va soumettre à la personne. */
 	private asked: { id: string; name: string; input: string }[] = [];
@@ -81,9 +81,9 @@ export class Follower {
 
 	// --- Instructions des clients ---
 
-	/** Annonce une instruction envoyée par un client. */
-	expect(text: string, origin: Origin): void {
-		this.expected.push({ text, origin });
+	/** Annonce une instruction envoyée par un client ; shown est ce que les clients en voient. */
+	expect(said: string, origin: Origin, shown: Content[] = text(said)): void {
+		this.expected.push({ text: said, origin, shown });
 		if (this.expected.length > 100) this.expected.shift();
 	}
 
@@ -94,8 +94,8 @@ export class Follower {
 
 	private user(uuid: string, s: string): void {
 		const i = this.expected.findIndex((e) => e.text.trim() === s.trim());
-		const origin: Origin = i >= 0 ? (this.expected.splice(i, 1)[0] as Follower["expected"][number]).origin : { kind: "local_ui" };
-		const m = { turn_id: this.turn, message_id: uuid, role: "user" as const, content: text(s), key: uuid, origin };
+		const { origin, shown } = i >= 0 ? (this.expected.splice(i, 1)[0] as Follower["expected"][number]) : { origin: { kind: "local_ui" as const }, shown: text(s) };
+		const m = { turn_id: this.turn, message_id: uuid, role: "user" as const, content: shown, key: uuid, origin };
 		this.emit({ kind: "message_started", ...m });
 		this.emit({ kind: "message_ended", ...m, status: "complete" });
 	}

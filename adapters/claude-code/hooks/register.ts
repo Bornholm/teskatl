@@ -28,7 +28,7 @@
 import type { Register } from "claude-code";
 import { Follower, isDialog } from "./follower.ts";
 import { chunks, historyEvents, type Row } from "./history.ts";
-import { CAPABILITIES, type ApprovalReply, type Cancel, type Hello, type Incoming, type Origin, type Outgoing, type Prompt, type Resolution, type SetTitle } from "./protocol.ts";
+import { CAPABILITIES, type ApprovalReply, type Cancel, type Content, type Hello, type Incoming, type Origin, type Outgoing, type Prompt, type Resolution, type SetTitle } from "./protocol.ts";
 import { pieces, textOf } from "./text.ts";
 
 /** Octets écrits au pont d'un coup, au plus. */
@@ -159,14 +159,28 @@ const receive = ($: any, m: Incoming): void => {
 };
 
 const prompt = async ($: any, m: Prompt): Promise<void> => {
-	const text = m.content.map((c) => c.text ?? "").join("\n");
+	// Un mod ne peut pas joindre d'image : l'agent ouvre le fichier déposé.
+	const files = m.content.flatMap((c) => (c.type === "file" && c.file ? [c.file] : []));
+	const text = m.content.flatMap((c) => (c.type === "text" && c.text?.trim() ? [c.text] : []))
+		.concat(files.map((f) => `[${f.mime_type?.startsWith("image/") ? "Image jointe" : "Fichier joint"}, à lire : ${f.path}]`))
+		.join("\n");
+	const shown = m.content.flatMap((c): Content[] => {
+		if (c.type === "text" && c.text?.trim()) return [{ type: "text", text: c.text }];
+		if (c.type !== "file" || !c.file) return [];
+		const { path: _, ...file } = c.file;
+		return [{ type: "file", file }];
+	});
 	const f = follower;
 	if (!f) return reject(m.command_id, "session_unavailable", "session fermée");
-	f.expect(text, { kind: "client", command_id: m.command_id, client: m.origin?.client });
+	f.expect(text, { kind: "client", command_id: m.command_id, client: m.origin?.client }, shown);
 	const command = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
 	if (command) {
 		const known: { name: string }[] = await $.command.list();
 		if (known.some((c) => c.name === command[1])) {
+			if (files.length > 0) {
+				f.forget(m.command_id);
+				return reject(m.command_id, "bad_request", "une commande ne prend pas de pièce jointe");
+			}
 			// L'accusé part d'abord : /clear ou /exit ferment la session, et
 			// /compact peut durer.
 			ack(m.command_id);

@@ -46,13 +46,19 @@ Claude Code also asks for things that are not a yes or no, such as a question wi
 
 `/clear`, `/resume` and `/branch` open another session on the phone, linked to the previous one.
 
+## Files and images
+
+You can attach files to an instruction, or share a screenshot from another Android app and pick the session. The daemon checks the file, then the bridge copies it into `.teskatl/inbox/` in the session's working directory. A `.gitignore` in `.teskatl` keeps it out of the repository. If Claude Code refuses the instruction, the copy is removed.
+
+A plugin cannot attach an image to a prompt, so the instruction gives the file's path and Claude opens it with its `Read` tool. A slash command does not take attachments.
+
 ## Session name
 
 The phone shows the name you gave with `/rename`, and the folder's name otherwise. You can also rename the session from the phone, in the conversation's menu. Claude Code runs a plugin's `/rename` between turns, so a name given during a turn appears when the turn ends. A session already open when the plugin loads shows its name at the next prompt.
 
 ## Not supported yet
 
-- Files and images, in either direction. An image pasted in the terminal shows as `[image]`.
+- Files from the agent to the phone. An image pasted in the terminal shows as `[image]`.
 - Answering questions from the phone, the task list, and changing the model. The phone does show the current model.
 - What happens inside a subagent. You see the call that starts it and its result. Its approval requests do reach the phone.
 - Dates in the history sent when a conversation is resumed. Claude Code does not give them to plugins. That history starts at the last compaction, and leaves out the instructions given during a turn.

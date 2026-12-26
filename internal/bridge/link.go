@@ -52,6 +52,8 @@ type link struct {
 	// reçu du démon.
 	sent uint64
 	acks []*proto.CommandAck
+	// placed : fichiers déposés pour des instructions pas encore accusées.
+	placed map[string][]placed
 	// welcomed : le démon a accueilli ce flux au moins une fois. known : il
 	// suivait alors déjà la conversation, et l'historique est écarté.
 	welcomed, known bool
@@ -111,6 +113,7 @@ func (l *link) push(m proto.Message) {
 	case *proto.CommandAck:
 		// Un accusé suit les événements qui l'ont précédé.
 		l.flushDelta()
+		l.settleFiles(m)
 		l.acks = slices.DeleteFunc(l.acks, func(a *proto.CommandAck) bool { return a.CommandID == m.CommandID })
 		if len(l.acks) >= maxAcks {
 			l.acks = l.acks[1:]
@@ -372,9 +375,17 @@ func (l *link) read(r *proto.Reader) error {
 		if err != nil {
 			return err
 		}
-		if !l.isClosing() {
-			l.b.send(m)
+		if l.isClosing() {
+			continue
 		}
+		if p, ok := m.(*proto.Prompt); ok {
+			if err := l.placeFiles(p); err != nil {
+				l.b.o.Logger.Warn("pièce jointe non déposée", "command", p.CommandID, "err", err)
+				l.push(&proto.CommandAck{CommandID: p.CommandID, Status: proto.AckRejected, Code: proto.CodeAgentRejected, Message: "pièce jointe non déposée : " + err.Error()})
+				continue
+			}
+		}
+		l.b.send(m)
 	}
 }
 

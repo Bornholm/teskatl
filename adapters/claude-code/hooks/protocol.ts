@@ -1,10 +1,15 @@
 // Messages du contrat local que ce mod envoie et reçoit (voir proto/doc.go).
 // Seuls les champs utiles ici sont décrits.
 
-export interface Content {
-	type: "text" | "thought";
-	text: string;
+export interface File {
+	id: string;
+	name?: string;
+	size?: number;
+	mime_type?: string;
+	sha256?: string;
 }
+
+export type Content = { type: "text" | "thought"; text: string } | { type: "file"; file: File };
 
 export interface Origin {
 	kind: "local_ui" | "client";
@@ -68,7 +73,8 @@ export type Outgoing =
 export interface Prompt {
 	type: "prompt";
 	command_id: string;
-	content: { type: string; text?: string }[];
+	/** Le pont a déposé les fichiers : path est leur chemin absolu. */
+	content: { type: string; text?: string; file?: File & { path: string } }[];
 	delivery?: "standard" | "steer" | "follow_up";
 	origin?: { client?: string };
 }
@@ -103,4 +109,4 @@ export interface BridgeStatus {
 
 export type Incoming = Prompt | Cancel | ApprovalReply | SetTitle | BridgeStatus | { type: "welcome" } | { type: "error"; code: string; message: string };
 
-export const CAPABILITIES = ["streaming", "steer", "follow_up", "cancel", "approvals", "history", "tool_details", "title", "local_ui", "session_links"];
+export const CAPABILITIES = ["streaming", "steer", "follow_up", "cancel", "approvals", "history", "file_upload", "tool_details", "title", "local_ui", "session_links"];
