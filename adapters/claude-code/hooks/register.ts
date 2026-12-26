@@ -47,6 +47,8 @@ let bin = "teskatl";
 let hello: Hello | undefined;
 /** Nom de la conversation, celui de /rename. */
 let title: string | undefined;
+/** Renommage demandé par un client, le temps qu'il s'applique. */
+let naming: { title: string; origin: Origin } | undefined;
 
 const queue: string[] = [];
 /** Attentes d'approbation à libérer. */
@@ -62,9 +64,10 @@ const ack = (command_id: string): void => send({ type: "command_ack", command_id
 const reject = (command_id: string, code: string, message: string): void => send({ type: "command_ack", command_id, status: "rejected", code, message });
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-const named = (name: unknown, origin: Origin = { kind: "local_ui" }): void => {
+const named = (name: unknown): void => {
 	if (typeof name !== "string" || !name.trim() || name === title) return;
 	title = name;
+	const origin: Origin = naming?.title === name ? naming.origin : { kind: "local_ui" };
 	if (hello) hello.title = name;
 	follower?.named(name, origin);
 };
@@ -207,9 +210,13 @@ const rename = async ($: any, m: SetTitle): Promise<void> => {
 	if (!follower) return reject(m.command_id, "session_unavailable", "session fermée");
 	const f = follower;
 	// Pendant un tour, Claude Code garde la commande jusqu'à la fin.
+	const mine = { title: m.title, origin: { kind: "client" as const, command_id: m.command_id, client: m.origin?.client } };
+	naming = mine;
 	const renamed = $.command.run({ command: "rename", args: m.title }).then(() => {
-		if (follower === f) named(m.title, { kind: "client", command_id: m.command_id, client: m.origin?.client });
+		if (follower === f && naming === mine) named(m.title);
 	});
+	const over = () => void (naming === mine && (naming = undefined));
+	renamed.then(over, over);
 	renamed.catch((err: unknown) => $.ui.log(`/rename : ${message(err)}`, { to: "debug" }));
 	await (f.turn !== undefined ? Promise.race([renamed, $.clock.sleep(QUEUED_AFTER)]) : renamed);
 	ack(m.command_id);
@@ -282,7 +289,7 @@ export const register: Register = (on) => {
 			follower?.row(e as any);
 			// /rename, tapé au terminal ou envoyé par un client ; sans argument,
 			// Claude Code choisit le nom.
-			if (e.door === "command") named(/^<local-command-stdout>Session renamed to: (.+)<\/local-command-stdout>$/.exec(textOf((e as any).message?.content))?.[1]);
+			if (e.door === "command") named(/^\s*<local-command-stdout>Session renamed to: (.+?)\s*<\/local-command-stdout>\s*$/.exec(textOf((e as any).message?.content))?.[1]);
 		}
 		return next(e);
 	});

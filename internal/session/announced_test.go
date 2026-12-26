@@ -2,6 +2,7 @@ package session
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -270,5 +271,24 @@ func TestHistoryKeepsQuestionDate(t *testing.T) {
 	}
 	if got, _ := r.Get(s.ID); got.Questions != nil || got.LocalPrompt != nil {
 		t.Errorf("état changé par l'historique : %+v", got)
+	}
+}
+
+// Un titre changé entre deux instances se lit dans le journal.
+func TestAnnouncedTitleIsJournaled(t *testing.T) {
+	r := newRegistry(t, Options{})
+	attach(t, r, "s1", func(h *proto.Hello) { h.Title = "Menu" })
+	s, _ := attach(t, r, "s2", func(h *proto.Hello) { h.Title = "Refonte" })
+	sub, err := r.Subscribe(s.ID, 0)
+	must(t, err)
+	var titles []string
+	must(t, sub.Replay(func(rec proto.Record) error {
+		if rec.Event.Title != "" {
+			titles = append(titles, rec.Event.Title)
+		}
+		return nil
+	}))
+	if s.Title != "Refonte" || !slices.Equal(titles, []string{"Refonte"}) {
+		t.Errorf("session %q, journal %q", s.Title, titles)
 	}
 }

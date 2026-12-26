@@ -67,8 +67,8 @@ func (r *Registry) adopt(e *entry, a *announced) {
 	}
 }
 
-// logSettings journalise l'écart de modèle, de raisonnement et de capacités
-// entre deux instances de l'adaptateur.
+// logSettings journalise l'écart de modèle, de raisonnement, de capacités et de
+// titre entre deux instances de l'adaptateur.
 func (r *Registry) logSettings(e *entry, was proto.SessionInfo) {
 	ev := proto.Event{Kind: proto.EventSessionUpdated, Origin: &proto.Origin{Kind: proto.OriginDaemon}}
 	changed := false
@@ -82,6 +82,9 @@ func (r *Registry) logSettings(e *entry, was proto.SessionInfo) {
 	}
 	if !slices.Equal(e.info.Capabilities, was.Capabilities) {
 		ev.Capabilities, changed = e.info.Capabilities, true
+	}
+	if e.info.Title != was.Title {
+		ev.Title, changed = e.info.Title, true
 	}
 	if changed {
 		r.append(e, ev, nil)

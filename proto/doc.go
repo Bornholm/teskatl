@@ -149,7 +149,8 @@
 // Une session peut porter un titre, donné par la personne ou par l'agent :
 // "hello" l'annonce, et session_updated dit ses changements. Un client le
 // change par "set_title" si la session déclare la capacité "title". Le titre
-// est gardé par l'agent, pas par le démon.
+// est gardé par l'agent, pas par le démon. Il se change, mais ne s'efface pas :
+// une session à qui l'agent retire son titre garde le dernier connu.
 //
 // # Tâches
 //

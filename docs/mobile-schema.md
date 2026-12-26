@@ -231,7 +231,7 @@ A session as described by the daemon contract (`proto.SessionInfo`, see `proto/d
 
 `capabilities` can change during a session. `images` follows the current model, so read it from the session each time and not once at the start.
 
-`title` is the session's name, chosen by the person or by the agent. If `capabilities` contains `title`, `setTitle` changes it, up to 200 characters. An agent that is running a turn may apply it only when the turn ends: the result is `applied` and `title` changes later.
+`title` is the session's name, chosen by the person or by the agent. If `capabilities` contains `title`, `setTitle` changes it, up to 200 characters. An agent that is running a turn may apply it only when the turn ends: the result is `applied` and `title` changes later. A title can change but not be cleared: the last known one stays.
 
 `local_prompt` is present while a dialog waits for an answer in the agent's terminal: `kind` (`confirm`, `select`, `input`, or `other` for a screen that may not need an answer), `title` (optional) and `opened_at`. The phone cannot answer it. It stays set while the session is `unavailable`, because the dialog may still be open; do not ask for an answer then. The same goes for `questions`. `state` stays `running` during a turn, so check this field before showing the agent as working. An `awaiting_approval` state takes precedence, since the phone can act on it.
 

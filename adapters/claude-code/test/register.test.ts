@@ -220,6 +220,13 @@ test("nom de la conversation", async () => {
 		],
 	);
 	// SessionStart passe pendant session.load, avant l'annonce.
+	// La ligne du terminal peut précéder la fin de la commande.
+	const run = $.command.run;
+	$.command.run = async (c: any) => (await fire("session.append", row(`<local-command-stdout>Session renamed to: ${c.args}</local-command-stdout>\n`)), { text: "" });
+	bridge().say({ type: "set_title", command_id: "b", title: "Hiver", origin: { client: "Pixel" } });
+	await settle();
+	$.command.run = run;
+	assert.deepEqual([sent("event").at(-1).event.title, sent("event").at(-1).event.origin.command_id], ["Hiver", "b"]);
 	const n = sent("event").length;
 	const load = async (id: string, session_title?: string) => {
 		await fire("session.load", { id }, async () => {
