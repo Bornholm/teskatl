@@ -145,6 +145,7 @@ func TestClaudeCodeConformance(t *testing.T) {
 		Relaunch:       launch("--continue"),
 		ApprovalPrompt: "OUTIL",
 		CancelPrompt:   "LONG",
+		OfferPrompt:    "ENVOI %s",
 		Repeat:         5,
 	})
 }
@@ -154,6 +155,7 @@ func TestClaudeCodeConformance(t *testing.T) {
 //
 //	OUTIL     un appel à Bash, soumis à approbation, puis un texte
 //	QUESTION  un appel à AskUserQuestion, puis un texte
+//	ENVOI f   un appel à send_to_phone pour le fichier f, puis un texte
 //	LONG      un texte qui dure
 //	PANNE     une erreur
 //	sinon     « Bonjour. », avec un bloc de raisonnement
@@ -162,7 +164,7 @@ type fakeAPI struct {
 	n    atomic.Int64
 }
 
-var keyword = regexp.MustCompile(`OUTIL|QUESTION|LONG|PANNE`)
+var keyword = regexp.MustCompile(`OUTIL|QUESTION|ENVOI|LONG|PANNE`)
 
 // midTurn reconnaît une consigne d'un mod lue pendant un tour.
 var midTurn = regexp.MustCompile(`sent a new message while you were working:\n(.*)\n`)
@@ -249,6 +251,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		words = nil
 		tool, input = "AskUserQuestion", map[string]any{"questions": []any{map[string]any{"question": "Quelle couleur ?", "header": "Couleur", "multiSelect": false,
 			"options": []any{map[string]string{"label": "Rouge", "description": "r"}, map[string]string{"label": "Vert", "description": "v"}}}}}
+	case word == "ENVOI":
+		words = nil
+		tool, input = "mcp__teskatl__send_to_phone", map[string]string{"path": strings.TrimSpace(strings.TrimPrefix(last, word)), "note": "Le fichier"}
 	case word == "LONG":
 		words, pause = slices.Repeat([]string{"encore "}, 300), 50*time.Millisecond
 	case word == "PANNE":

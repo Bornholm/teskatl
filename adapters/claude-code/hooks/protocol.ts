@@ -68,7 +68,28 @@ export type Outgoing =
 	| { type: "approval_request"; approval: { id: string; turn_id?: string; source: "agent"; tool_call: ToolCall } }
 	| { type: "approval_result"; approval_id: string; resolution: Resolution }
 	| { type: "command_ack"; command_id: string; status: "accepted" | "rejected"; code?: string; message?: string }
+	| FileOffer
 	| { type: "bye"; reason: "closed" | "new" | "resume" | "fork" };
+
+/** Fichier de l'agent, offert aux clients : le pont le contrôle et donne sa taille. */
+export interface FileOffer {
+	type: "file_offer";
+	offer_id: string;
+	/** Chemin absolu. */
+	path: string;
+	caption?: string;
+	/** Remplie par le pont. */
+	size: 0;
+}
+
+export interface FileOfferResult {
+	type: "file_offer_result";
+	offer_id: string;
+	status: "accepted" | "rejected";
+	code?: string;
+	message?: string;
+	file?: File;
+}
 
 export interface Prompt {
 	type: "prompt";
@@ -107,6 +128,6 @@ export interface BridgeStatus {
 	message?: string;
 }
 
-export type Incoming = Prompt | Cancel | ApprovalReply | SetTitle | BridgeStatus | { type: "welcome" } | { type: "error"; code: string; message: string };
+export type Incoming = Prompt | Cancel | ApprovalReply | SetTitle | FileOfferResult | BridgeStatus | { type: "welcome" } | { type: "error"; code: string; message: string };
 
-export const CAPABILITIES = ["streaming", "steer", "follow_up", "cancel", "approvals", "history", "file_upload", "tool_details", "title", "local_ui", "session_links"];
+export const CAPABILITIES = ["streaming", "steer", "follow_up", "cancel", "approvals", "history", "file_upload", "file_offer", "tool_details", "title", "local_ui", "session_links"];

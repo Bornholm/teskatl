@@ -52,13 +52,17 @@ You can attach files to an instruction, or share a screenshot from another Andro
 
 A plugin cannot attach an image to a prompt, so the instruction gives the file's path and Claude opens it with its `Read` tool. A slash command does not take attachments.
 
+In the other direction, the plugin gives Claude a `send_to_phone` tool. Ask for a file, such as a screenshot or a report, and it appears in the conversation on the phone, where you can open or save it. Files that Claude sends with its own `SendUserFile` tool, which reach the Claude app only, are copied to Teskatl too. The daemon keeps a copy of the file until it expires or the session ends.
+
+`send_to_phone` goes through your permission rules like any other tool, so Claude Code may ask before the first use. To stop the question, allow `mcp__teskatl__send_to_phone`. A path inside the working directory that leads elsewhere through a symbolic link is refused, and Claude has to name the real file.
+
 ## Session name
 
 The phone shows the name you gave with `/rename`, and the folder's name otherwise. You can also rename the session from the phone, in the conversation's menu. Claude Code runs a plugin's `/rename` between turns, so a name given during a turn appears when the turn ends. A session already open when the plugin loads shows its name at the next prompt.
 
 ## Not supported yet
 
-- Files from the agent to the phone. An image pasted in the terminal shows as `[image]`.
+- Images pasted in the terminal. They show as `[image]`.
 - Answering questions from the phone, the task list, and changing the model. The phone does show the current model.
 - What happens inside a subagent. You see the call that starts it and its result. Its approval requests do reach the phone.
 - Dates in the history sent when a conversation is resumed. Claude Code does not give them to plugins. That history starts at the last compaction, and leaves out the instructions given during a turn.

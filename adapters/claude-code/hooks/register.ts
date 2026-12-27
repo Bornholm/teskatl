@@ -28,13 +28,15 @@
 import type { Register } from "claude-code";
 import { Follower, isDialog } from "./follower.ts";
 import { chunks, historyEvents, type Row } from "./history.ts";
-import { CAPABILITIES, type ApprovalReply, type Cancel, type Content, type Hello, type Incoming, type Origin, type Outgoing, type Prompt, type Resolution, type SetTitle } from "./protocol.ts";
+import { CAPABILITIES, type ApprovalReply, type Cancel, type Content, type FileOfferResult, type Hello, type Incoming, type Origin, type Outgoing, type Prompt, type Resolution, type SetTitle } from "./protocol.ts";
 import { pieces, textOf } from "./text.ts";
 
 /** Octets écrits au pont d'un coup, au plus. */
 const MAX_WRITE = 1 << 20;
 /** Attente d'une réponse de Claude Code avant d'accuser une instruction mise en file, en ms. */
 const QUEUED_AFTER = 1000;
+/** Attente du résultat d'une offre de fichier, en ms : moins que le temps propre d'un hook. */
+const OFFER_TIMEOUT = 30_000;
 
 const instance = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 let conversations = 0;
@@ -49,6 +51,10 @@ let hello: Hello | undefined;
 let title: string | undefined;
 /** Renommage demandé par un client, le temps qu'il s'applique. */
 let naming: { title: string; origin: Origin } | undefined;
+
+/** Offres de fichiers sans résultat encore. */
+const offers = new Map<string, (r: FileOfferResult) => void>();
+let offered = 0;
 
 const queue: string[] = [];
 /** Attentes d'approbation à libérer. */
@@ -79,6 +85,7 @@ const lost = (): void => {
 	queue.length = 0;
 	follower?.cancelApprovals();
 	follower = undefined;
+	for (const [offer_id, done] of offers) done({ type: "file_offer_result", offer_id, status: "rejected", message: "Teskatl s'est arrêté" });
 	wake();
 };
 
@@ -153,6 +160,9 @@ const receive = ($: any, m: Incoming): void => {
 			return;
 		case "set_title":
 			void rename($, m).catch((err) => reject(m.command_id, "agent_rejected", message(err)));
+			return;
+		case "file_offer_result":
+			offers.get(m.offer_id)?.(m);
 			return;
 		case "error":
 			$.ui.log(`erreur du démon : ${m.message} (${m.code})`, { to: "debug" });
@@ -237,6 +247,21 @@ const rename = async ($: any, m: SetTitle): Promise<void> => {
 	ack(m.command_id);
 };
 
+/** Offre un fichier aux clients de la session. */
+const offer = async ($: any, path: string, caption?: string): Promise<FileOfferResult> => {
+	const offer_id = `${instance}.f${++offered}`;
+	const refused = (message: string): FileOfferResult => ({ type: "file_offer_result", offer_id, status: "rejected", message });
+	const cwd = await $.session.cwd();
+	if (!bridge) return refused("Teskatl ne suit pas cette session");
+	const result = new Promise<FileOfferResult>((ok) => offers.set(offer_id, ok));
+	send({ type: "file_offer", offer_id, path: path.startsWith("/") ? path : `${cwd}/${path}`, size: 0, ...(caption?.trim() ? { caption } : {}) });
+	try {
+		return await Promise.race([result, $.clock.sleep(OFFER_TIMEOUT).then(() => refused("le démon Teskatl n'a pas répondu à temps"))]);
+	} finally {
+		offers.delete(offer_id);
+	}
+};
+
 const reply = (m: ApprovalReply): void => {
 	const done = follower?.settle(m.approval_id, {
 		outcome: m.decision === "accept" ? "accepted" : "denied",
@@ -267,6 +292,26 @@ export const register: Register = (on) => {
 			.catch((err) => $.ui.log(`lecture du pont : ${message(err)}`, { to: "debug" }))
 			.then(lost);
 		await open($).catch((err) => $.ui.log(`ouverture : ${message(err)}`, { to: "debug" }));
+		// Proposé dans une session suivie seulement : ailleurs, il échouerait.
+		await $.tool
+			.register({
+				name: "send_to_phone",
+				title: "Envoyer au téléphone",
+				description:
+					"Envoie un fichier à la personne, sur son téléphone ou tout autre appareil appairé à Teskatl. " +
+					"Utilise-le quand elle demande de lui envoyer, montrer ou partager un fichier (capture, rapport, archive). " +
+					"Un fichier déjà envoyé par SendUserFile y arrive aussi : ne l'envoie pas deux fois.",
+				inputSchema: {
+					type: "object",
+					properties: {
+						path: { type: "string", description: "Chemin du fichier, absolu ou relatif au répertoire de travail" },
+						note: { type: "string", description: "Courte légende montrée avec le fichier" },
+					},
+					required: ["path"],
+				},
+				isDeferred: false,
+			})
+			.catch((err: unknown) => $.ui.log(`send_to_phone : ${message(err)}`, { to: "debug" }));
 		return r;
 	});
 
@@ -375,9 +420,25 @@ export const register: Register = (on) => {
 		}
 	});
 
-	on("tool.run", (_$, e: any, next) => {
+	on("tool.run", async ($: any, e: any, next) => {
 		follower?.ran(e.tool_use_id);
-		return next(e);
+		const r = await next(e);
+		// L'agent envoie ces fichiers à l'application Claude : la personne qui
+		// suit la session par Teskatl les attend aussi.
+		if (e.tool === "SendUserFile" && bridge && r.deny === undefined && !r.isError && Array.isArray(e.files)) {
+			for (const res of await Promise.all(e.files.map((f: unknown) => offer($, String(f), e.caption)))) {
+				if (res.status !== "accepted") $.ui.log(`SendUserFile : ${res.message}`, { to: "debug" });
+			}
+		}
+		return r;
+	});
+
+	// La personne, ou ses règles, ont déjà autorisé l'appel.
+	on("tool.run", { tool: "mcp__teskatl__send_to_phone" }, async ($: any, e: any) => {
+		if (typeof e.path !== "string" || !e.path.trim()) return { deny: "Fichier non envoyé : chemin vide" };
+		const r = await offer($, e.path, typeof e.note === "string" ? e.note : undefined);
+		if (r.status !== "accepted") return { deny: `Fichier non envoyé : ${r.message ?? r.code}` };
+		return { result: `Fichier ${r.file?.name ?? e.path} envoyé (${r.file?.size ?? 0} octets) : il est disponible sur les appareils appairés.` };
 	});
 
 	on("classic.PermissionRequest", async ($: any, e, next) => {

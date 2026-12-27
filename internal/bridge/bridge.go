@@ -3,7 +3,7 @@
 // sa sortie standard, une ligne par message, et le pont fait le reste.
 //
 // L'adaptateur écrit "hello", puis ses "event", "history", "approval_request",
-// "approval_result", "command_ack" et "bye", sans les numéroter. Le pont tire
+// "approval_result", "command_ack", "file_offer" et "bye", sans les numéroter. Le pont tire
 // le flux, numérote, garde de quoi renvoyer après une coupure (ERR-01),
 // regroupe les fragments de texte, tient l'annonce à jour, se reconnecte et
 // démarre le démon s'il manque. Il écrit sur la sortie ce que le démon envoie
@@ -13,6 +13,10 @@
 // de réception du répertoire de travail : l'adaptateur reçoit leur chemin
 // absolu dans FileInfo.Path. Quand il accepte l'instruction, le pont publie les
 // "file_received" ; s'il la refuse, il retire les fichiers.
+//
+// Un "file_offer" porte un chemin absolu, tel que l'agent le donne : le pont
+// résout ses liens et donne la taille. Sans démon, il est refusé aussitôt ;
+// après une coupure, il est renvoyé.
 //
 // Plusieurs conversations peuvent se suivre sur un même pont : "bye" termine
 // la session, et le "hello" suivant en ouvre une autre, sur un autre flux. La
