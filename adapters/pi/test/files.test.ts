@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import { checkOffer, FileError, numberedName, placeInInbox, sanitizeName } from "../src/files.ts";
 import { OfferManager } from "../src/offers.ts";
 import { PromptHandler, type PiUserContent } from "../src/prompts.ts";
@@ -11,7 +11,15 @@ import type { CommandAck, Event, FileInfo, FileOffer } from "../src/protocol.ts"
 import { Translator } from "../src/translate.ts";
 
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
-const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
+const dirs: string[] = [];
+const tmp = (p: string) => {
+	const dir = mkdtempSync(join(tmpdir(), p));
+	dirs.push(dir);
+	return dir;
+};
+after(() => {
+	for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
 
 /** Fichier vérifié du démon, tel que le décrit un bloc file. */
 function stored(content: string | Buffer, name: string, mime = "text/plain"): FileInfo {
