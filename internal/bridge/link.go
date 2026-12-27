@@ -54,6 +54,10 @@ type link struct {
 	acks []*proto.CommandAck
 	// placed : fichiers déposés pour des instructions pas encore accusées.
 	placed map[string][]placed
+	// offers : fichiers offerts aux clients, sans résultat encore.
+	offers []*offer
+	// online : le démon a accueilli la connexion en cours.
+	online bool
 	// welcomed : le démon a accueilli ce flux au moins une fois. known : il
 	// suivait alors déjà la conversation, et l'historique est écarté.
 	welcomed, known bool
@@ -119,6 +123,10 @@ func (l *link) push(m proto.Message) {
 			l.acks = l.acks[1:]
 		}
 		l.acks = append(l.acks, m)
+	case *proto.FileOffer:
+		// L'offre suit les événements qui l'ont précédée.
+		l.flushDelta()
+		l.offer(*m)
 	default:
 		l.b.o.Logger.Warn("message de l'adaptateur ignoré", "type", m.MessageType())
 		return
@@ -214,6 +222,10 @@ func (l *link) close(bye *proto.Bye) {
 		remove(done)
 	}
 	l.placed = nil
+	for _, o := range l.offers {
+		l.refuse(o.msg.OfferID, proto.CodeSessionEnded, "la session est terminée")
+	}
+	l.offers = nil
 	l.closing, l.bye = true, bye
 	close(l.closed)
 }
@@ -331,6 +343,9 @@ func (l *link) serve(ctx context.Context) (time.Duration, error) {
 	go func() { readErr <- l.read(r) }()
 	err = l.write(nc, readErr)
 	nc.Close()
+	l.mu.Lock()
+	l.online = false
+	l.mu.Unlock()
 	return max(time.Since(start), 1), err
 }
 
@@ -360,7 +375,12 @@ func (l *link) welcome(w *proto.Welcome) {
 			return true
 		})
 	}
-	l.welcomed = true
+	l.welcomed, l.online = true, true
+	// Une offre sans résultat repart : le démon rejoue celui d'une offre déjà
+	// traitée.
+	for _, o := range l.offers {
+		o.sent = false
+	}
 	last := l.first + uint64(len(l.queue)) - 1
 	received := min(w.Received, last)
 	if received >= l.first {
@@ -382,6 +402,9 @@ func (l *link) read(r *proto.Reader) error {
 		}
 		if l.isClosing() {
 			continue
+		}
+		if res, ok := m.(*proto.FileOfferResult); ok {
+			l.offered(res.OfferID)
 		}
 		if p, ok := m.(*proto.Prompt); ok {
 			if err := l.placeFiles(p); errors.Is(err, errStop) {
@@ -447,6 +470,12 @@ func (l *link) next() (line []byte, last bool) {
 		a := l.acks[0]
 		l.acks = l.acks[1:]
 		return encode(a), false
+	}
+	for _, o := range l.offers {
+		if !o.sent {
+			o.sent = true
+			return encode(&o.msg), false
+		}
 	}
 	if l.closing {
 		if l.bye != nil {

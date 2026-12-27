@@ -2,6 +2,8 @@ package bridge
 
 import (
 	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/proto"
@@ -64,4 +66,77 @@ func remove(list []placed) {
 	for _, f := range list {
 		_ = os.Remove(f.abs)
 	}
+}
+
+// offer est un fichier offert aux clients, en attente de son résultat.
+type offer struct {
+	msg  proto.FileOffer
+	sent bool // sur la connexion en cours
+}
+
+// offer contrôle le fichier que l'agent offre et le met en attente d'envoi.
+func (l *link) offer(m proto.FileOffer) {
+	if !l.online {
+		l.refuse(m.OfferID, proto.CodeSessionUnavailable, "le démon Teskatl ne répond pas")
+		return
+	}
+	path, size, err := checkOffer(l.hello.Cwd, m.Path)
+	if err != nil {
+		l.refuse(m.OfferID, err.Code, err.Message)
+		return
+	}
+	if m.Name == "" {
+		m.Name = filepath.Base(m.Path)
+	}
+	m.Path, m.Size = path, size
+	l.offers = append(l.offers, &offer{msg: m})
+}
+
+func (l *link) refuse(id, code, message string) {
+	l.b.send(&proto.FileOfferResult{OfferID: id, Status: proto.AckRejected, Code: code, Message: message})
+}
+
+// offered oublie une offre dont le résultat est arrivé.
+func (l *link) offered(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.offers = slices.DeleteFunc(l.offers, func(o *offer) bool { return o.msg.OfferID == id })
+}
+
+// checkOffer rend le chemin réel d'un fichier et sa taille. Un chemin du
+// répertoire de travail qu'un lien mène ailleurs est refusé : ce que la
+// personne a lu dans l'appel de l'agent ne dirait pas quel fichier part.
+func checkOffer(cwd, path string) (string, int64, *files.Error) {
+	fail := func(code, message string) (string, int64, *files.Error) {
+		return "", 0, &files.Error{Code: code, Message: message}
+	}
+	if !filepath.IsAbs(path) {
+		return fail(proto.CodeBadRequest, "chemin relatif : "+path)
+	}
+	path = filepath.Clean(path)
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fail(proto.CodeUnknownFile, "fichier introuvable ou illisible : "+path)
+	}
+	root, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		root = cwd
+	}
+	if (within(cwd, path) || within(root, path)) && !within(root, real) {
+		return fail(proto.CodePathRefused, path+" passe par un lien et désigne "+real+" : redonne ce chemin pour l'envoyer")
+	}
+	st, err := os.Stat(real)
+	if err != nil {
+		return fail(proto.CodeUnknownFile, "fichier introuvable ou illisible : "+path)
+	}
+	if !st.Mode().IsRegular() {
+		return fail(proto.CodeNotRegularFile, path+" n'est pas un fichier ordinaire")
+	}
+	return real, st.Size(), nil
+}
+
+// within indique que path est sous dir.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
 }

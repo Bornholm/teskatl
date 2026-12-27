@@ -89,3 +89,100 @@ func TestFiles(t *testing.T) {
 		t.Errorf("accusé %+v", k)
 	}
 }
+
+func TestOffers(t *testing.T) {
+	env := conformance.NewEnv(t)
+	dir := t.TempDir()
+	cwd := filepath.Join(dir, "projet")
+	if err := os.Mkdir(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path string) string {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("contenu"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	in, out := write(filepath.Join(cwd, "dedans.png")), write(filepath.Join(dir, "dehors.txt"))
+	link := func(target, name string) string {
+		t.Helper()
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	inner, outer := link(in, filepath.Join(cwd, "lien.png")), link(out, filepath.Join(cwd, "piège.txt"))
+	far := link(out, filepath.Join(dir, "ailleurs.txt"))
+
+	a := launch(t, Options{Socket: env.Socket})
+	h := hello("a")
+	h.Cwd, h.Capabilities = cwd, append(h.Capabilities, proto.CapFileOffer)
+	a.send(h)
+	id := a.welcome().SessionID
+	offer := func(path string) *proto.FileOfferResult {
+		t.Helper()
+		a.send(&proto.FileOffer{OfferID: path, Path: path, Caption: "voici"})
+		return a.expect("résultat", func(m proto.Message) bool { r, ok := m.(*proto.FileOfferResult); return ok && r.OfferID == path }).(*proto.FileOfferResult)
+	}
+	for path, name := range map[string]string{in: "dedans.png", out: "dehors.txt", inner: "lien.png", far: "ailleurs.txt"} {
+		r := offer(path)
+		if r.Status != proto.AckAccepted || r.File == nil || r.File.Name != name || r.File.Size != 7 || r.File.Caption != "voici" {
+			t.Errorf("%s : %+v", path, r)
+		}
+	}
+	for path, code := range map[string]string{outer: proto.CodePathRefused, filepath.Join(cwd, "absent"): proto.CodeUnknownFile, cwd: proto.CodeNotRegularFile, "relatif": proto.CodeBadRequest} {
+		if r := offer(path); r.Status != proto.AckRejected || r.Code != code {
+			t.Errorf("%s : %+v, attendu %s", path, r, code)
+		}
+	}
+	n := 0
+	journal(t, env, id, func(recs []proto.Record) bool {
+		n = 0
+		for _, r := range recs {
+			if r.Event.Kind == proto.EventFileOffered {
+				n++
+			}
+		}
+		return n >= 4
+	})
+}
+
+func TestOfferWithoutDaemon(t *testing.T) {
+	a := launch(t, Options{Socket: filepath.Join(t.TempDir(), "absent.sock")})
+	a.send(hello("a"))
+	a.state(Unreachable)
+	a.send(&proto.FileOffer{OfferID: "o", Path: "/etc/hostname"})
+	r := a.expect("refus", func(m proto.Message) bool { _, ok := m.(*proto.FileOfferResult); return ok }).(*proto.FileOfferResult)
+	if r.Status != proto.AckRejected || r.Code != proto.CodeSessionUnavailable {
+		t.Errorf("%+v", r)
+	}
+}
+
+// Une offre sans résultat repart sur la connexion suivante, et pas deux fois
+// sur la même.
+func TestOfferResent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := &bridge{o: Options{Out: &bytes.Buffer{}}}
+	b.o.defaults()
+	b.out = proto.NewWriter(b.o.Out)
+	l := newLink(b, *hello("a"))
+	l.welcome(&proto.Welcome{})
+	l.push(&proto.FileOffer{OfferID: "o", Path: path})
+	for i := range 2 {
+		if line, _ := l.next(); !bytes.Contains(line, []byte(`"offer_id":"o"`)) {
+			t.Fatalf("connexion %d : %s", i, line)
+		}
+		if line, _ := l.next(); line != nil {
+			t.Fatalf("connexion %d, en trop : %s", i, line)
+		}
+		l.welcome(&proto.Welcome{})
+	}
+	l.offered("o")
+	if line, _ := l.next(); line != nil {
+		t.Fatalf("après le résultat : %s", line)
+	}
+}

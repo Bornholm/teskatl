@@ -40,6 +40,7 @@ let env: Record<string, string>;
 let submit: (p: any) => Promise<any>;
 let commands: any[];
 let aborted: string[];
+let tools: any[];
 
 const $ = {
 	env: { get: async (n: string) => env[n] },
@@ -63,6 +64,7 @@ const $ = {
 	ui: { status: (s?: string) => status.push(s), log: () => {} },
 	prompt: { submit: (p: any) => submit(p) },
 	command: { list: async () => [{ name: "cost" }], run: async (c: any) => (commands.push(c), { text: "3 centimes" }) },
+	tool: { register: async (t: any) => void tools.push(t) },
 	turn: { abort: async ({ turnId }: any) => void aborted.push(turnId) },
 };
 
@@ -77,13 +79,14 @@ const start = async () => {
 
 let instance = 0;
 beforeEach(async () => {
-	[hooks, children, session, status, runs, env, commands, aborted] = [new Map(), [], "s1", [], [], { HOME: "/moi" }, [], []];
+	[hooks, children, session, status, runs, env, commands, aborted, tools] = [new Map(), [], "s1", [], [], { HOME: "/moi" }, [], [], []];
 	submit = async () => ({});
 	// L'état du mod vit dans son module : un module neuf par essai.
 	const { register } = await import(`../hooks/register.ts?${++instance}`);
-	register((event: string, hook: Hook) => {
-		assert.ok(!hooks.has(event), `${event} en double`);
-		hooks.set(event, hook);
+	register((event: string, matcher: { tool: string } | Hook, hook?: Hook) => {
+		const name = typeof matcher === "function" ? event : `${event} ${matcher.tool}`;
+		assert.ok(!hooks.has(name), `${name} en double`);
+		hooks.set(name, hook ?? (matcher as Hook));
 	});
 });
 
@@ -259,6 +262,44 @@ test("nom de la conversation", async () => {
 	await fire("classic.SessionStart", { session_id: "s3", session_title: "Tardif" });
 	await settle();
 	assert.equal(sent("event").at(-1).event.title, "Tardif");
+});
+
+test("fichiers envoyés aux clients", async () => {
+	const tool = "tool.run mcp__teskatl__send_to_phone";
+	assert.match((await fire(tool, { path: "a" })).deny, /ne suit pas/);
+	await start();
+	assert.deepEqual(tools.map((t) => t.name), ["send_to_phone"]);
+	const answer = (more: object) => bridge().say({ type: "file_offer_result", offer_id: sent("file_offer").at(-1).offer_id, ...more });
+
+	let call = fire(tool, { path: "out/capture.png", note: "La liste" });
+	await settle();
+	const { offer_id, ...rest } = sent("file_offer")[0];
+	assert.deepEqual(rest, { type: "file_offer", path: "/travail/out/capture.png", size: 0, caption: "La liste" });
+	answer({ status: "accepted", file: { id: "f", name: "capture.png", size: 12 } });
+	assert.match((await call).result, /capture\.png envoyé \(12 octets\)/);
+
+	call = fire(tool, { path: "/absent" });
+	await settle();
+	assert.equal(sent("file_offer")[1].path, "/absent");
+	answer({ status: "rejected", code: "unknown_file", message: "fichier introuvable" });
+	assert.deepEqual(await call, { deny: "Fichier non envoyé : fichier introuvable" });
+	assert.match((await fire(tool, { path: " " })).deny, /vide/);
+
+	// SendUserFile garde son résultat, quoi qu'il arrive au fichier.
+	const done = { result: { files: [] } };
+	call = fire("tool.run", { tool: "SendUserFile", files: ["b.txt"], caption: "b" }, async () => done);
+	await settle();
+	assert.equal(sent("file_offer")[2].path, "/travail/b.txt");
+	answer({ status: "rejected", message: "non" });
+	assert.equal(await call, done);
+	for (const r of [{ deny: "non" }, { result: "", isError: true }]) await fire("tool.run", { tool: "SendUserFile", files: ["c"] }, async () => r);
+	assert.equal(sent("file_offer").length, 3, "un envoi raté ne part pas");
+
+	// Le pont s'arrête pendant l'offre.
+	call = fire(tool, { path: "d" });
+	await settle();
+	bridge().close();
+	assert.match((await call).deny, /arrêté/);
 });
 
 test("fin de session", async () => {
