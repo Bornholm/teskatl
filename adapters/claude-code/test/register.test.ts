@@ -287,11 +287,10 @@ test("fichiers envoyés aux clients", async () => {
 
 	// SendUserFile garde son résultat, quoi qu'il arrive au fichier.
 	const done = { result: { files: [] } };
-	call = fire("tool.run", { tool: "SendUserFile", files: ["b.txt"], caption: "b" }, async () => done);
+	assert.equal(await fire("tool.run", { tool: "SendUserFile", files: ["b.txt"], caption: "b" }, async () => done), done);
 	await settle();
 	assert.equal(sent("file_offer")[2].path, "/travail/b.txt");
 	answer({ status: "rejected", message: "non" });
-	assert.equal(await call, done);
 	for (const r of [{ deny: "non" }, { result: "", isError: true }]) await fire("tool.run", { tool: "SendUserFile", files: ["c"] }, async () => r);
 	assert.equal(sent("file_offer").length, 3, "un envoi raté ne part pas");
 

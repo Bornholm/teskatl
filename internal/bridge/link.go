@@ -126,7 +126,8 @@ func (l *link) push(m proto.Message) {
 	case *proto.FileOffer:
 		// L'offre suit les événements qui l'ont précédée.
 		l.flushDelta()
-		l.offer(*m)
+		// Lire le fichier peut durer : la suite n'attend pas.
+		go l.offer(*m)
 	default:
 		l.b.o.Logger.Warn("message de l'adaptateur ignoré", "type", m.MessageType())
 		return
@@ -378,9 +379,14 @@ func (l *link) welcome(w *proto.Welcome) {
 	l.welcomed, l.online = true, true
 	// Une offre sans résultat repart : le démon rejoue celui d'une offre déjà
 	// traitée.
-	for _, o := range l.offers {
+	l.offers = slices.DeleteFunc(l.offers, func(o *offer) bool {
 		o.sent = false
-	}
+		late := time.Now().After(o.expires)
+		if late {
+			l.refuse(o.msg.OfferID, proto.CodeSessionUnavailable, "le démon Teskatl n'a pas répondu à temps")
+		}
+		return late
+	})
 	last := l.first + uint64(len(l.queue)) - 1
 	received := min(w.Received, last)
 	if received >= l.first {
