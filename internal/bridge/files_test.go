@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/bornholm/teskatl/internal/conformance"
 	"github.com/bornholm/teskatl/proto"
@@ -125,9 +126,11 @@ func TestOffers(t *testing.T) {
 		a.send(&proto.FileOffer{OfferID: path, Path: path, Caption: "voici"})
 		return a.expect("résultat", func(m proto.Message) bool { r, ok := m.(*proto.FileOfferResult); return ok && r.OfferID == path }).(*proto.FileOfferResult)
 	}
+	sum := sha256.Sum256([]byte("contenu"))
+	digest := hex.EncodeToString(sum[:])
 	for path, name := range map[string]string{in: "dedans.png", out: "dehors.txt", inner: "lien.png", far: "ailleurs.txt"} {
 		r := offer(path)
-		if r.Status != proto.AckAccepted || r.File == nil || r.File.Name != name || r.File.Size != 7 || r.File.Caption != "voici" {
+		if r.Status != proto.AckAccepted || r.File == nil || r.File.Name != name || r.File.Size != 7 || r.File.Caption != "voici" || r.File.SHA256 != digest {
 			t.Errorf("%s : %+v", path, r)
 		}
 	}
@@ -166,12 +169,13 @@ func TestOfferResent(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b := &bridge{o: Options{Out: &bytes.Buffer{}}}
+	out := &bytes.Buffer{}
+	b := &bridge{o: Options{Out: out}}
 	b.o.defaults()
 	b.out = proto.NewWriter(b.o.Out)
 	l := newLink(b, *hello("a"))
 	l.welcome(&proto.Welcome{})
-	l.push(&proto.FileOffer{OfferID: "o", Path: path})
+	l.offer(proto.FileOffer{OfferID: "o", Path: path})
 	for i := range 2 {
 		if line, _ := l.next(); !bytes.Contains(line, []byte(`"offer_id":"o"`)) {
 			t.Fatalf("connexion %d : %s", i, line)
@@ -184,5 +188,13 @@ func TestOfferResent(t *testing.T) {
 	l.offered("o")
 	if line, _ := l.next(); line != nil {
 		t.Fatalf("après le résultat : %s", line)
+	}
+
+	// L'adaptateur n'attend plus : l'offre ne repart pas.
+	l.offer(proto.FileOffer{OfferID: "tard", Path: path})
+	l.offers[0].expires = time.Now().Add(-time.Second)
+	l.welcome(&proto.Welcome{})
+	if line, _ := l.next(); line != nil || !bytes.Contains(out.Bytes(), []byte(`"offer_id":"tard","status":"rejected"`)) {
+		t.Fatalf("offre périmée : %s ; %s", line, out.Bytes())
 	}
 }

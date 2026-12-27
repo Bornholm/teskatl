@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +163,8 @@ func (s *session) accept(ap *proto.Approval) {
 }
 
 func TestTerminal(t *testing.T) {
-	s := open(t, newMachine(t))
+	m := newMachine(t)
+	s := open(t, m)
 
 	s.line("bonjour")
 	s.until(proto.EventTurnEnded)
@@ -238,6 +240,20 @@ func TestTerminal(t *testing.T) {
 	s.keys("\r")
 	s.until(proto.EventTurnEnded)
 	s.want("user/client:text=QUESTION | dialogue=select:Quelle couleur ? | dialogue fermé | outil=completed | agent:text=Fini. | fin=end_turn")
+
+	// Un fichier de l'agent, une fois l'appel accepté au terminal.
+	if err := os.WriteFile(filepath.Join(m.work, "rapport.txt"), []byte("rapport"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.send("ENVOI rapport.txt", "")
+	s.until(proto.EventApprovalRequested)
+	time.Sleep(dialogDelay)
+	s.keys("\r")
+	if f := s.until(proto.EventFileOffered).File; f.Name != "rapport.txt" || f.Caption != "Le fichier" {
+		t.Errorf("fichier %+v", f)
+	}
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=ENVOI rapport.txt | accepted/local_ui | outil=completed | agent:text=Fini. | fin=end_turn")
 
 	s.send("PANNE", "")
 	if end := s.until(proto.EventTurnEnded); end.StopReason != proto.StopError || !strings.Contains(end.Error, "panne factice") {

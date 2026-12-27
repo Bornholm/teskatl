@@ -35,7 +35,7 @@ import { pieces, textOf } from "./text.ts";
 const MAX_WRITE = 1 << 20;
 /** Attente d'une réponse de Claude Code avant d'accuser une instruction mise en file, en ms. */
 const QUEUED_AFTER = 1000;
-/** Attente du résultat d'une offre de fichier, en ms : moins que le temps propre d'un hook. */
+/** Attente du résultat d'une offre de fichier, en ms : plus que le pont (offerTTL), moins que le temps propre d'un hook. */
 const OFFER_TIMEOUT = 30_000;
 
 const instance = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -251,10 +251,10 @@ const rename = async ($: any, m: SetTitle): Promise<void> => {
 const offer = async ($: any, path: string, caption?: string): Promise<FileOfferResult> => {
 	const offer_id = `${instance}.f${++offered}`;
 	const refused = (message: string): FileOfferResult => ({ type: "file_offer_result", offer_id, status: "rejected", message });
-	const cwd = await $.session.cwd();
 	if (!bridge) return refused("Teskatl ne suit pas cette session");
+	const cwd = path.startsWith("/") ? "" : `${await $.session.cwd()}/`;
 	const result = new Promise<FileOfferResult>((ok) => offers.set(offer_id, ok));
-	send({ type: "file_offer", offer_id, path: path.startsWith("/") ? path : `${cwd}/${path}`, size: 0, ...(caption?.trim() ? { caption } : {}) });
+	send({ type: "file_offer", offer_id, path: cwd + path, size: 0, ...(caption?.trim() ? { caption } : {}) });
 	try {
 		return await Promise.race([result, $.clock.sleep(OFFER_TIMEOUT).then(() => refused("le démon Teskatl n'a pas répondu à temps"))]);
 	} finally {
@@ -426,9 +426,9 @@ export const register: Register = (on) => {
 		// L'agent envoie ces fichiers à l'application Claude : la personne qui
 		// suit la session par Teskatl les attend aussi.
 		if (e.tool === "SendUserFile" && bridge && r.deny === undefined && !r.isError && Array.isArray(e.files)) {
-			for (const res of await Promise.all(e.files.map((f: unknown) => offer($, String(f), e.caption)))) {
-				if (res.status !== "accepted") $.ui.log(`SendUserFile : ${res.message}`, { to: "debug" });
-			}
+			// Claude lit son résultat sans attendre ce second envoi.
+			const failed = (why: unknown) => $.ui.log(`SendUserFile : ${why}`, { to: "debug" });
+			for (const f of e.files) void offer($, String(f), e.caption).then((res) => res.status !== "accepted" && failed(res.message), (err) => failed(message(err)));
 		}
 		return r;
 	});

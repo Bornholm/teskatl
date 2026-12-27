@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/bornholm/teskatl/internal/files"
 	"github.com/bornholm/teskatl/proto"
@@ -68,19 +69,29 @@ func remove(list []placed) {
 	}
 }
 
+// offerTTL borne les renvois d'une offre. L'adaptateur attend un peu plus : un
+// fichier dont il a annoncé l'échec à l'agent ne doit pas partir ensuite.
+const offerTTL = 20 * time.Second
+
 // offer est un fichier offert aux clients, en attente de son résultat.
 type offer struct {
 	msg  proto.FileOffer
 	sent bool // sur la connexion en cours
+	// expires : passé cet instant, une reconnexion ne la renvoie plus.
+	expires time.Time
 }
 
 // offer contrôle le fichier que l'agent offre et le met en attente d'envoi.
 func (l *link) offer(m proto.FileOffer) {
-	if !l.online {
+	expires := time.Now().Add(offerTTL)
+	l.mu.Lock()
+	cwd, online := l.hello.Cwd, l.online
+	l.mu.Unlock()
+	if !online {
 		l.refuse(m.OfferID, proto.CodeSessionUnavailable, "le démon Teskatl ne répond pas")
 		return
 	}
-	path, size, err := checkOffer(l.hello.Cwd, m.Path)
+	path, size, sum, err := checkOffer(cwd, m.Path)
 	if err != nil {
 		l.refuse(m.OfferID, err.Code, err.Message)
 		return
@@ -88,8 +99,15 @@ func (l *link) offer(m proto.FileOffer) {
 	if m.Name == "" {
 		m.Name = filepath.Base(m.Path)
 	}
-	m.Path, m.Size = path, size
-	l.offers = append(l.offers, &offer{msg: m})
+	m.Path, m.Size, m.SHA256 = path, size, sum
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closing {
+		l.refuse(m.OfferID, proto.CodeSessionEnded, "la session est terminée")
+		return
+	}
+	l.offers = append(l.offers, &offer{msg: m, expires: expires})
+	l.signal()
 }
 
 func (l *link) refuse(id, code, message string) {
@@ -103,12 +121,12 @@ func (l *link) offered(id string) {
 	l.offers = slices.DeleteFunc(l.offers, func(o *offer) bool { return o.msg.OfferID == id })
 }
 
-// checkOffer rend le chemin réel d'un fichier et sa taille. Un chemin du
+// checkOffer rend le chemin réel d'un fichier, sa taille et son empreinte. Un chemin du
 // répertoire de travail qu'un lien mène ailleurs est refusé : ce que la
 // personne a lu dans l'appel de l'agent ne dirait pas quel fichier part.
-func checkOffer(cwd, path string) (string, int64, *files.Error) {
-	fail := func(code, message string) (string, int64, *files.Error) {
-		return "", 0, &files.Error{Code: code, Message: message}
+func checkOffer(cwd, path string) (real string, size int64, sum string, refusal *files.Error) {
+	fail := func(code, message string) (string, int64, string, *files.Error) {
+		return "", 0, "", &files.Error{Code: code, Message: message}
 	}
 	if !filepath.IsAbs(path) {
 		return fail(proto.CodeBadRequest, "chemin relatif : "+path)
@@ -132,7 +150,15 @@ func checkOffer(cwd, path string) (string, int64, *files.Error) {
 	if !st.Mode().IsRegular() {
 		return fail(proto.CodeNotRegularFile, path+" n'est pas un fichier ordinaire")
 	}
-	return real, st.Size(), nil
+	f, err := os.Open(real)
+	if err != nil {
+		return fail(proto.CodeUnknownFile, "fichier introuvable ou illisible : "+path)
+	}
+	defer f.Close()
+	if size, sum, err = files.Digest(f); err != nil {
+		return fail(proto.CodeUnknownFile, "fichier illisible : "+path)
+	}
+	return real, size, sum, nil
 }
 
 // within indique que path est sous dir.
