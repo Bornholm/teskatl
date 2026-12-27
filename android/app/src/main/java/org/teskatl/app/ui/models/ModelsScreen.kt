@@ -20,9 +20,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
@@ -44,7 +40,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -59,9 +54,9 @@ import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.shortModel
 import org.teskatl.app.ui.CardBox
 import org.teskatl.app.ui.Destination
-import org.teskatl.app.ui.IconBtn
 import org.teskatl.app.ui.Navigator
 import org.teskatl.app.ui.RadioMark
+import org.teskatl.app.ui.SearchField
 import org.teskatl.app.ui.SectionHeader
 import org.teskatl.app.ui.TextAction
 import org.teskatl.app.ui.TkIcons
@@ -109,7 +104,7 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions) {
             stringResource(R.string.models_title), TkIcons.Back, stringResource(R.string.back_to_conversation), actions.back,
             subtitle = { Destination(state.machine?.localName ?: "", session.displayName) },
         )
-        if (session.can(Capability.MODELS)) SearchField(state.text, actions.search)
+        if (session.can(Capability.MODELS)) SearchField(state.text, stringResource(R.string.models_search), actions.search)
         // L'issue d'un changement se voit où que soit la liste.
         if (state.change != Change.Idle && state.change !is Change.InFlight) Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Status(state) }
         LazyColumn(
@@ -155,32 +150,6 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SearchField(text: String, onSearch: (String) -> Unit) {
-    val c = Teskatl.colors
-    val label = stringResource(R.string.models_search)
-    val focus = LocalFocusManager.current
-    Row(
-        Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.surfaceContainerHigh).padding(start = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(TkIcons.Search, null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
-        BasicTextField(
-            text, onSearch, singleLine = true, textStyle = Teskatl.type.message.copy(color = c.onSurface), cursorBrush = SolidColor(c.primary),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
-            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-            modifier = Modifier.weight(1f).padding(vertical = 13.dp).semantics { contentDescription = label },
-            decorationBox = { inner ->
-                Box {
-                    if (text.isEmpty()) Text(label, style = Teskatl.type.message, color = c.onSurfaceVariant)
-                    inner()
-                }
-            },
-        )
-        if (text.isNotEmpty()) IconBtn(TkIcons.Close, stringResource(R.string.models_search_clear), { onSearch("") }, tint = c.onSurfaceVariant, iconSize = 18.dp)
     }
 }
 
