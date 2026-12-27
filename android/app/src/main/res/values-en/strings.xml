@@ -598,6 +598,11 @@
     <string name="history_failed">The history on this phone cannot be read.</string>
     <string name="sessions_ended_count">Ended · %1$d</string>
     <string name="sessions_none_active">No active session on this machine.</string>
+    <string name="sessions_search">Search for a session</string>
+    <string name="sessions_search_close">Close the search</string>
+    <string name="sessions_active_filtered">Active · %1$d of %2$d</string>
+    <string name="sessions_none_match">No active session matches.</string>
+    <string name="filter_waits_for_you">Needs you</string>
     <string name="state_expanded">Expanded</string>
     <string name="state_collapsed">Collapsed</string>
     <plurals name="session_outgoing">
@@ -618,7 +623,7 @@
     <string name="model_changed_origin">%1$s. %2$s · %3$s</string>
     <string name="models_title">Model</string>
     <string name="models_search">Search for a model</string>
-    <string name="models_search_clear">Clear the search</string>
+    <string name="search_clear">Clear the search</string>
     <string name="models_reasoning">Reasoning level</string>
     <string name="models_current">Current model</string>
     <string name="models_recent">Recent</string>

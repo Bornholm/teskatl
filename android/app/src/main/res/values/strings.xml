@@ -606,6 +606,11 @@
     <string name="history_failed">L\'historique de ce téléphone ne se lit pas.</string>
     <string name="sessions_ended_count">Terminées · %1$d</string>
     <string name="sessions_none_active">Aucune session active sur cette machine.</string>
+    <string name="sessions_search">Chercher une session</string>
+    <string name="sessions_search_close">Fermer la recherche</string>
+    <string name="sessions_active_filtered">Actives · %1$d sur %2$d</string>
+    <string name="sessions_none_match">Aucune session active ne correspond.</string>
+    <string name="filter_waits_for_you">À répondre</string>
     <string name="state_expanded">Déplié</string>
     <string name="state_collapsed">Replié</string>
     <plurals name="session_outgoing">
@@ -627,7 +632,7 @@
     <string name="model_changed_origin">%1$s. %2$s · %3$s</string>
     <string name="models_title">Modèle</string>
     <string name="models_search">Chercher un modèle</string>
-    <string name="models_search_clear">Effacer la recherche</string>
+    <string name="search_clear">Effacer la recherche</string>
     <string name="models_reasoning">Reasoning</string>
     <string name="models_current">Modèle courant</string>
     <string name="models_recent">Récents</string>

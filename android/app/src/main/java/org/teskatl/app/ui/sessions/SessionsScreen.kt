@@ -1,8 +1,10 @@
 package org.teskatl.app.ui.sessions
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,23 +13,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -61,10 +71,12 @@ import org.teskatl.app.model.SessionState
 import org.teskatl.app.model.TransferDirection
 import org.teskatl.app.model.TransferState
 import org.teskatl.app.ui.AgentChip
+import org.teskatl.app.ui.FilterChip
 import org.teskatl.app.ui.IconBtn
 import org.teskatl.app.ui.Navigator
 import org.teskatl.app.ui.PathLine
 import org.teskatl.app.ui.Screen
+import org.teskatl.app.ui.SearchField
 import org.teskatl.app.ui.SectionHeader
 import org.teskatl.app.ui.TkIcons
 import org.teskatl.app.ui.TopBar
@@ -83,7 +95,7 @@ fun sortSessions(sessions: List<Session>): Pair<List<Session>, List<Session>> {
         SessionState.UNAVAILABLE to 3, SessionState.ENDED to 4,
     )
     val (ended, active) = sessions.partition { it.state == SessionState.ENDED }
-    return active.sortedWith(compareBy<Session> { if (it.awaitsAnswer || it.awaitsTerminal) 0 else rank.getValue(it.state) }.thenByDescending { it.lastActivity }) to
+    return active.sortedWith(compareBy<Session> { if (it.awaitsYou) 0 else rank.getValue(it.state) }.thenByDescending { it.lastActivity }) to
         ended.sortedByDescending { it.endedAt ?: it.lastActivity }
 }
 
@@ -138,11 +150,15 @@ class SessionsViewModel(private val repo: TeskatlRepository, private val machine
 fun SessionsRoute(repo: TeskatlRepository, nav: Navigator, machineId: String) {
     val vm = viewModel { SessionsViewModel(repo, machineId) }
     val state by vm.state.collectAsStateWithLifecycle()
+    // Tient à l'aller et retour vers une conversation et à la rotation ;
+    // l'écran quitté, la liste revient entière.
+    var filter by rememberSaveable(stateSaver = SessionFilter.Saver) { mutableStateOf(SessionFilter()) }
     if (!state.loaded) return
     if (state.machine == null) {
-        androidx.compose.runtime.LaunchedEffect(Unit) { nav.pop() }
+        LaunchedEffect(Unit) { nav.pop() }
         return
     }
+    BackHandler(enabled = filter.text != null) { filter = filter.copy(text = null) }
     SessionsScreen(
         state,
         onBack = { nav.pop() },
@@ -151,6 +167,8 @@ fun SessionsRoute(repo: TeskatlRepository, nav: Navigator, machineId: String) {
         onReconnect = vm::reconnect,
         endedShown = machineId in nav.endedShown,
         onToggleEnded = { nav.endedShown = if (machineId in nav.endedShown) nav.endedShown - machineId else nav.endedShown + machineId },
+        filter = filter,
+        onFilter = { filter = it },
     )
 }
 
@@ -163,16 +181,37 @@ fun SessionsScreen(
     onReconnect: () -> Unit,
     endedShown: Boolean = false,
     onToggleEnded: () -> Unit = {},
+    filter: SessionFilter = SessionFilter(),
+    onFilter: (SessionFilter) -> Unit = {},
 ) {
     val c = Teskatl.colors
+    val shown = remember(state, filter) { state.matching(filter) }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    // Un autre filtre donne une autre liste : elle se lit depuis le haut.
+    val change = { f: SessionFilter ->
+        onFilter(f)
+        scope.launch { list.scrollToItem(0) }
+        Unit
+    }
+    // Le clavier ne s'ouvre que sur demande, pas au retour d'une conversation.
+    var justOpened by remember { mutableStateOf(false) }
     val m = state.machine ?: return
     val look = connectionLook(m.connection)
     var menu by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().imePadding()) {
         TopBar(m.localName, TkIcons.Back, stringResource(R.string.back_to_machines), onBack, subtitle = {
             Icon(look.icon, null, Modifier.size(14.dp), tint = look.color)
             Text(look.label, style = Teskatl.type.label, color = c.onSurfaceVariant, maxLines = 1)
         }) {
+            if (filter.text != null) {
+                IconBtn(TkIcons.Search, stringResource(R.string.sessions_search_close), { change(filter.copy(text = null)) }, tint = c.primary)
+            } else if (state.active.isNotEmpty() || state.ended.isNotEmpty()) {
+                IconBtn(TkIcons.Search, stringResource(R.string.sessions_search), {
+                    justOpened = true
+                    change(filter.copy(text = ""))
+                })
+            }
             Box {
                 IconBtn(TkIcons.More, stringResource(R.string.action_more), { menu = true })
                 DropdownMenu(menu, { menu = false }, containerColor = c.surfaceContainerHigh) {
@@ -192,28 +231,62 @@ fun SessionsScreen(
         if (m.connection == ConnectionState.UNREACHABLE || m.connection == ConnectionState.RECONNECTING || state.network == NetworkState.OFFLINE) {
             CacheBanner(m, state.network, onReconnect)
         }
+        if (filter.text != null) {
+            val focus = remember { FocusRequester() }
+            SearchField(filter.text, stringResource(R.string.sessions_search), { change(filter.copy(text = it)) }, Modifier.focusRequester(focus))
+            LaunchedEffect(Unit) {
+                if (justOpened) focus.requestFocus()
+                justOpened = false
+            }
+        }
+        if (state.showsChips(filter)) Filters(state.agents(filter), filter, change)
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.weight(1f).fillMaxWidth(), state = list,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (state.active.isEmpty() && state.ended.isEmpty()) {
                 item { Text(stringResource(R.string.sessions_empty), style = Teskatl.type.body, color = c.onSurfaceVariant, modifier = Modifier.padding(8.dp)) }
             }
-            if (state.active.isNotEmpty()) {
-                item { SectionHeader(stringResource(R.string.sessions_active), Modifier.padding(start = 4.dp, top = 8.dp)) }
-                items(state.active, key = { it.id }) { SessionCard(it) { onOpen(it) } }
+            if (shown.active.isNotEmpty()) {
+                item(key = "active") {
+                    SectionHeader(
+                        // Le nombre rappelle que des sessions sont cachées.
+                        if (filter.isActive) stringResource(R.string.sessions_active_filtered, shown.active.size, state.active.size) else stringResource(R.string.sessions_active),
+                        Modifier.padding(start = 4.dp, top = 8.dp),
+                    )
+                }
+                items(shown.active, key = { it.id }) { SessionCard(it) { onOpen(it) } }
             }
-            if (state.active.isEmpty() && state.ended.isNotEmpty()) {
+            if (shown.active.isEmpty() && (filter.isActive || shown.ended.isNotEmpty())) {
                 item(key = "none-active") {
-                    Text(stringResource(R.string.sessions_none_active), style = Teskatl.type.body, color = c.onSurfaceVariant, modifier = Modifier.padding(8.dp))
+                    Text(stringResource(if (filter.isActive) R.string.sessions_none_match else R.string.sessions_none_active), style = Teskatl.type.body, color = c.onSurfaceVariant, modifier = Modifier.padding(8.dp))
                 }
             }
-            items(state.endedWaiting, key = { it.id }) { s -> SessionCard(s, state.outgoing[s.id] ?: 0) { onOpen(s) } }
-            if (state.endedQuiet.isNotEmpty()) {
-                item(key = "ended") { EndedLine(state.endedQuiet.size, endedShown, onToggleEnded) }
-                if (endedShown) items(state.endedQuiet, key = { it.id }) { SessionCard(it) { onOpen(it) } }
+            items(shown.endedWaiting, key = { it.id }) { s -> SessionCard(s, shown.outgoing[s.id] ?: 0) { onOpen(s) } }
+            if (shown.endedQuiet.isNotEmpty()) {
+                item(key = "ended") { EndedLine(shown.endedQuiet.size, endedShown, onToggleEnded) }
+                if (endedShown) items(shown.endedQuiet, key = { it.id }) { SessionCard(it) { onOpen(it) } }
             }
+        }
+    }
+}
+
+// Filtres d'un seul appui : l'agent, puis ce que fait la session.
+@Composable
+private fun Filters(agents: List<String>, filter: SessionFilter, onChange: (SessionFilter) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (a in agents) FilterChip(a, a == filter.agent, TkIcons.Agent) { onChange(filter.copy(agent = if (it) a else null)) }
+        for (x in Activity.entries) {
+            val (label, icon) = when (x) {
+                Activity.WAITS_FOR_YOU -> R.string.filter_waits_for_you to TkIcons.Warning
+                Activity.RUNNING -> R.string.state_running to TkIcons.Spinner
+                Activity.IDLE -> R.string.state_idle to TkIcons.Dots
+            }
+            FilterChip(stringResource(label), x == filter.activity, icon) { onChange(filter.copy(activity = if (it) x else null)) }
         }
     }
 }
@@ -263,7 +336,7 @@ private fun CacheBanner(m: Machine, network: NetworkState, onReconnect: () -> Un
 fun SessionCard(s: Session, outgoing: Int = 0, onClick: () -> Unit) {
     val c = Teskatl.colors
     val shape = RoundedCornerShape(16.dp)
-    val attention = s.state == SessionState.AWAITING_APPROVAL || s.awaitsAnswer || s.awaitsTerminal
+    val attention = s.awaitsYou
     Column(
         Modifier
             .fillMaxWidth()

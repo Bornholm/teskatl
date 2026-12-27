@@ -72,6 +72,10 @@ keytool -list -v -keystore teskatl-release.p12 -alias teskatl \
 
 JVM tests do not load the native library. The test application (`src/test/resources/robolectric.properties`) uses the fake repository, and `GoTeskatlRepository` is tested against a simulated core. The schema's JSON examples (`mobile/testdata/`) are copied into `src/test/resources/facade/` and decoded by `WireTest`. Copy them again when the schema changes; `TestAndroidCopies` fails if a copy differs. `go test ./mobile -update` writes both copies of `history_cuts.json` and `history_packed.json`.
 
+## Session list
+
+The magnifier in the top bar opens a search. Every word must appear in the session's name, directory, agent, model or ID, ignoring case and accents. From five sessions on, chips filter by agent, when there is more than one, and by what the session is doing. The header then says how many active sessions are shown out of the total. The filter lasts until you leave the machine's screen.
+
 ## Conversations
 
 A conversation opens on its latest events. `TimelineSource` reads the end of the local history, enough to fill about 30 lines, then follows new events from the last number read. Scrolling up loads older pages. If a read fails, the conversation says so and offers to retry.

@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -233,6 +234,35 @@ fun ExtendedFab(text: String, icon: ImageVector, onClick: () -> Unit, modifier: 
     }
 }
 
+// --- Recherche ------------------------------------------------------------
+
+// Champ de recherche d'une liste. [field] s'applique à la saisie, par
+// exemple pour lui donner le focus.
+@Composable
+fun SearchField(text: String, label: String, onSearch: (String) -> Unit, field: Modifier = Modifier) {
+    val c = Teskatl.colors
+    val focus = LocalFocusManager.current
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.surfaceContainerHigh).padding(start = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(TkIcons.Search, null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
+        BasicTextField(
+            text, onSearch, singleLine = true, textStyle = Teskatl.type.message.copy(color = c.onSurface), cursorBrush = SolidColor(c.primary),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+            modifier = field.weight(1f).padding(vertical = 13.dp).semantics { contentDescription = label },
+            decorationBox = { inner ->
+                Box {
+                    if (text.isEmpty()) Text(label, style = Teskatl.type.message, color = c.onSurfaceVariant)
+                    inner()
+                }
+            },
+        )
+        if (text.isNotEmpty()) IconBtn(TkIcons.Close, stringResource(R.string.search_clear), { onSearch("") }, tint = c.onSurfaceVariant, iconSize = 18.dp)
+    }
+}
+
 // --- Puces ----------------------------------------------------------------
 
 enum class ChipTone { NEUTRAL, PRIMARY, ATTENTION, OUTLINE, ERROR }
@@ -267,6 +297,30 @@ fun StatusChip(label: String, icon: ImageVector? = null, tone: ChipTone = ChipTo
 fun AgentChip(name: String) {
     val label = stringResource(R.string.cd_agent, name)
     StatusChip(name, TkIcons.Agent, ChipTone.NEUTRAL, Modifier.semantics(mergeDescendants = true) { contentDescription = label })
+}
+
+// Puce qui filtre une liste : un appui la choisit, un autre la retire.
+@Composable
+fun FilterChip(label: String, selected: Boolean, icon: ImageVector? = null, onChange: (Boolean) -> Unit) {
+    val c = Teskatl.colors
+    val shape = RoundedCornerShape(Radius.chip)
+    val fg = if (selected) c.onPrimaryContainer else c.onSurface
+    // La puce est plus basse que la zone qui répond au doigt.
+    Box(Modifier.heightIn(min = Size.touch).toggleable(selected, role = Role.Checkbox, onValueChange = onChange), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier
+                .heightIn(min = 34.dp)
+                .clip(shape)
+                .background(if (selected) c.primaryContainer else Color.Transparent)
+                .border(1.dp, if (selected) c.primary else c.outline, shape)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val shown = if (selected) TkIcons.Check else icon
+            if (shown != null) Icon(shown, null, Modifier.size(16.dp), tint = fg)
+            Text(label, style = Teskatl.type.button, color = fg, maxLines = 1)
+        }
+    }
 }
 
 // --- Surfaces -------------------------------------------------------------
