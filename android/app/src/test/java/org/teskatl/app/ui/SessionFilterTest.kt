@@ -137,6 +137,26 @@ class SessionFilterTest {
         chip("À répondre").performScrollTo().performClick()
         rule.onNodeWithText("Actives · 1 sur 4").assertExists()
         rule.onNodeWithText("atlas-api").assertExists()
+
+        // Quitter la machine rend la liste entière.
+        rule.runOnIdle { nav.pop(); nav.push(Screen.Sessions(Demo.STATION)) }
+        rule.waitForIdle()
+        chip("À répondre").assertIsOff()
+        rule.onNodeWithText("Actives").assertExists()
+    }
+
+    // Les sessions disparaissent sous un filtre : un seul message.
+    @Test
+    fun noSessionLeft() {
+        val machine = Shots.world.machines.first { it.id == Demo.STATION }
+        rule.setContent {
+            org.teskatl.app.ui.theme.TeskatlTheme(org.teskatl.app.model.ThemeChoice.DARK) {
+                org.teskatl.app.ui.sessions.SessionsScreen(SessionsUiState(machine, loaded = true), {}, {}, {}, {}, filter = SessionFilter(agent = "pi"))
+            }
+        }
+        rule.onNode(hasText("Aucune session sur cette machine", substring = true)).assertExists()
+        rule.onNodeWithText("Aucune session active ne correspond.").assertDoesNotExist()
+        chip("pi").assertIsOn()
     }
 
     @Test

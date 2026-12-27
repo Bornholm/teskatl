@@ -158,7 +158,6 @@ fun SessionsRoute(repo: TeskatlRepository, nav: Navigator, machineId: String) {
         LaunchedEffect(Unit) { nav.pop() }
         return
     }
-    BackHandler(enabled = filter.text != null) { filter = filter.copy(text = null) }
     SessionsScreen(
         state,
         onBack = { nav.pop() },
@@ -194,6 +193,7 @@ fun SessionsScreen(
         scope.launch { list.scrollToItem(0) }
         Unit
     }
+    BackHandler(enabled = filter.text != null) { change(filter.copy(text = null)) }
     // Le clavier ne s'ouvre que sur demande, pas au retour d'une conversation.
     var justOpened by remember { mutableStateOf(false) }
     val m = state.machine ?: return
@@ -245,7 +245,8 @@ fun SessionsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (state.active.isEmpty() && state.ended.isEmpty()) {
+            val none = state.active.isEmpty() && state.ended.isEmpty()
+            if (none) {
                 item { Text(stringResource(R.string.sessions_empty), style = Teskatl.type.body, color = c.onSurfaceVariant, modifier = Modifier.padding(8.dp)) }
             }
             if (shown.active.isNotEmpty()) {
@@ -258,7 +259,7 @@ fun SessionsScreen(
                 }
                 items(shown.active, key = { it.id }) { SessionCard(it) { onOpen(it) } }
             }
-            if (shown.active.isEmpty() && (filter.isActive || shown.ended.isNotEmpty())) {
+            if (!none && shown.active.isEmpty() && (filter.isActive || shown.ended.isNotEmpty())) {
                 item(key = "none-active") {
                     Text(stringResource(if (filter.isActive) R.string.sessions_none_match else R.string.sessions_none_active), style = Teskatl.type.body, color = c.onSurfaceVariant, modifier = Modifier.padding(8.dp))
                 }

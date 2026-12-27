@@ -41,7 +41,7 @@ data class SessionFilter(val text: String? = null, val agent: String? = null, va
     companion object {
         val Saver: Saver<SessionFilter, Any> = listSaver(
             save = { listOf(it.text, it.agent, it.activity?.name) },
-            restore = { l -> SessionFilter(l[0], l[1], l[2]?.let(Activity::valueOf)) },
+            restore = { l -> SessionFilter(l[0], l[1], Activity.entries.find { it.name == l[2] }) },
         )
     }
 }
