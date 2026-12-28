@@ -1,6 +1,6 @@
 {
   "name": "teskatl",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "description": "Follow and drive this Claude Code session from your phone, through the Teskatl daemon of this machine",
   "author": { "name": "William Petit", "url": "https://github.com/Bornholm" },
   "homepage": "https://github.com/Bornholm/teskatl",

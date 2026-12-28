@@ -152,6 +152,15 @@
 // est gardé par l'agent, pas par le démon. Il se change, mais ne s'efface pas :
 // une session à qui l'agent retire son titre garde le dernier connu.
 //
+// # Version de l'adaptateur
+//
+// Un agent garde l'adaptateur chargé au lancement de la session, même après
+// une mise à jour. "hello" en donne la version (adapter_version), et le démon
+// marque la session SessionInfo.Outdated si elle est plus ancienne que la
+// sienne. Un adaptateur qui ne la donne pas date d'avant ce champ, donc l'est
+// aussi. Une version de développement ("0.0.0-dev") n'est jamais comparée : un
+// adaptateur qui ne suit pas les versions de Teskatl donne celle-là.
+//
 // # Tâches
 //
 // Un agent qui tient une liste de tâches la publie en entier par

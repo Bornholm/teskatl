@@ -40,7 +40,7 @@ claude plugin install teskatl@teskatl
 
 Both adapters come with the package. They recognize the packaged service like the one from `make install-service`.
 
-After an upgrade, the daemon that is running keeps the old version until you restart it. Then run `/reload` in each open Pi session, and restart the open Claude Code sessions. The first start of a new version may convert the state file; see [upgrading an older file](configuration.md#upgrading-an-older-file).
+After an upgrade, the daemon that is running keeps the old version until you restart it. Open sessions keep the old adapter too: run `/reload` in each Pi session and `/reload-plugins` in each Claude Code session, at the terminal or from the phone. The phone shows a banner on the sessions that still need it. The first start of a new version may convert the state file; see [upgrading an older file](configuration.md#upgrading-an-older-file).
 
 ```sh
 systemctl --user daemon-reload
@@ -160,7 +160,7 @@ This is for an installation from an archive or from source. For a package, see [
    pi install ./teskatl-pi_<version>
    ```
 
-4. Run `/reload` in each open Pi session, or restart Pi. An open session keeps the extension it loaded, and reconnects to the new daemon by itself.
+4. Run `/reload` in each open Pi session, or restart Pi. In Claude Code, run `/reload-plugins`. An open session keeps the extension it loaded, and reconnects to the new daemon by itself.
 
 Prefer `restart` to `stop` then `start`. Sessions opened with an extension older than this change start their own daemon as soon as the service stops, and the service then fails with code 4. If that happens, stop the daemon that `teskatl status` shows and restart the service.
 

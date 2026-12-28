@@ -122,6 +122,7 @@ data class WireSession(
     @SerialName("questions") val questions: List<WireQuestionnaire> = emptyList(),
     @SerialName("tasks") val tasks: WireTaskList? = null,
     @SerialName("reasoning") val reasoning: WireReasoning? = null,
+    @SerialName("outdated") val outdated: Boolean = false,
     @SerialName("extra") val extra: JsonElement? = null,
 )
 

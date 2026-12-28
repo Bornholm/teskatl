@@ -219,6 +219,7 @@ fun ConversationScreen(state: ConversationUiState, autoLimit: Long, actions: Con
             )
             else -> Unit
         }
+        if (session.outdated && composer.link == Link.OK) OutdatedBanner(session.agent.name)
         if (!composer.readOnly) TaskStrip(state.tasks)
         (state.follow as? FollowStatus.Stopped)?.let { FollowBanner(it, actions.retryFollow) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -356,6 +357,31 @@ private fun FollowBanner(f: FollowStatus.Stopped, onRetry: () -> Unit) {
             )
         }
         TextAction(stringResource(R.string.action_retry), onRetry, TkIcons.Retry)
+    }
+}
+
+// La session n'a pas les fonctions de la version installée, tant que son agent
+// n'a pas rechargé l'adaptateur.
+@Composable
+private fun OutdatedBanner(agent: String) {
+    val c = Teskatl.colors
+    val command = when (agent) {
+        "claude-code" -> "/reload-plugins"
+        "pi" -> "/reload"
+        else -> null
+    }
+    Row(
+        Modifier.fillMaxWidth().background(c.surfaceContainer).padding(horizontal = 16.dp, vertical = 8.dp).semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(TkIcons.Warning, null, Modifier.size(18.dp), tint = c.attention)
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.outdated_title), style = Teskatl.type.labelStrong, color = c.onSurface)
+            Text(
+                if (command != null) stringResource(R.string.outdated_command, command) else stringResource(R.string.outdated_restart),
+                style = Teskatl.type.label, color = c.onSurfaceVariant,
+            )
+        }
     }
 }
 

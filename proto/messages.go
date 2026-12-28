@@ -79,10 +79,13 @@ const (
 // Hello annonce une session : premier message d'un adaptateur.
 type Hello struct {
 	// Versions du contrat que l'adaptateur sait parler.
-	Versions     []int    `json:"versions"`
-	Agent        Agent    `json:"agent"`
-	Capabilities []string `json:"capabilities"`
-	Cwd          string   `json:"cwd"`
+	Versions []int `json:"versions"`
+	Agent    Agent `json:"agent"`
+	// AdapterVersion est la version de l'adaptateur qui tourne, lue à son
+	// chargement. Facultatif ; voir « Version de l'adaptateur » dans doc.go.
+	AdapterVersion string   `json:"adapter_version,omitempty"`
+	Capabilities   []string `json:"capabilities"`
+	Cwd            string   `json:"cwd"`
 	// AgentSessionID identifie la conversation chez l'agent. Avec le nom de
 	// l'agent, il permet au démon de retrouver la session à la reconnexion.
 	AgentSessionID string `json:"agent_session_id"`

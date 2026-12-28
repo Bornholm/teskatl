@@ -68,7 +68,7 @@ func (r *Registry) adopt(e *entry, a *announced) {
 }
 
 // logSettings journalise l'écart de modèle, de raisonnement, de capacités et de
-// titre entre deux instances de l'adaptateur.
+// titre entre deux instances de l'adaptateur, ou le passage à une version à jour.
 func (r *Registry) logSettings(e *entry, was proto.SessionInfo) {
 	ev := proto.Event{Kind: proto.EventSessionUpdated, Origin: &proto.Origin{Kind: proto.OriginDaemon}}
 	changed := false
@@ -80,7 +80,9 @@ func (r *Registry) logSettings(e *entry, was proto.SessionInfo) {
 			ev.Reasoning = &proto.Reasoning{Levels: []string{}}
 		}
 	}
-	if !slices.Equal(e.info.Capabilities, was.Capabilities) {
+	// Un client relit la session sur cet événement : il voit ainsi que
+	// l'adaptateur a été rechargé, même à capacités égales.
+	if !slices.Equal(e.info.Capabilities, was.Capabilities) || e.info.Outdated != was.Outdated {
 		ev.Capabilities, changed = e.info.Capabilities, true
 	}
 	if e.info.Title != was.Title {

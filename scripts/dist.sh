@@ -79,11 +79,13 @@ done
 
 # Extension Pi : sources seules, sans node_modules ni tests. Pi fournit
 # lui-même les modules qu'elle importe (typebox, pi-coding-agent) ; elle
-# s'installe par `pi install <répertoire extrait>`.
+# s'installe par `pi install <répertoire extrait>`. Sa version est celle de la
+# release : le démon y reconnaît une session à recharger.
 pi=teskatl-pi_$version
 mkdir -p "$work/$pi"
 cp -R adapters/pi/index.ts adapters/pi/src adapters/pi/package.json \
 	adapters/pi/package-lock.json adapters/pi/tsconfig.json LICENSE "$work/$pi/"
+sed "s/\"version\": \"[^\"]*\"/\"version\": \"$version\"/" adapters/pi/package.json >"$work/$pi/package.json"
 pack "$pi"
 
 # Mod Claude Code : un plugin et son propre marketplace, dans le même

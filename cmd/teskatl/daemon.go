@@ -147,6 +147,7 @@ func runDaemon(args []string) int {
 		Files:              fstore,
 		Store:              st,
 		UnavailableTimeout: *timeout,
+		Version:            version,
 		Retention:          session.Retention{MaxAge: *maxAge, MaxBytes: maxBytes, MaxTotal: maxJournals, EndedTTL: *endedTTL, MaxKeys: *maxKeys},
 		Logger:             logger,
 	})

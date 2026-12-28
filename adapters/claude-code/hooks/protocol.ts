@@ -53,6 +53,7 @@ export interface Resolution {
 export interface Hello {
 	type: "hello";
 	agent: { name: string; version: string };
+	adapter_version?: string;
 	capabilities: string[];
 	cwd: string;
 	agent_session_id: string;

@@ -223,9 +223,11 @@ On every connection the machine sends its current addresses, relays and rendezvo
 
 ### `session`
 
-A session as described by the daemon contract (`proto.SessionInfo`, see `proto/doc.go`), flattened, with two more fields, `machine_id` and `gone` (the machine no longer lists the session; only the local history remains). The main fields are `id`, `agent` (`name`, `version`), `capabilities`, `cwd`, `model`, `reasoning`, `title`, `state` (`idle`, `running`, `awaiting_approval`, `unavailable`, `ended`), `turn_id` (current turn, target of an interrupt), `link`, `end_reason`, `started_at`, `last_activity`, `first_seq`, `last_seq`, `approvals` (pending requests), `local_prompt`, `questions` (open questionnaires), `tasks` and `extra`. Examples: [`sessions.json`](../mobile/testdata/sessions.json), [`session_questions.json`](../mobile/testdata/session_questions.json).
+A session as described by the daemon contract (`proto.SessionInfo`, see `proto/doc.go`), flattened, with two more fields, `machine_id` and `gone` (the machine no longer lists the session; only the local history remains). The main fields are `id`, `agent` (`name`, `version`), `capabilities`, `cwd`, `model`, `reasoning`, `title`, `state` (`idle`, `running`, `awaiting_approval`, `unavailable`, `ended`), `turn_id` (current turn, target of an interrupt), `link`, `end_reason`, `started_at`, `last_activity`, `first_seq`, `last_seq`, `approvals` (pending requests), `local_prompt`, `questions` (open questionnaires), `tasks`, `outdated` and `extra`. Examples: [`sessions.json`](../mobile/testdata/sessions.json), [`session_questions.json`](../mobile/testdata/session_questions.json).
 
 `model` is the ID of the current model. If `capabilities` contains `models`, `models()` lists the ones the session can use and `setModel` changes it.
+
+`outdated` is true while the agent still runs an adapter older than the daemon, usually after an upgrade. The session works, without the newer functions, until the agent reloads its adapter.
 
 `reasoning` is how much the current model thinks before it answers: `level`, and `levels`, the values it accepts from lowest to highest. The agent names the levels, so show them as they are. The field is missing if the model has no such setting. If it is present and `capabilities` contains `reasoning`, `setReasoning` changes the level. Changing the model can change both `level` and `levels`.
 

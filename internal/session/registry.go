@@ -82,10 +82,12 @@ type Options struct {
 	ReplayPage int
 	// Files donne les pièces jointes des instructions. Sans lui, une
 	// instruction qui joint un fichier est rejetée.
-	Files  FileSource
-	Now    func() time.Time
-	NewID  func() string
-	Logger *slog.Logger
+	Files FileSource
+	// Version est celle du démon, à laquelle se compare celle des adaptateurs.
+	Version string
+	Now     func() time.Time
+	NewID   func() string
+	Logger  *slog.Logger
 }
 
 // Registry est le registre des sessions. Il est sûr en accès concurrent.
@@ -334,6 +336,7 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		was := e.info
 		e.info.Agent = h.Agent
 		e.info.Capabilities = normCaps(h.Capabilities)
+		e.info.Outdated = outdated(r.opts.Version, h)
 		e.info.Reasoning = cleanReasoning(h.Reasoning)
 		e.info.Cwd = h.Cwd
 		if h.Model != "" {
@@ -370,6 +373,7 @@ func (r *Registry) Attach(h proto.Hello, a Adapter) (o Opened, err error) {
 		Model:          h.Model,
 		Reasoning:      cleanReasoning(h.Reasoning),
 		Title:          h.Title,
+		Outdated:       outdated(r.opts.Version, h),
 		State:          initial,
 		StartedAt:      now,
 		LastActivity:   now,

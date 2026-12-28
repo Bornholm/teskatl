@@ -205,6 +205,9 @@ class ScreenshotTest {
     }
 
     @Test
+    fun conversationOutdated() = conv("conversation_outdated", conversation(ATLAS, session = { it.copy(state = SessionState.IDLE, agent = it.agent.copy(name = "claude-code"), outdated = true) }))
+
+    @Test
     fun conversationTable() = conv("conversation_table", tables())
 
     @Test

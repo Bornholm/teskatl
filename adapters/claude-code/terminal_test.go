@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/bornholm/teskatl/internal/conformance"
 	"github.com/bornholm/teskatl/internal/local"
+	coresession "github.com/bornholm/teskatl/internal/session"
 	"github.com/bornholm/teskatl/proto"
 )
 
@@ -33,7 +35,11 @@ type session struct {
 }
 
 func open(t *testing.T, m *machine, args ...string) *session {
-	env := conformance.NewEnv(t)
+	return openWith(t, m, coresession.Options{}, args...)
+}
+
+func openWith(t *testing.T, m *machine, opts coresession.Options, args ...string) *session {
+	env := conformance.NewEnvWith(t, opts)
 	s := &session{T: t, env: env, client: env.Dial(t), term: m.start(t, env.Socket, args...)}
 	t.Cleanup(s.term.stop)
 	s.follow(s.idle(""))
@@ -418,4 +424,58 @@ func TestWithoutTeskatl(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Une session garde le mod qu'elle a chargé quand un paquet le met à jour.
+// /reload-plugins, venu d'un client, le remplace dans la même session.
+func TestUpgrade(t *testing.T) {
+	m := newMachine(t)
+	market := filepath.Join(filepath.Dir(m.home), "teskatl-mod")
+	for _, d := range []string{".claude-plugin", "hooks"} {
+		if err := os.CopyFS(filepath.Join(market, d), os.DirFS(filepath.Join(m.plugin, d))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := filepath.Join(market, ".claude-plugin", "plugin.json")
+	release := func(version string) {
+		b, err := os.ReadFile(filepath.Join(m.plugin, ".claude-plugin", "plugin.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(manifest, []byte(strings.Replace(string(b), "0.0.0-dev", version, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release("1.0.0")
+	for _, args := range [][]string{{"plugin", "marketplace", "add", market}, {"plugin", "install", "teskatl@teskatl"}} {
+		cmd := exec.Command(m.claude, args...)
+		cmd.Dir = m.work
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + m.home, "CLAUDE_CONFIG_DIR=" + m.config, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1", "DISABLE_TELEMETRY=1"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("claude %v : %v\n%s", args, err, out)
+		}
+	}
+	installed := *m
+	installed.plugin = ""
+	s := openWith(t, &installed, coresession.Options{Version: "v2.0.0"})
+	if !s.info(s.id).Outdated {
+		t.Error("mod 1.0.0 non signalé")
+	}
+
+	release("2.0.0")
+	s.line("/clear")
+	s.next(proto.EndNew, proto.RelationFollows)
+	if !s.info(s.id).Outdated {
+		t.Error("mod 1.0.0 non signalé après /clear")
+	}
+
+	s.send("/reload-plugins", "")
+	for deadline := time.Now().Add(timeout); s.info(s.id).Outdated; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("mod toujours ancien après /reload-plugins")
+		}
+	}
+	s.send("suite", "")
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=suite | agent:thought=Je salue. | agent:text=Bonjour. | fin=end_turn")
 }

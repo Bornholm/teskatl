@@ -292,3 +292,25 @@ func TestAnnouncedTitleIsJournaled(t *testing.T) {
 		t.Errorf("session %q, journal %q", s.Title, titles)
 	}
 }
+
+// Recharger l'adaptateur d'une session se voit, même à capacités égales.
+func TestOutdatedAdapterIsJournaled(t *testing.T) {
+	r := newRegistry(t, Options{Version: "v0.5.0"})
+	old, _ := attach(t, r, "s1", func(h *proto.Hello) { h.AdapterVersion = "0.4.0" })
+	s, _ := attach(t, r, "s2", func(h *proto.Hello) { h.AdapterVersion = "0.5.0" })
+	if !old.Outdated || s.Outdated || s.ID != old.ID {
+		t.Fatalf("avant %v, après %v", old.Outdated, s.Outdated)
+	}
+	sub, err := r.Subscribe(s.ID, 0)
+	must(t, err)
+	updates := 0
+	must(t, sub.Replay(func(rec proto.Record) error {
+		if rec.Event.Kind == proto.EventSessionUpdated {
+			updates++
+		}
+		return nil
+	}))
+	if updates != 1 {
+		t.Errorf("%d session_updated", updates)
+	}
+}
