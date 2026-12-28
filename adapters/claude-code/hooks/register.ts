@@ -57,6 +57,11 @@ const offers = new Map<string, (r: FileOfferResult) => void>();
 let offered = 0;
 
 const queue: string[] = [];
+/**
+ * Version de ce mod, lue une seule fois : une mise à jour remplace le fichier
+ * pendant que la session garde l'ancien code.
+ */
+let adapter_version: string | undefined;
 /** Attentes d'approbation à libérer. */
 const holds: any[] = [];
 let wake = (): void => {};
@@ -96,7 +101,7 @@ const open = async ($: any, link?: Hello["link"]): Promise<void> => {
 	const cwd = await $.session.cwd();
 	const { version } = await $.session.version();
 	follower = new Follower(`${instance}.${++conversations}`, send, model);
-	hello = { type: "hello", agent: { name: "claude-code", version }, capabilities: CAPABILITIES, cwd, agent_session_id, model, title };
+	hello = { type: "hello", agent: { name: "claude-code", version }, adapter_version, capabilities: CAPABILITIES, cwd, agent_session_id, model, title };
 	send(link ? { ...hello, link } : hello);
 	const rows = await $.session.messages({ last: 4096 });
 	if (Array.isArray(rows)) for (const events of chunks(historyEvents(rows as Row[]))) send({ type: "history", events });
@@ -291,6 +296,11 @@ export const register: Register = (on) => {
 		void reader($)
 			.catch((err) => $.ui.log(`lecture du pont : ${message(err)}`, { to: "debug" }))
 			.then(lost);
+		try {
+			adapter_version ??= JSON.parse(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)).version;
+		} catch (err) {
+			$.ui.log(`version du plugin : ${message(err)}`, { to: "debug" });
+		}
 		await open($).catch((err) => $.ui.log(`ouverture : ${message(err)}`, { to: "debug" }));
 		// Proposé dans une session suivie seulement : ailleurs, il échouerait.
 		await $.tool

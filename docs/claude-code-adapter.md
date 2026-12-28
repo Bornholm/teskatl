@@ -15,7 +15,7 @@ claude plugin install teskatl@teskatl
 
 Then start `claude` as usual. Each session you open in a terminal shows up on the phone, with the conversation so far. To try the plugin in one session only, run `claude --plugin-dir /path/to/teskatl/adapters/claude-code`.
 
-Claude Code reads the plugin from that folder, so a package upgrade or a `git pull` updates it. Restart the open sessions to load the new version.
+Claude Code reads the plugin from that folder, so a package upgrade or a `git pull` updates it. An open session keeps the version it loaded: run `/reload-plugins` in it, at the terminal or from the phone. The conversation continues.
 
 To remove it, run `claude plugin uninstall teskatl@teskatl`, then `claude plugin marketplace remove teskatl`.
 

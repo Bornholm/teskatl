@@ -71,6 +71,18 @@ import { EXTRA_KEY, Translator, historyEvents, toContent, type PiEntry, type PiM
 
 const AGENT_NAME = "pi";
 
+/**
+ * Version de cette extension, lue à son chargement : une mise à jour remplace
+ * le fichier pendant que la session garde l'ancien code.
+ */
+const ADAPTER_VERSION = ((): string | undefined => {
+	try {
+		return JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
+	} catch {
+		return undefined;
+	}
+})();
+
 /** Outil de l'extension qui offre un fichier aux clients de la session. */
 const SEND_TOOL = "send_to_phone";
 
@@ -578,6 +590,7 @@ class Runtime {
 			type: "hello",
 			versions: PROTOCOL_VERSIONS,
 			agent: { name: AGENT_NAME, version: VERSION },
+			adapter_version: ADAPTER_VERSION,
 			capabilities,
 			cwd: this.ctx.cwd,
 			agent_session_id: sm.getSessionId(),

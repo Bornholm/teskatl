@@ -194,6 +194,8 @@ export interface Hello {
 	type: "hello";
 	versions: number[];
 	agent: Agent;
+	/** Version de cette extension, lue à son chargement. */
+	adapter_version?: string;
 	capabilities: string[];
 	cwd: string;
 	agent_session_id: string;

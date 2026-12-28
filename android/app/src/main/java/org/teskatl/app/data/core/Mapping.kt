@@ -145,6 +145,7 @@ fun WireSession.toSession(machine: String = machineId): Session = Session(
     firstSeq = firstSeq,
     lastSeq = lastSeq,
     extra = extraOf(extra),
+    outdated = outdated,
     questions = questions.filter { it.id.isNotBlank() && it.questions.isNotEmpty() }.map { it.toQuestionnaire() },
     tasks = tasks?.toTasks(),
     reasoning = reasoning?.takeIf { it.levels.isNotEmpty() }?.let { Reasoning(it.level, it.levels) },

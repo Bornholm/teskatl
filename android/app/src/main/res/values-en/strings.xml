@@ -452,6 +452,9 @@
     <string name="device_name_help">Offered to machines when pairing. A change takes effect the next time the app starts.</string>
     <string name="device_name_default">%1$s (phone model)</string>
     <string name="action_save">Save</string>
+    <string name="outdated_title">This session runs an older version of Teskatl</string>
+    <string name="outdated_command">Some features are missing. Send %1$s to update it: the conversation continues.</string>
+    <string name="outdated_restart">Some features are missing. Restart the agent to update it.</string>
     <string name="follow_stopped">Conversation frozen: live following stopped.</string>
     <string name="follow_retrying">Resumes automatically when possible.</string>
     <string name="follow_manual">No automatic resume.</string>

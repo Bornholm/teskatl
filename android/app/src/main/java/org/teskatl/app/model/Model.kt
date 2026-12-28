@@ -112,6 +112,8 @@ data class Session(
     val localPrompt: LocalPrompt? = null,
     // Réglage du raisonnement ; null si le modèle n'en a pas.
     val reasoning: Reasoning? = null,
+    // L'agent garde un adaptateur plus ancien que la machine.
+    val outdated: Boolean = false,
 ) {
     // L'agent attend quelqu'un : une question, ou un dialogue du terminal.
     // Une session indisponible n'attend personne : son agent n'écoute plus.

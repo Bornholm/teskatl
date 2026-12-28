@@ -41,8 +41,11 @@ let submit: (p: any) => Promise<any>;
 let commands: any[];
 let aborted: string[];
 let tools: any[];
+let manifest: string;
 
 const $ = {
+	plugin: { name: "teskatl", root: "/mod" },
+	fs: { read: async (p: string) => (assert.equal(p, "/mod/.claude-plugin/plugin.json"), manifest) },
 	env: { get: async (n: string) => env[n] },
 	session: { id: async () => session, model: async () => "modele", cwd: async () => "/travail", version: async () => ({ version: "2" }), messages: async () => [{ role: "user", text: "avant", uuid: "h1", toolUses: [] }] },
 	process: {
@@ -81,6 +84,7 @@ let instance = 0;
 beforeEach(async () => {
 	[hooks, children, session, status, runs, env, commands, aborted, tools] = [new Map(), [], "s1", [], [], { HOME: "/moi" }, [], [], []];
 	submit = async () => ({});
+	manifest = '{"version":"0.5.0"}';
 	// L'état du mod vit dans son module : un module neuf par essai.
 	const { register } = await import(`../hooks/register.ts?${++instance}`);
 	register((event: string, matcher: { tool: string } | Hook, hook?: Hook) => {
@@ -101,6 +105,25 @@ test("annonce puis historique", async () => {
 	bridge().say({ type: "bridge", state: "connected" });
 	await settle();
 	assert.deepEqual(status, ["service arrêté", undefined]);
+});
+
+test("la version annoncée est celle du chargement", async () => {
+	await start();
+	manifest = '{"version":"0.6.0"}';
+	session = "s2";
+	await fire("session.load", {}, async () => ({ id: "s2" }));
+	await settle();
+	assert.deepEqual(
+		sent("hello").map((m) => m.adapter_version),
+		["0.5.0", "0.5.0"],
+	);
+});
+
+test("version illisible", async () => {
+	manifest = "";
+	await start();
+	assert.equal(sent("hello").length, 1);
+	assert.equal(sent("hello")[0].adapter_version, undefined);
 });
 
 test("sessions non suivies", async () => {

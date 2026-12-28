@@ -567,7 +567,10 @@ type SessionInfo struct {
 	Questions []Questionnaire `json:"questions,omitempty"`
 	// Tasks est la liste de tâches de l'agent ; absente s'il n'en tient pas.
 	Tasks *TaskList `json:"tasks,omitempty"`
-	Extra Extra     `json:"extra,omitempty"`
+	// Outdated : l'adaptateur est plus ancien que le démon. L'agent doit le
+	// recharger pour que la session ait toutes ses fonctions.
+	Outdated bool  `json:"outdated,omitempty"`
+	Extra    Extra `json:"extra,omitempty"`
 }
 
 // HasCapability indique si la session déclare la capacité.

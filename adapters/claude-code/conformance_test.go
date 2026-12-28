@@ -89,7 +89,10 @@ func (m *machine) start(t testing.TB, socket string, args ...string) *terminal {
 	n := time.Now().UnixNano()
 	screen := filepath.Join(m.logs, fmt.Sprintf("%d.screen", n))
 	debug := filepath.Join(m.logs, fmt.Sprintf("%d.debug", n))
-	args = append([]string{m.claude, "--plugin-dir", m.plugin, "--permission-mode", "default", "--debug-file", debug}, args...)
+	if m.plugin != "" {
+		args = append([]string{"--plugin-dir", m.plugin}, args...)
+	}
+	args = append([]string{m.claude, "--permission-mode", "default", "--debug-file", debug}, args...)
 	cmd := exec.Command("script", "-q", "-f", "-c", "stty cols 120 rows 40; exec '"+strings.Join(args, "' '")+"'", screen)
 	cmd.Dir = m.work
 	cmd.Env = []string{

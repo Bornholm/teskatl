@@ -82,6 +82,8 @@ A conversation opens on its latest events. `TimelineSource` reads the end of the
 
 Consecutive successful tool calls fold into one line. A running, refused or failed call keeps its own line, with the reason of the failure.
 
+A banner under the header says when the agent still runs an older Teskatl adapter than its machine, and gives the command to send: `/reload-plugins` for Claude Code, `/reload` for Pi.
+
 ### Questions, tasks and terminal dialogs
 
 These screens depend on fields of the session (see [mobile-schema.md](mobile-schema.md)). A session without them looks the same as before.

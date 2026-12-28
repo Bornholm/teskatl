@@ -1,6 +1,6 @@
 {
   "name": "teskatl-pi",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "description": "Adaptateur Teskatl pour Pi : relie une session Pi au démon Teskatl",
   "private": true,
   "type": "module",
