@@ -325,9 +325,15 @@ test("modèle et raisonnement", async () => {
 
 	// Un refus de /effort n'est pas annoncé comme un changement.
 	const n = sent("event").length;
-	effort = () => "Not applied: CLAUDE_CODE_EFFORT_LEVEL=high overrides effort this session";
+	effort = () => "Couldn't set effort level: EACCES";
+	assert.deepEqual(await ask("set_reasoning", { level: "low" }), ["rejected", "agent_rejected"]);
+	assert.match(sent("command_ack").at(-1).message, /EACCES/);
+	// Fixé par l'environnement : refusé sans attendre la fin du tour.
+	const ran = commands.length;
+	env.CLAUDE_CODE_EFFORT_LEVEL = "high";
 	assert.deepEqual(await ask("set_reasoning", { level: "low" }), ["rejected", "agent_rejected"]);
 	assert.match(sent("command_ack").at(-1).message, /CLAUDE_CODE_EFFORT_LEVEL/);
+	assert.equal(commands.length, ran);
 	assert.equal(sent("event").length, n);
 
 	// Changés au terminal.
