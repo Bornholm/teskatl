@@ -227,6 +227,54 @@ test("approbation", async () => {
 	assert.ok(children.every((c) => c.closed));
 });
 
+test("questions", async () => {
+	await start();
+	const tool_input = { questions: [{ question: "Couleur ?", options: [{ label: "Rouge" }, { label: "Vert" }] }] };
+	const ask = async () => {
+		const answer = fire("classic.PermissionRequest", { tool_name: "AskUserQuestion", tool_input });
+		await settle();
+		return { answer, id: sent("event").at(-1).event.questionnaire.id };
+	};
+	const reply = async (id: string, more: object) => {
+		bridge().say({ type: "question_reply", command_id: "a", questionnaire_id: id, origin: { client: "Pixel" }, ...more });
+		await settle();
+		return sent("command_ack").at(-1);
+	};
+	const last = () => sent("event").at(-1).event.questionnaire.resolution;
+
+	let { answer, id } = await ask();
+	assert.equal((await reply(id, { answers: [{ question: 0, options: [1] }] })).status, "accepted");
+	assert.deepEqual((await answer).decision, { behavior: "allow", updatedInput: { ...tool_input, answers: { "Couleur ?": "Vert" } } });
+	assert.deepEqual([last().outcome, last().decided_by.client], ["answered", "Pixel"]);
+	assert.equal((await reply(id, { decline: true })).code, "question_closed");
+
+	({ answer, id } = await ask());
+	await reply(id, { decline: true, note: "plus tard" });
+	const { decision } = await answer;
+	assert.equal(decision.behavior, "deny");
+	assert.match(decision.message, /plus tard/);
+
+	// Répondu au terminal : le hook ne décide rien.
+	await fire("tool.check", { tool_use_id: "t1", tool: "AskUserQuestion", input: tool_input }, async () => ({ decision: "ask" }));
+	({ answer, id } = await ask());
+	await fire("tool.call", { tool: "AskUserQuestion", tool_use_id: "t1", ...tool_input }, async () => ({ result: { answers: { "Couleur ?": "Rouge" } } }));
+	assert.deepEqual(await answer, {});
+	await settle();
+	assert.deepEqual(last(), { outcome: "answered", answers: [{ question: 0, options: [0] }], decided_by: { kind: "local_ui" } });
+	assert.ok(!sent("event").some((m) => m.event.kind.startsWith("local_prompt")));
+
+	// Une forme inconnue se répond au terminal, qui est annoncé.
+	await fire("tool.call", { tool: "AskUserQuestion", tool_use_id: "t2" }, () => fire("classic.PermissionRequest", { tool_name: "AskUserQuestion", tool_input: {} }));
+	await settle();
+	assert.deepEqual(sent("event").slice(-2).map((m) => m.event.kind), ["local_prompt_opened", "local_prompt_closed"]);
+
+	({ answer } = await ask());
+	bridge().close();
+	assert.deepEqual(await answer, {});
+	await settle();
+	assert.ok(children.every((c) => c.closed));
+});
+
 test("changements de conversation", async () => {
 	await start();
 	const load = async (id: string, e: object) => {

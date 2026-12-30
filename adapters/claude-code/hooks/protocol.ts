@@ -26,6 +26,38 @@ export interface ToolCall {
 	truncated?: boolean;
 }
 
+/** Question de l'agent, avec ses choix. */
+export interface Question {
+	header?: string;
+	text: string;
+	multiple?: boolean;
+	options?: { label: string; description?: string; preview?: boolean }[];
+	free_text?: boolean;
+}
+
+/** Réponse à une question ; rangs à partir de 0. */
+export interface QuestionAnswer {
+	question: number;
+	options?: number[];
+	text?: string;
+	note?: string;
+}
+
+export interface QuestionResolution {
+	outcome: "answered" | "declined" | "closed";
+	answers?: QuestionAnswer[];
+	note?: string;
+	decided_by: Resolution["decided_by"];
+}
+
+export interface Questionnaire {
+	id: string;
+	turn_id?: string;
+	tool_call_id?: string;
+	questions: Question[];
+	resolution?: QuestionResolution;
+}
+
 export interface Event {
 	kind: string;
 	turn_id?: string;
@@ -39,6 +71,7 @@ export interface Event {
 	error?: string;
 	tool_call?: ToolCall;
 	local_prompt?: { kind: "confirm" | "select"; title?: string };
+	questionnaire?: Questionnaire;
 	model?: string;
 	title?: string;
 	key?: string;
@@ -115,6 +148,17 @@ export interface ApprovalReply {
 	origin?: { client?: string };
 }
 
+/** Réponse d'un client à un questionnaire. Le démon a vérifié qu'elle convient. */
+export interface QuestionReply {
+	type: "question_reply";
+	command_id: string;
+	questionnaire_id: string;
+	answers?: QuestionAnswer[];
+	note?: string;
+	decline?: boolean;
+	origin?: { client?: string };
+}
+
 export interface SetTitle {
 	type: "set_title";
 	command_id: string;
@@ -129,6 +173,6 @@ export interface BridgeStatus {
 	message?: string;
 }
 
-export type Incoming = Prompt | Cancel | ApprovalReply | SetTitle | FileOfferResult | BridgeStatus | { type: "welcome" } | { type: "error"; code: string; message: string };
+export type Incoming = Prompt | Cancel | ApprovalReply | QuestionReply | SetTitle | FileOfferResult | BridgeStatus | { type: "welcome" } | { type: "error"; code: string; message: string };
 
-export const CAPABILITIES = ["streaming", "steer", "follow_up", "cancel", "approvals", "history", "file_upload", "file_offer", "tool_details", "title", "local_ui", "session_links"];
+export const CAPABILITIES = ["streaming", "steer", "follow_up", "cancel", "approvals", "questions", "history", "file_upload", "file_offer", "tool_details", "title", "local_ui", "session_links"];

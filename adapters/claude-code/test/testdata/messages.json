@@ -192,8 +192,8 @@
 			"kind": "local_prompt_opened",
 			"turn_id": "t1",
 			"local_prompt": {
-				"kind": "select",
-				"title": "Laquelle ?"
+				"kind": "confirm",
+				"title": "Plan à valider"
 			}
 		}
 	},
@@ -202,6 +202,129 @@
 		"event": {
 			"kind": "local_prompt_closed",
 			"turn_id": "t1"
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "tool_call_started",
+			"turn_id": "t1",
+			"key": "tool:b",
+			"tool_call": {
+				"id": "b",
+				"name": "AskUserQuestion",
+				"status": "pending",
+				"arguments": {
+					"questions": [
+						{
+							"question": "Laquelle ?",
+							"header": "Choix",
+							"multiSelect": true,
+							"options": [
+								{
+									"label": "Un",
+									"description": "1"
+								},
+								{
+									"label": "Deux",
+									"preview": "<p>"
+								}
+							]
+						}
+					]
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "question_asked",
+			"turn_id": "t1",
+			"key": "i.q3",
+			"questionnaire": {
+				"id": "i.q3",
+				"turn_id": "t1",
+				"tool_call_id": "b",
+				"questions": [
+					{
+						"header": "Choix",
+						"text": "Laquelle ?",
+						"multiple": true,
+						"options": [
+							{
+								"label": "Un",
+								"description": "1"
+							},
+							{
+								"label": "Deux",
+								"preview": true
+							}
+						],
+						"free_text": true
+					}
+				]
+			}
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "question_closed",
+			"turn_id": "t1",
+			"key": "i.q3",
+			"questionnaire": {
+				"id": "i.q3",
+				"turn_id": "t1",
+				"tool_call_id": "b",
+				"questions": [
+					{
+						"header": "Choix",
+						"text": "Laquelle ?",
+						"multiple": true,
+						"options": [
+							{
+								"label": "Un",
+								"description": "1"
+							},
+							{
+								"label": "Deux",
+								"preview": true
+							}
+						],
+						"free_text": true
+					}
+				],
+				"resolution": {
+					"outcome": "answered",
+					"answers": [
+						{
+							"question": 0,
+							"options": [
+								1
+							],
+							"text": "et trois",
+							"note": "vite"
+						}
+					],
+					"decided_by": {
+						"kind": "local_ui"
+					}
+				}
+			}
+		}
+	},
+	{
+		"type": "event",
+		"event": {
+			"kind": "tool_call_ended",
+			"turn_id": "t1",
+			"key": "tool:b",
+			"tool_call": {
+				"id": "b",
+				"status": "completed",
+				"output": "réponse"
+			}
 		}
 	},
 	{
