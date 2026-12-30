@@ -301,12 +301,14 @@ test("questions : aller et retour", () => {
 
 test("modèle et raisonnement", () => {
 	const { f, out } = follow();
-	const updates = () => out.splice(0).flatMap((m) => (m.type === "event" && m.event.kind === "session_updated" ? [[m.event.model, m.event.reasoning?.level]] : []));
+	const updates = () => out.splice(0).flatMap((m) => (m.type === "event" && m.event.kind === "session_updated" ? [[m.event.model, m.event.reasoning?.level, m.event.origin?.kind]] : []));
 	f.step("t", "modele-a", "high");
 	f.step("t", "modele-a", "high");
-	assert.deepEqual(updates(), [["modele-a", "high"]]);
+	assert.deepEqual(updates(), [["modele-a", "high", undefined]], "découvert, pas changé");
+	f.step("t", "modele-a", "low");
+	assert.deepEqual(updates(), [["modele-a", "low", "local_ui"]]);
 	f.step("t", "modele-b", undefined);
-	assert.deepEqual(updates(), [["modele-b", ""]], "ce modèle n'a pas de niveau");
+	assert.deepEqual(updates(), [["modele-b", "", "local_ui"]], "ce modèle n'a pas de niveau");
 	f.step("t", "modele-b", 12);
 	assert.deepEqual(updates(), []);
 
