@@ -406,27 +406,35 @@ func TestModels(t *testing.T) {
 	asked("sonnet", "low")
 }
 
-// Un niveau fixé par l'environnement l'emporte : le client l'apprend.
+// Un niveau fixé par l'environnement l'emporte : le client l'apprend, même
+// pendant un tour.
 func TestFixedEffort(t *testing.T) {
 	m := newMachine(t)
 	m.env = []string{"CLAUDE_CODE_EFFORT_LEVEL=high"}
 	s := open(t, m)
-	s.send("bonjour", "")
+	refused := func(id string) {
+		t.Helper()
+		acks, err := s.client.SetReasoning(proto.SetReasoning{CommandID: id, SessionID: s.id, Level: "low"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ack := <-acks
+		for ack.Status == proto.AckReceived {
+			ack = <-acks
+		}
+		if ack.Status != proto.AckRejected || !strings.Contains(ack.Message, "CLAUDE_CODE_EFFORT_LEVEL") {
+			t.Errorf("accusé %+v", ack)
+		}
+		if i := s.info(s.id); i.Reasoning == nil || i.Reasoning.Level != "high" {
+			t.Errorf("niveau %+v", i.Reasoning)
+		}
+	}
+	s.send("OUTIL", "")
+	ap := s.until(proto.EventApprovalRequested)
+	refused("pendant")
+	s.accept(ap.Approval)
 	s.until(proto.EventTurnEnded)
-	acks, err := s.client.SetReasoning(proto.SetReasoning{CommandID: "niveau", SessionID: s.id, Level: "low"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ack := <-acks
-	for ack.Status == proto.AckReceived {
-		ack = <-acks
-	}
-	if ack.Status != proto.AckRejected || !strings.Contains(ack.Message, "CLAUDE_CODE_EFFORT_LEVEL") {
-		t.Errorf("accusé %+v", ack)
-	}
-	if i := s.info(s.id); i.Reasoning == nil || i.Reasoning.Level != "high" {
-		t.Errorf("niveau %+v", i.Reasoning)
-	}
+	refused("après")
 }
 
 // Une demande peut attendre plus longtemps que le budget d'un hook (40 s).

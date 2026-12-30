@@ -305,8 +305,11 @@ const setReasoning = async ($: any, m: SetReasoning): Promise<void> => {
 	if (!f) return reject(m.command_id, "session_unavailable", "session fermée");
 	const reasoning = reasoningOf(m.level);
 	if (!reasoning || !f.reasoning) return reject(m.command_id, "unknown_level", "le modèle courant n'accepte pas ce niveau de raisonnement");
-	// /effort ne rend rien et n'échoue pas quand CLAUDE_CODE_EFFORT_LEVEL
-	// l'emporte : son verdict est la ligne qu'elle ajoute ensuite à la
+	// Pendant un tour, le verdict de /effort viendrait après l'accusé.
+	const fixed = await $.env.get("CLAUDE_CODE_EFFORT_LEVEL");
+	if (fixed && fixed !== m.level) return reject(m.command_id, "agent_rejected", `CLAUDE_CODE_EFFORT_LEVEL=${fixed} fixe le niveau sur cette machine`);
+	// /effort ne rend rien et n'échoue pas quand elle n'a pas été appliquée :
+	// son verdict est la ligne qu'elle ajoute ensuite à la
 	// conversation (session.append). Pendant un tour, elle attend la fin.
 	let mine: typeof tuning;
 	const verdict = new Promise<string>((said) => (tuning = mine = { level: m.level, origin: asked(m), said }));
