@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { Follower, isDialog, type AppendedRow } from "../hooks/follower.ts";
+import { answersOf, inputOf, questionsOf } from "../hooks/questions.ts";
 import type { Outgoing, Resolution } from "../hooks/protocol.ts";
 import type { Block } from "../hooks/text.ts";
 
@@ -63,8 +64,15 @@ test("tour avec raisonnement, outil et approbation", () => {
 	f.ran("a");
 	f.returned("a");
 	result("a", "fichier");
-	f.dialogOpened("AskUserQuestion", { questions: [{ question: "Laquelle ?" }] });
+	f.dialogOpened("ExitPlanMode", {});
 	f.dialogClosed();
+	const input = { questions: [{ question: "Laquelle ?", header: "Choix", multiSelect: true, options: [{ label: "Un", description: "1" }, { label: "Deux", preview: "<p>" }] }] };
+	call("b", "AskUserQuestion", input);
+	f.checked("b", "AskUserQuestion", input, "ask");
+	f.ask("AskUserQuestion", input, questionsOf(input) ?? [], () => {});
+	f.answered("b", { answers: { "Laquelle ?": "Deux, et trois" }, annotations: { "Laquelle ?": { notes: "vite" } } });
+	f.returned("b");
+	result("b", "réponse");
 	f.turnEnd("t1", "answer");
 	const json = `${JSON.stringify(out, null, "\t")}\n`;
 	if (process.env.TESKATL_UPDATE_GOLDEN === "1") writeFileSync(GOLDEN, json);
@@ -86,6 +94,10 @@ test("tour avec raisonnement, outil et approbation", () => {
 		"tool_call_ended a completed",
 		"local_prompt_opened",
 		"local_prompt_closed",
+		"tool_call_started b pending",
+		"question_asked",
+		"question_closed",
+		"tool_call_ended b completed",
 		"turn_ended end_turn",
 	]);
 });
@@ -261,4 +273,48 @@ test("un tour déjà commencé est adopté", () => {
 test("les dialogues à choix ne sont pas des approbations", () => {
 	assert.ok(isDialog("AskUserQuestion") && isDialog("ExitPlanMode"));
 	assert.ok(!isDialog("Bash") && !isDialog("toString"));
+});
+
+const QUESTIONS = questionsOf({
+	questions: [
+		{ question: "Couleur ?", options: [{ label: "Rouge" }, { label: "Rouge, foncé" }] },
+		{ question: "Quoi ?", multiSelect: true, options: [{ label: "Tests" }, { label: "Docs, en ligne" }, { label: "Docs" }] },
+	],
+}) as NonNullable<ReturnType<typeof questionsOf>>;
+
+test("questions : aller et retour", () => {
+	for (const [answers, said] of [
+		[[{ question: 0, options: [1] }, { question: 1, options: [0, 1] }], ["Rouge, foncé", "Tests, Docs, en ligne"]],
+		[[{ question: 0, text: "Rouge, clair" }, { question: 1, options: [2], text: "et du café" }], ["Rouge, clair", "Docs, et du café"]],
+	] as const) {
+		const input = inputOf(QUESTIONS, { answers: answers as any });
+		assert.deepEqual(input, { answers: { "Couleur ?": said[0], "Quoi ?": said[1] } });
+		assert.deepEqual(answersOf(QUESTIONS, input), answers);
+	}
+	const noted = inputOf(QUESTIONS, { answers: [{ question: 1, options: [0], note: "vite" }], note: "merci" });
+	assert.deepEqual(noted.annotations, { "Quoi ?": { notes: "vite\nPour l'ensemble : merci" } });
+	assert.deepEqual(answersOf(QUESTIONS, { answers: { "Quoi ?": "Tests" } }), [{ question: 1, options: [0] }]);
+	for (const r of [undefined, "Error", { answers: {} }, { answers: { "Autre ?": "x" } }]) assert.equal(answersOf(QUESTIONS, r), undefined);
+	for (const i of [undefined, {}, { questions: [] }, { questions: [{ question: " " }] }, { questions: [{ question: "a", options: [{}] }] }]) assert.equal(questionsOf(i), undefined);
+});
+
+test("question sans réponse", () => {
+	for (const [end, want] of [
+		[(f: Follower) => f.returned("q"), "declined"],
+		[(f: Follower) => f.stop(), "closed"],
+		[(f: Follower) => f.turnEnd("t", "answer"), "closed"],
+	] as const) {
+		const { f, out, call } = follow();
+		f.turnStart("t");
+		const input = { questions: [{ question: "Laquelle ?", options: [] }] };
+		call("q", "AskUserQuestion", input);
+		f.checked("q", "AskUserQuestion", input, "ask");
+		const issues: string[] = [];
+		f.ask("AskUserQuestion", input, questionsOf(input) ?? [], (r) => issues.push(r.outcome));
+		end(f);
+		f.answered("q", { answers: { "Laquelle ?": "tard" } });
+		f.returned("q");
+		assert.deepEqual(issues, [want]);
+		assert.equal(out.filter((m) => m.type === "event" && m.event.kind === "question_closed").length, 1);
+	}
 });

@@ -149,6 +149,7 @@ func TestClaudeCodeConformance(t *testing.T) {
 		ApprovalPrompt: "OUTIL",
 		CancelPrompt:   "LONG",
 		OfferPrompt:    "ENVOI %s",
+		QuestionPrompt: "QUESTION",
 		Repeat:         5,
 	})
 }
@@ -158,6 +159,7 @@ func TestClaudeCodeConformance(t *testing.T) {
 //
 //	OUTIL     un appel à Bash, soumis à approbation, puis un texte
 //	QUESTION  un appel à AskUserQuestion, puis un texte
+//	CHOIX     le même, avec deux questions, dont une à choix multiple
 //	ENVOI f   un appel à send_to_phone pour le fichier f, puis un texte
 //	LONG      un texte qui dure
 //	PANNE     une erreur
@@ -167,7 +169,7 @@ type fakeAPI struct {
 	n    atomic.Int64
 }
 
-var keyword = regexp.MustCompile(`OUTIL|QUESTION|ENVOI|LONG|PANNE`)
+var keyword = regexp.MustCompile(`OUTIL|QUESTION|CHOIX|ENVOI|LONG|PANNE`)
 
 // midTurn reconnaît une consigne d'un mod lue pendant un tour.
 var midTurn = regexp.MustCompile(`sent a new message while you were working:\n(.*)\n`)
@@ -250,10 +252,15 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case word == "OUTIL":
 		words = []string{"Je lance."}
 		tool, input = "Bash", map[string]string{"command": "touch " + filepath.Join(f.work, fmt.Sprintf("temoin%d", n)), "description": "Crée un témoin"}
-	case word == "QUESTION":
+	case word == "QUESTION" || word == "CHOIX":
 		words = nil
-		tool, input = "AskUserQuestion", map[string]any{"questions": []any{map[string]any{"question": "Quelle couleur ?", "header": "Couleur", "multiSelect": false,
-			"options": []any{map[string]string{"label": "Rouge", "description": "r"}, map[string]string{"label": "Vert", "description": "v"}}}}}
+		questions := []any{map[string]any{"question": "Quelle couleur ?", "header": "Couleur", "multiSelect": false,
+			"options": []any{map[string]string{"label": "Rouge", "description": "r"}, map[string]string{"label": "Vert", "description": "v"}}}}
+		if word == "CHOIX" {
+			questions = append(questions, map[string]any{"question": "Quoi d'autre ?", "header": "Options", "multiSelect": true,
+				"options": []any{map[string]string{"label": "Tests", "description": "t"}, map[string]string{"label": "Docs, en ligne", "description": "d"}}})
+		}
+		tool, input = "AskUserQuestion", map[string]any{"questions": questions}
 	case word == "ENVOI":
 		words = nil
 		tool, input = "mcp__teskatl__send_to_phone", map[string]string{"path": strings.TrimSpace(strings.TrimPrefix(last, word)), "note": "Le fichier"}

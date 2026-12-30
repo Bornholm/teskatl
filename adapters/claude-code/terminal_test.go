@@ -105,6 +105,9 @@ func (s *session) summary() string {
 			out = append(out, "outil="+ev.ToolCall.Status)
 		case proto.EventApprovalResolved:
 			out = append(out, ev.Approval.Resolution.Outcome+"/"+ev.Approval.Resolution.DecidedBy.Kind)
+		case proto.EventQuestionClosed:
+			r := ev.Questionnaire.Resolution
+			out = append(out, fmt.Sprintf("question %s/%s%s", r.Outcome, r.DecidedBy.Kind, answers(r.Answers)))
 		case proto.EventLocalPromptOpened:
 			out = append(out, "dialogue="+ev.LocalPrompt.Kind+":"+ev.LocalPrompt.Title)
 		case proto.EventLocalPromptClosed:
@@ -114,6 +117,14 @@ func (s *session) summary() string {
 		}
 	}
 	return strings.Join(out, " | ")
+}
+
+func answers(list []proto.QuestionAnswer) string {
+	var b strings.Builder
+	for _, a := range list {
+		fmt.Fprintf(&b, " %d:%v%s", a.Question, a.Options, a.Text)
+	}
+	return b.String()
 }
 
 func (s *session) want(want string) {
@@ -239,14 +250,6 @@ func TestTerminal(t *testing.T) {
 	s.line("bonjour")
 	s.until(proto.EventTurnEnded)
 
-	// Un dialogue que Teskatl ne tranche pas.
-	s.send("QUESTION", "")
-	s.until(proto.EventLocalPromptOpened)
-	time.Sleep(dialogDelay)
-	s.keys("\r")
-	s.until(proto.EventTurnEnded)
-	s.want("user/client:text=QUESTION | dialogue=select:Quelle couleur ? | dialogue fermé | outil=completed | agent:text=Fini. | fin=end_turn")
-
 	// Un fichier de l'agent, une fois l'appel accepté au terminal.
 	if err := os.WriteFile(filepath.Join(m.work, "rapport.txt"), []byte("rapport"), 0o600); err != nil {
 		t.Fatal(err)
@@ -264,6 +267,70 @@ func TestTerminal(t *testing.T) {
 	s.send("PANNE", "")
 	if end := s.until(proto.EventTurnEnded); end.StopReason != proto.StopError || !strings.Contains(end.Error, "panne factice") {
 		t.Errorf("fin %+v", end)
+	}
+}
+
+// Les questions de l'agent, répondues au terminal ou depuis un client. La
+// session tourne aussi en mode auto, où les demandes d'approbation sont rares.
+func TestQuestions(t *testing.T) {
+	for _, mode := range []string{"default", "auto"} {
+		t.Run(mode, func(t *testing.T) {
+			s := open(t, newMachine(t), "--permission-mode", mode)
+			ask := func(text string) *proto.Questionnaire {
+				t.Helper()
+				s.send(text, "")
+				q := s.until(proto.EventQuestionAsked).Questionnaire
+				time.Sleep(dialogDelay)
+				return q
+			}
+			// ended attend la fin du tour et vérifie ce que l'agent a lu.
+			ended := func(want string, read ...string) {
+				t.Helper()
+				s.until(proto.EventTurnEnded)
+				s.want(want)
+				for _, ev := range s.seen {
+					if ev.Kind != proto.EventToolCallEnded {
+						continue
+					}
+					for _, r := range read {
+						if !strings.Contains(ev.ToolCall.Output, r) {
+							t.Errorf("l'agent a lu %q, sans %q", ev.ToolCall.Output, r)
+						}
+					}
+				}
+			}
+			reply := func(r proto.QuestionReply) {
+				t.Helper()
+				s.n++
+				r.CommandID, r.SessionID = fmt.Sprintf("q%d", s.n), s.id
+				acks, err := s.client.AnswerQuestions(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.accepted(acks)
+			}
+
+			// Au terminal : le second choix.
+			ask("QUESTION")
+			s.keys("\x1b[B")
+			time.Sleep(300 * time.Millisecond)
+			s.keys("\r")
+			ended("user/client:text=QUESTION | question answered/local_ui 0:[1] | outil=completed | agent:text=Fini. | fin=end_turn", `"Vert"`)
+
+			q := ask("CHOIX")
+			reply(proto.QuestionReply{QuestionnaireID: q.ID, Note: "sans hâte", Answers: []proto.QuestionAnswer{
+				{Question: 0, Text: "Plutôt bleu", Note: "nuit"}, {Question: 1, Options: []int{0, 1}, Text: "et du café"}}})
+			ended("user/client:text=CHOIX | question answered/client 0:[]Plutôt bleu 1:[0 1]et du café | outil=completed | agent:text=Fini. | fin=end_turn",
+				"Plutôt bleu", "nuit", "Tests, Docs, en ligne, et du café", "sans hâte")
+
+			q = ask("QUESTION")
+			reply(proto.QuestionReply{QuestionnaireID: q.ID, Decline: true})
+			ended("user/client:text=QUESTION | question declined/client | outil=refused | agent:text=Fini. | fin=end_turn", "ne veut pas répondre")
+
+			ask("QUESTION")
+			s.keys("\x1b")
+			ended("user/client:text=QUESTION | question declined/local_ui | outil=refused | fin=cancelled")
+		})
 	}
 }
 

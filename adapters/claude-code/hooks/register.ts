@@ -7,8 +7,9 @@
 // démarrage du démon (internal/bridge).
 //
 // Le mod n'autorise ni ne refuse rien de lui-même. Quand Claude Code demande
-// une approbation, le dialogue s'ouvre au terminal comme d'habitude et la
-// demande part aussi aux clients : la première réponse l'emporte.
+// une approbation, ou que l'agent pose une question, le dialogue s'ouvre au
+// terminal comme d'habitude et la demande part aussi aux clients : la première
+// réponse l'emporte.
 //
 // Variables d'environnement :
 //   TESKATL_DISABLE   désactiver le mod (1)
@@ -19,7 +20,7 @@
 //
 // Trois règles de Claude Code façonnent ce fichier :
 // - un hook a 40 s de temps propre ; seule l'attente dans un appel à $ ne
-//   compte pas. Une demande d'approbation attend donc sur la lecture d'un
+//   compte pas. Une demande ou une question attend donc sur la lecture d'un
 //   processus muet, que son issue ferme ;
 // - ce qu'un hook envoie est perdu si l'utilisateur l'interrompt. Les messages
 //   passent par une file, que vide une boucle lancée au démarrage ;
@@ -28,7 +29,8 @@
 import type { Register } from "claude-code";
 import { Follower, isDialog } from "./follower.ts";
 import { chunks, historyEvents, type Row } from "./history.ts";
-import { CAPABILITIES, type ApprovalReply, type Cancel, type Content, type FileOfferResult, type Hello, type Incoming, type Origin, type Outgoing, type Prompt, type Resolution, type SetTitle } from "./protocol.ts";
+import { CAPABILITIES, type ApprovalReply, type Cancel, type Content, type FileOfferResult, type Hello, type Incoming, type Origin, type Outgoing, type Prompt, type QuestionReply, type QuestionResolution, type Resolution, type SetTitle } from "./protocol.ts";
+import { ASK_TOOL, inputOf, questionsOf } from "./questions.ts";
 import { pieces, textOf } from "./text.ts";
 
 /** Octets écrits au pont d'un coup, au plus. */
@@ -62,7 +64,7 @@ const queue: string[] = [];
  * pendant que la session garde l'ancien code.
  */
 let adapter_version: string | undefined;
-/** Attentes d'approbation à libérer. */
+/** Attentes à libérer. */
 const holds: any[] = [];
 let wake = (): void => {};
 
@@ -88,7 +90,7 @@ const lost = (): void => {
 	bridge = undefined;
 	naming = undefined;
 	queue.length = 0;
-	follower?.cancelApprovals();
+	follower?.cancelWaits();
 	follower = undefined;
 	for (const [offer_id, done] of offers) done({ type: "file_offer_result", offer_id, status: "rejected", message: "Teskatl s'est arrêté" });
 	wake();
@@ -162,6 +164,9 @@ const receive = ($: any, m: Incoming): void => {
 			return;
 		case "approval_reply":
 			reply(m);
+			return;
+		case "question_reply":
+			answer(m);
 			return;
 		case "set_title":
 			void rename($, m).catch((err) => reject(m.command_id, "agent_rejected", message(err)));
@@ -275,6 +280,37 @@ const reply = (m: ApprovalReply): void => {
 	if (!done) reject(m.command_id, "approval_resolved", "demande déjà tranchée");
 };
 
+const answer = (m: QuestionReply): void => {
+	const done = follower?.closeQuestion(m.questionnaire_id, {
+		outcome: m.decline ? "declined" : "answered",
+		...(m.answers?.length ? { answers: m.answers } : {}),
+		...(m.note ? { note: m.note } : {}),
+		decided_by: { kind: "client", command_id: m.command_id, ...(m.origin?.client ? { client: m.origin.client } : {}) },
+	});
+	if (done) ack(m.command_id);
+	else reject(m.command_id, "question_closed", "question déjà close");
+};
+
+/** Soumet une attente aux clients et rend son issue ; undefined si le pont est parti entre-temps. */
+const hold = async <R>($: any, submit: (f: Follower, done: (r: R) => void) => void): Promise<R | undefined> => {
+	const { token } = await $.process.open({ argv: ["/bin/cat"] });
+	let issue: R | undefined;
+	const release = () => {
+		holds.push(token);
+		wake();
+	};
+	if (!follower) {
+		release();
+		return undefined;
+	}
+	submit(follower, (r) => {
+		issue = r;
+		release();
+	});
+	await $.process.read({ token }).catch(() => {});
+	return issue;
+};
+
 export const register: Register = (on) => {
 	on("session.start", async ($: any, e, next) => {
 		const r = await next(e);
@@ -331,7 +367,7 @@ export const register: Register = (on) => {
 		const before = hello?.agent_session_id;
 		if (!bridge || !before || r.id === undefined || r.id === before) return r;
 		const [reason, relation] = e.id !== undefined ? (["resume", "resumes"] as const) : e.messages?.length ? (["fork", "forks"] as const) : (["new", "follows"] as const);
-		follower?.cancelApprovals();
+		follower?.cancelWaits();
 		send({ type: "bye", reason });
 		naming = undefined;
 		await open($, { relation, agent_session_id: relation === "resumes" ? r.id : before }).catch((err) => $.ui.log(`ouverture : ${message(err)}`, { to: "debug" }));
@@ -420,12 +456,14 @@ export const register: Register = (on) => {
 
 	on("tool.call", async (_$, e: any, next) => {
 		const f = follower;
-		const dialog = isDialog(e.tool);
-		if (dialog) f?.dialogOpened(e.tool, e);
+		// Une question part aux clients quand son dialogue s'ouvre, plus bas.
+		if (isDialog(e.tool) && e.tool !== ASK_TOOL) f?.dialogOpened(e.tool, e);
 		try {
-			return await next(e);
+			const r: any = await next(e);
+			if (e.tool === ASK_TOOL) f?.answered(e.tool_use_id, r.result);
+			return r;
 		} finally {
-			if (dialog) f?.dialogClosed();
+			if (isDialog(e.tool)) f?.dialogClosed();
 			f?.returned(e.tool_use_id);
 		}
 	});
@@ -454,20 +492,21 @@ export const register: Register = (on) => {
 	on("classic.PermissionRequest", async ($: any, e, next) => {
 		// Les hooks de la personne décident d'abord.
 		const r = await next(e);
-		if (r.decision || !follower || isDialog(e.tool_name)) return r;
-		const { token } = await $.process.open({ argv: ["/bin/cat"] });
-		let resolution: Resolution | undefined;
-		const id = follower?.request(e.tool_name, e.tool_input, (res) => {
-			resolution = res;
-			holds.push(token);
-			wake();
-		});
-		if (id === undefined) {
-			holds.push(token);
-			return r;
+		if (r.decision || !follower) return r;
+		if (e.tool_name === ASK_TOOL) {
+			const questions = questionsOf(e.tool_input);
+			if (!questions) {
+				follower.dialogOpened(e.tool_name, e.tool_input);
+				return r;
+			}
+			const issue = await hold<QuestionResolution>($, (f, done) => f.ask(e.tool_name, e.tool_input, questions, done));
+			if (issue?.decided_by.kind !== "client") return r;
+			if (issue.outcome === "answered") return { ...r, decision: { behavior: "allow", updatedInput: { ...(e.tool_input as object), ...inputOf(questions, issue) } } };
+			return { ...r, decision: { behavior: "deny", message: `La personne ne veut pas répondre à ces questions.${issue.note ? ` Sa note : ${issue.note}` : ""}` } };
 		}
-		await $.process.read({ token }).catch(() => {});
-		switch ((resolution as Resolution | undefined)?.outcome) {
+		if (isDialog(e.tool_name)) return r;
+		const issue = await hold<Resolution>($, (f, done) => f.request(e.tool_name, e.tool_input, done));
+		switch (issue?.outcome) {
 			case "accepted":
 				return { ...r, decision: { behavior: "allow" } };
 			case "denied":

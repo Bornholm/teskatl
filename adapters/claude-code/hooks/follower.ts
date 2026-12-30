@@ -6,7 +6,8 @@
 // résultat. Leurs demandes d'approbation, elles, sont relayées : le terminal
 // les pose à la personne comme les autres.
 
-import type { Content, Event, Origin, Outgoing, Resolution } from "./protocol.ts";
+import type { Content, Event, Origin, Outgoing, Question, Questionnaire, QuestionResolution, Resolution } from "./protocol.ts";
+import { answersOf } from "./questions.ts";
 import { args, output, text, textOf, typed, type Block } from "./text.ts";
 
 /** Ligne ajoutée à la conversation (session.append). */
@@ -17,7 +18,7 @@ export interface AppendedRow {
 	message: { type: string; isMeta?: boolean; content: Block[] };
 }
 
-/** Outils dont le dialogue attend autre chose qu'un oui ou un non. */
+/** Outils dont le dialogue attend autre chose qu'un oui ou un non, quand Teskatl ne sait pas y répondre. */
 const DIALOGS: Record<string, (input: any) => NonNullable<Event["local_prompt"]>> = {
 	AskUserQuestion: (i) => ({ kind: "select", title: i?.questions?.[0]?.question }),
 	ExitPlanMode: () => ({ kind: "confirm", title: "Plan à valider" }),
@@ -42,6 +43,12 @@ export interface Pending {
 	done: (r: Resolution) => void;
 }
 
+interface Asked {
+	q: Questionnaire;
+	call: string;
+	done: (r: QuestionResolution) => void;
+}
+
 export class Follower {
 	/** Le tour en cours. */
 	turn: string | undefined;
@@ -63,6 +70,9 @@ export class Follower {
 	/** Appels que Claude Code va soumettre à la personne. */
 	private asked: { id: string; name: string; input: string }[] = [];
 	private pending = new Map<string, Pending>();
+	private questions = new Map<string, Asked>();
+	/** Un dialogue du terminal est annoncé. */
+	private dialog = false;
 
 	/** prefix distingue les identifiants de deux instances pour une même conversation. */
 	constructor(prefix: string, out: (m: Outgoing) => void, model?: string) {
@@ -144,13 +154,13 @@ export class Follower {
 	/** La personne, ou un client, interrompt le tour. */
 	stop(): void {
 		this.stopped = true;
-		this.cancelApprovals();
+		this.cancelWaits();
 	}
 
 	turnEnd(turnId: string, reason: "answer" | "aborted" | "refusal" | "error"): void {
 		if (this.turn !== turnId) return;
 		this.stepEnd();
-		this.cancelApprovals();
+		this.cancelWaits();
 		for (const [id, c] of this.calls) {
 			if (!c.ended) this.emit({ kind: "tool_call_ended", turn_id: this.turn, key: `tool:${id}`, tool_call: { id, status: c.ran ? "failed" : "refused" } });
 		}
@@ -294,27 +304,36 @@ export class Follower {
 		if (!id) return;
 		this.asked = this.asked.filter((a) => a.id !== id);
 		this.settleCall(id, { outcome: "denied", decided_by: { kind: "local_ui" } });
+		this.closeQuestions(id, { outcome: "declined", decided_by: { kind: "local_ui" } });
 	}
 
 	dialogOpened(tool: string, input: unknown): void {
 		const prompt = DIALOGS[tool]?.(input);
 		if (!prompt) return;
+		this.dialog = true;
 		const { title, ...rest } = prompt;
 		this.emit({ kind: "local_prompt_opened", turn_id: this.turn, local_prompt: { ...rest, ...(title ? { title } : {}) } });
 	}
 
 	dialogClosed(): void {
+		if (!this.dialog) return;
+		this.dialog = false;
 		this.emit({ kind: "local_prompt_closed", turn_id: this.turn });
 	}
 
 	// --- Approbations ---
 
-	/** Soumet une demande aux clients ; done reçoit l'issue, une seule fois. */
-	request(name: string, input: unknown, done: (r: Resolution) => void): string {
+	/** L'appel que Claude Code soumet à la personne. */
+	private callOf(name: string, input: unknown): string {
 		const json = JSON.stringify(input);
 		const found = this.asked.find((a) => a.name === name && a.input === json) ?? this.asked.find((a) => a.name === name);
 		this.asked = this.asked.filter((a) => a !== found);
-		const call = found?.id ?? this.id("c");
+		return found?.id ?? this.id("c");
+	}
+
+	/** Soumet une demande aux clients ; done reçoit l'issue, une seule fois. */
+	request(name: string, input: unknown, done: (r: Resolution) => void): string {
+		const call = this.callOf(name, input);
 		const id = this.id("ap");
 		this.pending.set(id, { id, call, done });
 		this.out({ type: "approval_request", approval: { id, turn_id: this.turn, source: "agent", tool_call: { id: call, name, ...args(input) } } });
@@ -337,7 +356,45 @@ export class Follower {
 		for (const p of [...this.pending.values()]) if (p.call === call) this.settle(p.id, resolution);
 	}
 
-	cancelApprovals(): void {
+	// --- Questions ---
+
+	/** Pose les questions d'un appel aux clients ; done reçoit l'issue, une seule fois. */
+	ask(name: string, input: unknown, questions: Question[], done: (r: QuestionResolution) => void): void {
+		const call = this.callOf(name, input);
+		const q: Questionnaire = { id: this.id("q"), turn_id: this.turn, tool_call_id: call, questions };
+		this.questions.set(q.id, { q, call, done });
+		this.emit({ kind: "question_asked", turn_id: this.turn, key: q.id, questionnaire: q });
+	}
+
+	/** Clôt un questionnaire ; faux s'il l'était déjà. */
+	closeQuestion(id: string, resolution: QuestionResolution): boolean {
+		const a = this.questions.get(id);
+		if (!a) return false;
+		this.questions.delete(id);
+		const c = this.calls.get(a.call);
+		if (c && resolution.outcome !== "answered") c.refused = true;
+		this.emit({ kind: "question_closed", turn_id: a.q.turn_id, key: id, questionnaire: { ...a.q, resolution } });
+		a.done(resolution);
+		return true;
+	}
+
+	private closeQuestions(call: string, resolution: QuestionResolution): void {
+		for (const { q, call: c } of [...this.questions.values()]) if (c === call) this.closeQuestion(q.id, resolution);
+	}
+
+	/** L'outil a rendu les réponses données au terminal. */
+	answered(call: string | undefined, result: unknown): void {
+		for (const a of [...this.questions.values()]) {
+			if (a.call !== call) continue;
+			const answers = answersOf(a.q.questions, result);
+			// Sans réponse, returned dira que la personne n'a pas répondu.
+			if (answers) this.closeQuestion(a.q.id, { outcome: "answered", answers, decided_by: { kind: "local_ui" } });
+		}
+	}
+
+	/** Retire ce qui attend la personne : demandes et questions. */
+	cancelWaits(): void {
+		for (const id of [...this.questions.keys()]) this.closeQuestion(id, { outcome: "closed", decided_by: { kind: "cancellation" } });
 		for (const id of [...this.pending.keys()]) this.settle(id, { outcome: "cancelled", decided_by: { kind: "cancellation" } });
 	}
 }

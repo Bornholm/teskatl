@@ -35,7 +35,13 @@ A request that waits has no time limit. If the connection drops, it stays open i
 
 Requests are rare in auto mode, because Claude Code decides most of them itself. Your own `PermissionRequest` hooks run first, and what they decide never reaches the phone.
 
-Claude Code also asks for things that are not a yes or no, such as a question with options or a plan to approve. The phone says that the session waits for an answer in the terminal, with the question, and you have to answer there.
+A plan to approve is not a yes or no. The phone says that the session waits for an answer in the terminal, and you have to answer there.
+
+## Questions
+
+When Claude asks questions with its `AskUserQuestion` tool, the dialog opens in the terminal and the questions also reach the phone. The first answer wins, and the other side closes. From the phone you can pick one or several options, write your own answer, add a note, or decline. If you decline, Claude is told so and carries on. Pressing Escape in the terminal interrupts the turn instead.
+
+There is no time limit. In `dontAsk` mode, Claude Code refuses the tool itself, so no question is asked anywhere.
 
 ## Instructions
 
@@ -63,7 +69,8 @@ The phone shows the name you gave with `/rename`, and the folder's name otherwis
 ## Not supported yet
 
 - Images pasted in the terminal. They show as `[image]`.
-- Answering questions from the phone, the task list, and changing the model. The phone does show the current model.
+- Approving a plan from the phone.
+- The task list, and changing the model. The phone does show the current model.
 - What happens inside a subagent. You see the call that starts it and its result. Its approval requests do reach the phone.
 - Dates in the history sent when a conversation is resumed. Claude Code does not give them to plugins. That history starts at the last compaction, and leaves out the instructions given during a turn.
 
