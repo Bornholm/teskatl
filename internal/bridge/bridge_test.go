@@ -216,8 +216,6 @@ func TestRelay(t *testing.T) {
 	waitState(t, env, id, proto.StateUnavailable)
 }
 
-// Le démon s'arrête au milieu d'un tour : rien ne se perd ni ne se répète, et
-// l'annonce redit l'état courant.
 // La liste des modèles, demandée par un client, passe par le pont.
 func TestModels(t *testing.T) {
 	env := conformance.NewEnv(t)
@@ -238,6 +236,8 @@ func TestModels(t *testing.T) {
 	a.quit()
 }
 
+// Le démon s'arrête au milieu d'un tour : rien ne se perd ni ne se répète, et
+// l'annonce redit l'état courant.
 func TestDaemonRestart(t *testing.T) {
 	env := conformance.NewEnv(t)
 	a := launch(t, Options{Socket: env.Socket})
