@@ -43,6 +43,8 @@ let aborted: string[];
 let tools: any[];
 let manifest: string;
 let model: string;
+/** Ce que répond /effort. */
+let effort: (level: string) => string;
 
 const $ = {
 	plugin: { name: "teskatl", root: "/mod" },
@@ -67,7 +69,13 @@ const $ = {
 	clock: { sleep: (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms).unref()) },
 	ui: { status: (s?: string) => status.push(s), log: () => {} },
 	prompt: { submit: (p: any) => submit(p) },
-	command: { list: async () => [{ name: "cost" }], run: async (c: any) => (commands.push(c), { text: "3 centimes" }) },
+	command: { list: async () => [{ name: "cost" }], run: async (c: any) => {
+			commands.push(c);
+			if (c.command !== "effort") return { text: "3 centimes" };
+			// Le verdict suit la fin de la commande.
+			setImmediate(() => void output(effort(c.args)));
+			return {};
+		} },
 	config: {
 		list: async () => [{ key: "model", options: ["default", "sonnet", "fable"] }],
 		set: async ({ key, value }: any) => {
@@ -91,11 +99,15 @@ const start = async () => {
 };
 
 let instance = 0;
+/** Une commande du terminal écrit sa sortie. */
+const output = (text: string) => fire("session.append", { door: "command", uuid: "u", message: { type: "user", content: [{ type: "text", text: `<local-command-stdout>${text}</local-command-stdout>` }] } });
+
 beforeEach(async () => {
 	[hooks, children, session, status, runs, env, commands, aborted, tools] = [new Map(), [], "s1", [], [], { HOME: "/moi" }, [], [], []];
 	submit = async () => ({});
 	manifest = '{"version":"0.5.0"}';
 	model = "modele";
+	effort = (level) => `Set effort level to ${level} (saved as your default for new sessions)`;
 	// L'état du mod vit dans son module : un module neuf par essai.
 	const { register } = await import(`../hooks/register.ts?${++instance}`);
 	register((event: string, matcher: { tool: string } | Hook, hook?: Hook) => {
@@ -311,11 +323,17 @@ test("modèle et raisonnement", async () => {
 	assert.deepEqual(commands.at(-1), { command: "effort", args: "high" });
 	assert.deepEqual([last().reasoning.level, last().origin.client], ["high", "Pixel"]);
 
+	// Un refus de /effort n'est pas annoncé comme un changement.
+	const n = sent("event").length;
+	effort = () => "Not applied: CLAUDE_CODE_EFFORT_LEVEL=high overrides effort this session";
+	assert.deepEqual(await ask("set_reasoning", { level: "low" }), ["rejected", "agent_rejected"]);
+	assert.match(sent("command_ack").at(-1).message, /CLAUDE_CODE_EFFORT_LEVEL/);
+	assert.equal(sent("event").length, n);
+
 	// Changés au terminal.
-	const row = (text: string) => fire("session.append", { door: "command", uuid: "u", message: { type: "user", content: [{ type: "text", text: `<local-command-stdout>${text}</local-command-stdout>` }] } });
-	await row("Set effort level to low (saved as your default for new sessions): Quick");
+	await output("Set effort level to low (saved as your default for new sessions): Quick");
 	model = "claude-haiku";
-	await row("Set model to `Haiku` and saved as your default for new sessions");
+	await output("Set model to `Haiku` and saved as your default for new sessions");
 	await settle();
 	assert.deepEqual([last().model, last().reasoning.level, last().origin.kind], ["claude-haiku", "low", "local_ui"]);
 
