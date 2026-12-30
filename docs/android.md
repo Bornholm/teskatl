@@ -103,6 +103,16 @@ The screen shows the reasoning levels, the current model, the last five models p
 
 If the agent keeps the choice for its next sessions (`model_default`), the screen says so. The app sends a change once. After an unknown result it reads the current model again from the machine and sends nothing. If an image is attached and the new model does not read images, a line above the attachments says so.
 
+## Updates
+
+The app asks GitHub for the latest release when it opens, at most once a day. When there is a newer one, the machine list and the settings offer to install it. "Later" hides the offer from the machine list until the next release. The settings (About) can also check at once, or turn the daily check off.
+
+The app downloads the APK only when you ask, into `cache/updates/`. It compares the size and the SHA-256 digest with the ones GitHub publishes, and checks that the file is Teskatl in a newer version. Android then checks the signature and asks you to confirm. The first time, it also asks you to allow Teskatl to install apps. Machines, history and settings are kept, and the background service starts again after the update.
+
+These requests are the only ones the app makes besides your machines and relays. They send nothing about you, but GitHub sees the phone's IP address, as with any download.
+
+Local builds have no updates: without `-PversionCode`, the code is 1, and Android would refuse a release signed with another key. Pre-releases are never offered. This only covers the app: the daemon and the agent extensions are updated on the machine.
+
 ## Background and notifications
 
 The Go core belongs to the app process (`TeskatlApplication`). The UI and the service share the single instance. The foreground service `LinkService` only keeps the process and its network alive with the screen off, with an ongoing notification that shows the link state and a "Stop" action.
@@ -146,7 +156,7 @@ When a machine is reachable, its settings offer "Request revocation". The machin
 ## App data
 
 - `files/core/`: core state (phone identity, machines, history, send queue, transfers).
-- `files/app-data.json`: settings, drafts of instructions and answers, the models picked last, per-machine muted notifications (DataStore), and the IDs of the last 200 approval decisions taken on this phone, so they read "this phone" in the log. An older decision reads like one from another device with the same name.
+- `files/app-data.json`: settings, drafts of instructions and answers, the models picked last, the latest known release, per-machine muted notifications (DataStore), and the IDs of the last 200 approval decisions taken on this phone, so they read "this phone" in the log. An older decision reads like one from another device with the same name.
 - `files/outgoing/`: private copies of attachments and shared content. A copy is deleted once the machine has verified the upload, when the attachment is removed or dropped, on purge, and when the machine is forgotten. A failed upload keeps its copy so it can be retried.
 - `files/received/<machine>/`: files received from agents. A file deleted from the phone stays in the conversation and can be downloaded again while the machine keeps it.
 - `files/core-options.json` (optional, for testing): core options (the `options` object of [mobile-schema.md](mobile-schema.md#options-input-of-open)), on top of the settings.

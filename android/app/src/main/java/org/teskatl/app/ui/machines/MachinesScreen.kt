@@ -67,6 +67,9 @@ import org.teskatl.app.ui.TopBar
 import org.teskatl.app.ui.dayTime
 import org.teskatl.app.ui.relativeTime
 import org.teskatl.app.ui.theme.Teskatl
+import org.teskatl.app.ui.updates.UpdateStrip
+import org.teskatl.app.ui.updates.rememberUpdate
+import org.teskatl.app.updates.Release
 
 data class MachinesUiState(
     val machines: List<Machine> = emptyList(),
@@ -92,6 +95,7 @@ class MachinesViewModel(private val repo: TeskatlRepository) : ViewModel() {
 fun MachinesRoute(repo: TeskatlRepository, nav: Navigator) {
     val vm = viewModel { MachinesViewModel(repo) }
     val state by vm.state.collectAsStateWithLifecycle()
+    val update = rememberUpdate()
     if (!state.loaded) return
     MachinesScreen(
         state,
@@ -103,6 +107,8 @@ fun MachinesRoute(repo: TeskatlRepository, nav: Navigator) {
         onRetry = vm::reconnect,
         onRepair = { nav.push(Screen.Pairing()) },
         onRetryCore = vm::retryCore,
+        update = update?.state?.takeIf { !it.postponed }?.available,
+        onUpdate = { update?.open() },
     )
 }
 
@@ -115,11 +121,15 @@ fun MachinesScreen(
     onRetry: (String) -> Unit,
     onRepair: () -> Unit,
     onRetryCore: () -> Unit = {},
+    // Nouvelle version de l'application à proposer.
+    update: Release? = null,
+    onUpdate: () -> Unit = {},
 ) {
     val core = state.core as? CoreHealth.Unavailable
     if (state.machines.isEmpty()) {
         Column(Modifier.fillMaxSize()) {
             if (core != null) CoreStrip(core, onRetryCore)
+            if (update != null) UpdateStrip(update, onUpdate)
             Box(Modifier.weight(1f)) { NoMachineScreen(onAdd, onSettings) }
         }
         return
@@ -131,6 +141,7 @@ fun MachinesScreen(
             }
             if (core != null) CoreStrip(core, onRetryCore)
             if (state.network == NetworkState.OFFLINE) OfflineStrip()
+            if (update != null) UpdateStrip(update, onUpdate)
             LazyColumn(
                 Modifier.fillMaxSize(),
                 // Le dernier élément défile au-dessus du bouton flottant : hauteur du

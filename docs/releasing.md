@@ -74,6 +74,8 @@ versionCode = MAJOR × 1000000 + MINOR × 10000 + PATCH × 100 + R
 
 R is N for `-rc.N` and 99 for the final release, so each pre-release sorts before its final release, which sorts before the next version. `v1.2.3-rc.1` gives 1020301, `v1.2.3` gives 1020399 and `v1.2.4` gives 1020499.
 
+The app finds its updates from these rules (`updates/Release.kt`): the tag, `versionCode` computed the same way, and an APK named `teskatl_<version>_android.apk`. Changing one of them stops installed apps from seeing new releases.
+
 ## Signing secrets
 
 The APK is only published when signed by the registered release key. Set these in the GitHub repository (Settings, Secrets and variables, Actions):

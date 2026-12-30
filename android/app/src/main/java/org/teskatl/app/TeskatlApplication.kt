@@ -32,6 +32,7 @@ import org.teskatl.app.background.Background
 import org.teskatl.app.background.LinkService
 import org.teskatl.app.notifications.AndroidNotifications
 import org.teskatl.app.notifications.Notifier
+import org.teskatl.app.updates.Updates
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.shareIn
@@ -57,6 +58,11 @@ open class TeskatlApplication : Application() {
     var background: Background? = null
         private set
 
+    // Nouvelles versions, sur une version publiée seulement : une
+    // construction locale garde le versionCode 1.
+    var updates: Updates? = null
+        private set
+
     // Premier plan de l'application, partagé par le cœur et le service.
     private val foreground: Flow<Boolean> by lazy { foregroundState().shareIn(scope, SharingStarted.Eagerly, replay = 1) }
 
@@ -77,6 +83,10 @@ open class TeskatlApplication : Application() {
                 LinkService.clearStopped(this@TeskatlApplication)
                 LinkService.refresh(this@TeskatlApplication)
             }
+        }
+        val code = BuildConfig.VERSION_CODE
+        store?.takeIf { code > 1 }?.let { s ->
+            updates = Updates(s, scope, foreground, File(cacheDir, "updates"), code, installable = { Updates.isNewerApk(this, it, code) }).also { it.start() }
         }
     }
 

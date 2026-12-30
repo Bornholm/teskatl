@@ -835,4 +835,37 @@ class ScreenshotTest {
             filesSupported = false, onCancel = {}, onContinue = {},
         )
     }
+
+    // --- Mises à jour -------------------------------------------------------
+
+    private val release = org.teskatl.app.updates.Release("0.7.0", 63_400_000, "0".repeat(64))
+
+    @Test
+    fun machinesUpdate() = capture(rule, "machines_update") {
+        org.teskatl.app.ui.machines.MachinesScreen(
+            org.teskatl.app.ui.machines.MachinesUiState(Shots.world.machines, loaded = true), {}, {}, {}, {}, {}, update = release,
+        )
+    }
+
+    private fun updateShot(name: String, download: org.teskatl.app.updates.Download) = capture(rule, name) {
+        org.teskatl.app.ui.updates.UpdateDialog(release, download, {}, {}, {}, {})
+    }
+
+    @Test
+    fun updateDialog() = updateShot("update_dialog", org.teskatl.app.updates.Download.None)
+
+    @Test
+    fun updateDownloading() = updateShot("update_downloading", org.teskatl.app.updates.Download.Running(0.42f))
+
+    @Test
+    fun updateFailed() = updateShot("update_failed", org.teskatl.app.updates.Download.Failed(invalid = false))
+
+    @Test
+    @Config(qualifiers = "fr-w390dp-h1900dp-xxhdpi")
+    fun settingsUpdate() = capture(rule, "settings_update") {
+        SettingsScreen(
+            settingsState(), DeviceIdentity("tk-7f3a91d2c21e", "0.6.0"), {}, {}, {}, {}, {}, {}, defaultName = "Google Pixel 8",
+            update = org.teskatl.app.ui.updates.UpdateUi(org.teskatl.app.updates.UpdateState(check = org.teskatl.app.updates.Check.UP_TO_DATE)),
+        )
+    }
 }

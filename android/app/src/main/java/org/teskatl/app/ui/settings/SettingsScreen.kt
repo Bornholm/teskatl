@@ -78,6 +78,10 @@ import org.teskatl.app.ui.fileSize
 import org.teskatl.app.ui.machines.connectionLook
 import org.teskatl.app.ui.storageSize
 import org.teskatl.app.ui.theme.Teskatl
+import org.teskatl.app.ui.updates.UpdateUi
+import org.teskatl.app.ui.updates.checkText
+import org.teskatl.app.ui.updates.rememberUpdate
+import org.teskatl.app.updates.SOURCE_URL
 
 data class SettingsUiState(
     val settings: Settings = Settings(),
@@ -117,7 +121,6 @@ data class BackgroundInfo(
 val AUTO_DOWNLOAD_LIMITS = listOf(0L, 1_000_000L, 10_000_000L, 25_000_000L, 100_000_000L)
 
 private const val LICENSE = "AGPL-3.0-or-later"
-private const val SOURCE_URL = "https://github.com/Bornholm/teskatl"
 
 @Composable
 fun SettingsRoute(repo: TeskatlRepository, nav: Navigator) {
@@ -125,6 +128,7 @@ fun SettingsRoute(repo: TeskatlRepository, nav: Navigator) {
     val state by vm.state.collectAsStateWithLifecycle()
     if (!state.loaded) return
     val background = backgroundInfo()
+    val update = rememberUpdate()
     SettingsScreen(
         state, vm.identity,
         onBack = { nav.pop() },
@@ -135,6 +139,7 @@ fun SettingsRoute(repo: TeskatlRepository, nav: Navigator) {
         onRelays = { nav.push(Screen.Relays) },
         features = repo.features,
         background = background,
+        update = update,
     )
 }
 
@@ -153,6 +158,8 @@ fun SettingsScreen(
     background: BackgroundInfo? = null,
     // Nom proposé quand aucun n'est choisi : le modèle du téléphone.
     defaultName: String = defaultDeviceName(),
+    // null : construction locale, qui n'a pas de mises à jour.
+    update: UpdateUi? = null,
 ) {
     val c = Teskatl.colors
     val s = state.settings
@@ -261,6 +268,15 @@ fun SettingsScreen(
             }
             SettingRow(TkIcons.Help, stringResource(R.string.version)) {
                 Text(identity.appVersion, style = Teskatl.type.body, color = c.onSurfaceVariant)
+            }
+            if (update != null) {
+                val release = update.state.available
+                if (release != null) SettingRow(TkIcons.Download, stringResource(R.string.update_available, release.version), stringResource(R.string.update_row_help), onClick = update.open)
+                else SettingRow(TkIcons.Retry, stringResource(R.string.update_check), checkText(update.state.check), onClick = update.check)
+                SettingRow(
+                    null, stringResource(R.string.update_auto), stringResource(R.string.update_auto_help),
+                    toggle = s.checkUpdates to { v -> onUpdate { it.copy(checkUpdates = v) } },
+                )
             }
             SettingRow(TkIcons.File, stringResource(R.string.license), stringResource(R.string.license_help)) {
                 Text(LICENSE, style = Teskatl.type.body, color = c.onSurfaceVariant)

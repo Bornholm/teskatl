@@ -689,4 +689,20 @@
     <string name="relays_unchecked">Not checked yet. The app will do it as soon as it is ready.</string>
     <string name="relays_ignored">The phone does not use this address. Remove it or replace it.</string>
     <string name="relays_not_saved">The change was not saved. Check the phone\'s free space, then try again.</string>
+    <string name="update_available">Teskatl %1$s is available</string>
+    <string name="update_row_help">Tap to install it.</string>
+    <string name="update_install">Install</string>
+    <string name="update_later">Later</string>
+    <string name="update_notes">See what\'s new</string>
+    <string name="update_about">The app downloads %1$s, then Android asks you to confirm. Your machines, conversations and settings stay in place.</string>
+    <string name="update_downloading">Downloading: %1$d%%</string>
+    <string name="update_ready">The new version is downloaded. If Android asks, allow Teskatl to install apps, then confirm.</string>
+    <string name="update_failed">The download did not finish. Check the connection, then try again.</string>
+    <string name="update_invalid">The file received is not the one that was published. It was deleted.</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking</string>
+    <string name="update_none">You have the latest version.</string>
+    <string name="update_check_failed">GitHub did not answer.</string>
+    <string name="update_auto">Check automatically</string>
+    <string name="update_auto_help">At most once a day, when the app opens, by asking GitHub.</string>
 </resources>
