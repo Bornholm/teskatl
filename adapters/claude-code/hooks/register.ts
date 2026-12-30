@@ -29,7 +29,8 @@
 import type { Register } from "claude-code";
 import { Follower, isDialog } from "./follower.ts";
 import { chunks, historyEvents, type Row } from "./history.ts";
-import { CAPABILITIES, type ApprovalReply, type Cancel, type Content, type FileOfferResult, type Hello, type Incoming, type Origin, type Outgoing, type Prompt, type QuestionReply, type QuestionResolution, type Resolution, type SetTitle } from "./protocol.ts";
+import { aliases, listModels, reasoningOf, type ConfigRow } from "./models.ts";
+import { CAPABILITIES, type ApprovalReply, type Cancel, type Content, type FileOfferResult, type Hello, type Incoming, type ListModels, type Origin, type Outgoing, type Prompt, type QuestionReply, type QuestionResolution, type Resolution, type SetModel, type SetReasoning, type SetTitle } from "./protocol.ts";
 import { ASK_TOOL, inputOf, questionsOf } from "./questions.ts";
 import { pieces, textOf } from "./text.ts";
 
@@ -53,6 +54,8 @@ let hello: Hello | undefined;
 let title: string | undefined;
 /** Renommage demandé par un client, le temps qu'il s'applique. */
 let naming: { title: string; origin: Origin } | undefined;
+/** Niveau de raisonnement demandé par un client, le temps qu'il s'applique. */
+let tuning: { level: string; origin: Origin } | undefined;
 
 /** Offres de fichiers sans résultat encore. */
 const offers = new Map<string, (r: FileOfferResult) => void>();
@@ -89,6 +92,7 @@ const named = (name: unknown): void => {
 const lost = (): void => {
 	bridge = undefined;
 	naming = undefined;
+	tuning = undefined;
 	queue.length = 0;
 	follower?.cancelWaits();
 	follower = undefined;
@@ -102,8 +106,10 @@ const open = async ($: any, link?: Hello["link"]): Promise<void> => {
 	const model = await $.session.model();
 	const cwd = await $.session.cwd();
 	const { version } = await $.session.version();
-	follower = new Follower(`${instance}.${++conversations}`, send, model);
-	hello = { type: "hello", agent: { name: "claude-code", version }, adapter_version, capabilities: CAPABILITIES, cwd, agent_session_id, model, title };
+	// Le niveau reste celui du terminal d'une conversation à l'autre.
+	const reasoning = follower?.reasoning;
+	follower = new Follower(`${instance}.${++conversations}`, send, model, reasoning);
+	hello = { type: "hello", agent: { name: "claude-code", version }, adapter_version, capabilities: CAPABILITIES, cwd, agent_session_id, model, ...(reasoning ? { reasoning } : {}), title };
 	send(link ? { ...hello, link } : hello);
 	const rows = await $.session.messages({ last: 4096 });
 	if (Array.isArray(rows)) for (const events of chunks(historyEvents(rows as Row[]))) send({ type: "history", events });
@@ -168,6 +174,15 @@ const receive = ($: any, m: Incoming): void => {
 		case "question_reply":
 			answer(m);
 			return;
+		case "list_models":
+			void models($, m).catch((err) => $.ui.log(`modèles : ${message(err)}`, { to: "debug" }));
+			return;
+		case "set_model":
+			void setModel($, m).catch((err) => reject(m.command_id, "agent_rejected", message(err)));
+			return;
+		case "set_reasoning":
+			void setReasoning($, m).catch((err) => reject(m.command_id, "agent_rejected", message(err)));
+			return;
 		case "set_title":
 			void rename($, m).catch((err) => reject(m.command_id, "agent_rejected", message(err)));
 			return;
@@ -193,6 +208,7 @@ const prompt = async ($: any, m: Prompt): Promise<void> => {
 	});
 	const f = follower;
 	if (!f) return reject(m.command_id, "session_unavailable", "session fermée");
+	if (m.content.some((c) => c.type === "image")) return reject(m.command_id, "bad_request", "une image s'envoie en pièce jointe");
 	f.expect(text, { kind: "client", command_id: m.command_id, client: m.origin?.client }, shown);
 	const command = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
 	if (command) {
@@ -255,6 +271,56 @@ const rename = async ($: any, m: SetTitle): Promise<void> => {
 	renamed.catch((err: unknown) => $.ui.log(`/rename : ${message(err)}`, { to: "debug" }));
 	await (f.turn !== undefined ? Promise.race([renamed, $.clock.sleep(QUEUED_AFTER)]) : renamed);
 	ack(m.command_id);
+};
+
+const models = async ($: any, m: ListModels): Promise<void> => {
+	if (!follower) return;
+	const rows: ConfigRow[] = await $.config.list();
+	const list = listModels(rows, await $.session.model(), follower.reasoning !== undefined);
+	send({ type: "models", id: m.id, models: list, total: list.length });
+};
+
+const asked = (m: SetModel | SetReasoning): Origin => ({ kind: "client", command_id: m.command_id, client: m.origin?.client });
+
+// Claude Code retient aussi ce choix pour les sessions suivantes : c'est ce que
+// dit la capacité model_default.
+const setModel = async ($: any, m: SetModel): Promise<void> => {
+	const f = follower;
+	if (!f) return reject(m.command_id, "session_unavailable", "session fermée");
+	if (m.model !== (await $.session.model())) {
+		const rows: ConfigRow[] = await $.config.list();
+		if (!aliases(rows).includes(m.model)) return reject(m.command_id, "unknown_model", "Claude Code ne propose pas ce modèle");
+		// Une commande /model ouvrirait une confirmation au terminal.
+		const { deny } = await $.config.set({ key: "model", value: m.model });
+		if (deny) return reject(m.command_id, "agent_rejected", deny);
+	}
+	f.configured(await $.session.model(), f.reasoning, asked(m));
+	ack(m.command_id);
+};
+
+const setReasoning = async ($: any, m: SetReasoning): Promise<void> => {
+	const f = follower;
+	if (!f) return reject(m.command_id, "session_unavailable", "session fermée");
+	const reasoning = reasoningOf(m.level);
+	if (!reasoning || !f.reasoning) return reject(m.command_id, "unknown_level", "le modèle courant n'accepte pas ce niveau de raisonnement");
+	// Pendant un tour, Claude Code garde la commande jusqu'à la fin.
+	const mine = { level: m.level, origin: asked(m) };
+	tuning = mine;
+	const done = $.command.run({ command: "effort", args: m.level }).then(() => {
+		if (follower === f && tuning === mine) tuned(m.level);
+	});
+	const over = () => void (tuning === mine && (tuning = undefined));
+	done.then(over, over);
+	done.catch((err: unknown) => $.ui.log(`/effort : ${message(err)}`, { to: "debug" }));
+	await (f.turn !== undefined ? Promise.race([done, $.clock.sleep(QUEUED_AFTER)]) : done);
+	ack(m.command_id);
+};
+
+/** /effort a fixé un niveau, d'où qu'il vienne. */
+const tuned = (level: unknown): void => {
+	const reasoning = reasoningOf(level);
+	if (!follower || !reasoning || follower.reasoning?.level === level) return;
+	follower.configured(follower.model, reasoning, tuning && tuning.level === level ? tuning.origin : { kind: "local_ui" });
 };
 
 /** Offre un fichier aux clients de la session. */
@@ -370,6 +436,7 @@ export const register: Register = (on) => {
 		follower?.cancelWaits();
 		send({ type: "bye", reason });
 		naming = undefined;
+		tuning = undefined;
 		await open($, { relation, agent_session_id: relation === "resumes" ? r.id : before }).catch((err) => $.ui.log(`ouverture : ${message(err)}`, { to: "debug" }));
 		return r;
 	});
@@ -391,12 +458,22 @@ export const register: Register = (on) => {
 		return next(e);
 	});
 
-	on("session.append", async (_$, e, next) => {
+	on("session.append", async ($: any, e, next) => {
 		if (e.agentId === undefined) {
 			follower?.row(e as any);
 			// /rename, tapé au terminal ou envoyé par un client ; sans argument,
 			// Claude Code choisit le nom.
-			if (e.door === "command") named(/^\s*<local-command-stdout>Session renamed to: (.+?)\s*<\/local-command-stdout>\s*$/.exec(textOf((e as any).message?.content))?.[1]);
+			if (e.door === "command") {
+				const said = textOf((e as any).message?.content);
+				named(/^\s*<local-command-stdout>Session renamed to: (.+?)\s*<\/local-command-stdout>\s*$/.exec(said)?.[1]);
+				// /effort et /model : sans ces lignes, le changement ne se verrait
+				// qu'à la requête suivante.
+				tuned(/^\s*<local-command-stdout>Set effort level to (\w+)/.exec(said)?.[1]);
+				if (follower && /^\s*<local-command-stdout>Set model to /.test(said)) {
+					const model = await $.session.model();
+					if (follower && follower.model !== model) follower.configured(model, follower.reasoning, { kind: "local_ui" });
+				}
+			}
 		}
 		return next(e);
 	});
@@ -428,7 +505,7 @@ export const register: Register = (on) => {
 	on("turn.step", async function* (_$, e, next) {
 		if (e.agentId !== undefined || !follower) return yield* next(e);
 		const f = follower;
-		f.step(e.turnId, e.model);
+		f.step(e.turnId, e.model, e.effort);
 		try {
 			const stream = next(e);
 			for (;;) {

@@ -60,8 +60,15 @@ func (s *scenario) changeModel(t *testing.T) {
 		if ack := s.setModel(t, m.ID); ack.Status != proto.AckAccepted {
 			t.Fatalf("%s : %+v", m.ID, ack)
 		}
-		info := s.modelChanged(t, "changement de modèle", func(ev proto.Event) bool { return ev.Model == m.ID })
-		if info.Model != m.ID || info.HasCapability(proto.CapImages) != m.Images || (info.Reasoning != nil) != m.Reasoning {
+		info := s.modelChanged(t, "changement de modèle", func(ev proto.Event) bool { return ev.Model != "" })
+		if info.Model != m.ID {
+			// Un alias : la liste donne le modèle qu'il désigne.
+			after, err := s.client.Models(context.Background(), proto.ListModels{SessionID: s.info.ID})
+			if err != nil || !slices.ContainsFunc(after.Models, func(c proto.ModelInfo) bool { return c.Current && c.ID == info.Model }) {
+				t.Errorf("%s a donné %s, absent de la liste : %+v %v", m.ID, info.Model, after, err)
+			}
+		}
+		if info.HasCapability(proto.CapImages) != m.Images || (info.Reasoning != nil) != m.Reasoning {
 			t.Errorf("session après %+v : modèle %s, raisonnement %+v, capacités %v", m, info.Model, info.Reasoning, info.Capabilities)
 		}
 	}

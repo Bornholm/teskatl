@@ -66,6 +66,10 @@ enum class Capability(val wire: String) {
     QUESTIONS("questions"),
     MODELS("models"),
     REASONING("reasoning"),
+
+    // Un changement de modèle ou de niveau devient aussi le réglage par défaut
+    // des prochaines sessions de l'agent.
+    MODEL_DEFAULT("model_default"),
     TITLE("title");
 
     companion object {

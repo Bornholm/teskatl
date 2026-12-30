@@ -334,6 +334,78 @@ func TestQuestions(t *testing.T) {
 	}
 }
 
+// Le modèle et le niveau de raisonnement, changés depuis un client puis au
+// terminal.
+func TestModels(t *testing.T) {
+	m := newMachine(t)
+	s := open(t, m)
+	updated := func(match func(proto.Event) bool) proto.Event {
+		t.Helper()
+		for {
+			if ev := s.until(proto.EventSessionUpdated); match(ev) {
+				return ev
+			}
+		}
+	}
+	// asked fait un tour et vérifie ce que Claude Code demande au modèle.
+	asked := func(model, level string) {
+		t.Helper()
+		s.send("bonjour", "")
+		s.until(proto.EventTurnEnded)
+		if got, _ := m.fake.asked.Load().(string); !strings.HasPrefix(got, "claude-"+model) || !strings.HasSuffix(got, " "+level) {
+			t.Errorf("requête %q, attendu %s %s", got, model, level)
+		}
+		if i := s.info(s.id); !strings.HasPrefix(i.Model, "claude-"+model) || i.Reasoning == nil || i.Reasoning.Level != level {
+			t.Errorf("session %s %+v, attendu %s %s", i.Model, i.Reasoning, model, level)
+		}
+	}
+	set := func(model string) {
+		t.Helper()
+		s.n++
+		acks, err := s.client.SetModel(proto.SetModel{CommandID: fmt.Sprintf("m%d", s.n), SessionID: s.id, Model: model})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.accepted(acks)
+	}
+	asked("opus", "medium")
+	set("sonnet")
+	if ev := updated(func(ev proto.Event) bool { return ev.Model != "" }); ev.Origin.Kind != proto.OriginClient {
+		t.Errorf("origine %+v", ev.Origin)
+	}
+	asked("sonnet", "medium")
+
+	// Pendant un tour : le modèle sert dès la requête suivante, le niveau
+	// attend la fin.
+	s.send("OUTIL", "")
+	ap := s.until(proto.EventApprovalRequested)
+	set("haiku")
+	acks, err := s.client.SetReasoning(proto.SetReasoning{CommandID: "niveau", SessionID: s.id, Level: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.accepted(acks)
+	s.accept(ap.Approval)
+	s.until(proto.EventTurnEnded)
+	if got, _ := m.fake.asked.Load().(string); !strings.HasPrefix(got, "claude-haiku") {
+		t.Errorf("fin du tour avec %q", got)
+	}
+	if ev := updated(func(ev proto.Event) bool { return ev.Reasoning != nil && ev.Reasoning.Level == "high" }); ev.Origin.Kind != proto.OriginClient {
+		t.Errorf("origine %+v", ev.Origin)
+	}
+	asked("haiku", "high")
+
+	s.line("/effort low")
+	if ev := updated(func(ev proto.Event) bool { return ev.Reasoning != nil && ev.Reasoning.Level == "low" }); ev.Origin.Kind != proto.OriginLocalUI {
+		t.Errorf("origine %+v", ev.Origin)
+	}
+	s.line("/model sonnet")
+	time.Sleep(dialogDelay)
+	s.keys("\r")
+	updated(func(ev proto.Event) bool { return strings.HasPrefix(ev.Model, "claude-sonnet") })
+	asked("sonnet", "low")
+}
+
 // Une demande peut attendre plus longtemps que le budget d'un hook (40 s).
 func TestLateApproval(t *testing.T) {
 	s := open(t, newMachine(t))

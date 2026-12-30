@@ -650,6 +650,9 @@
     <string name="models_changing">Changement en cours</string>
     <string name="models_changed">Modèle changé pour cette session. Le reasoning a pu revenir à son niveau par défaut.</string>
     <string name="models_level_changed">Reasoning changé pour cette session.</string>
+    <string name="models_default">Votre choix servira aussi aux prochaines sessions de l\'agent sur cette machine.</string>
+    <string name="models_changed_default">Modèle changé, aussi pour les prochaines sessions de l\'agent. Le reasoning a pu revenir à son niveau par défaut.</string>
+    <string name="models_level_changed_default">Reasoning changé, aussi pour les prochaines sessions de l\'agent.</string>
     <string name="models_refused">Changement refusé</string>
     <string name="models_unsure">Issue inconnue</string>
     <string name="models_unsure_help">Modèle en vigueur d\'après la machine : %1$s. Rien n\'a été renvoyé.</string>

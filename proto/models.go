@@ -5,8 +5,8 @@ import "strings"
 // ModelInfo décrit un modèle que l'agent peut utiliser dans une session. Il ne
 // porte ni clé, ni en-tête, ni adresse de fournisseur.
 type ModelInfo struct {
-	// ID est opaque et propre à l'agent : la valeur que prend
-	// SessionInfo.Model, et celle à rendre dans set_model.
+	// ID est opaque et propre à l'agent : la valeur à rendre dans set_model.
+	// SessionInfo.Model la prend, ou celle du modèle désigné si ID est un alias.
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
 	// Provider nomme le fournisseur.
@@ -78,8 +78,9 @@ type Models struct {
 	Offset int `json:"offset,omitempty"`
 }
 
-// SetModel change le modèle d'une session, pour elle seule. Un client la vise
-// sur une session ; le démon la transmet à l'adaptateur sans SessionID.
+// SetModel change le modèle d'une session, pour elle seule sauf capacité
+// "model_default". Un client la vise sur une session ; le démon la transmet à
+// l'adaptateur sans SessionID.
 // Pendant un tour, la réponse en cours finit avec l'ancien modèle et le
 // nouveau sert dès la requête suivante. L'adaptateur publie session_updated,
 // avec son origine, puis accuse : unknown_model, ou model_unavailable si

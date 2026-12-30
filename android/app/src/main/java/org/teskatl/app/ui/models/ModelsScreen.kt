@@ -157,6 +157,7 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions) {
 @Composable
 private fun Status(state: ModelsUiState) {
     val c = Teskatl.colors
+    val lasting = state.session?.can(Capability.MODEL_DEFAULT) == true
     val editable = state.canModel || state.canReason || state.change is Change.InFlight
     when (val ch = state.change) {
         is Change.Refused -> Notice(TkIcons.Warning, c.error, stringResource(R.string.models_refused), failureText(ch.reason))
@@ -168,10 +169,20 @@ private fun Status(state: ModelsUiState) {
                 false -> stringResource(R.string.models_unsure_offline)
             },
         )
-        is Change.Applied -> Notice(TkIcons.Check, c.primary, stringResource(if (ch.level) R.string.models_level_changed else R.string.models_changed), if (state.turnActive) stringResource(R.string.models_turn) else null)
+        is Change.Applied -> Notice(
+            TkIcons.Check, c.primary,
+            stringResource(
+                when {
+                    ch.level -> if (lasting) R.string.models_level_changed_default else R.string.models_level_changed
+                    else -> if (lasting) R.string.models_changed_default else R.string.models_changed
+                },
+            ),
+            if (state.turnActive) stringResource(R.string.models_turn) else null,
+        )
         else -> when {
             !editable -> Notice(TkIcons.Lock, c.onSurfaceVariant, stringResource(R.string.models_readonly), null)
-            state.turnActive -> Notice(TkIcons.Clock, c.onSurfaceVariant, stringResource(R.string.models_turn), null)
+            state.turnActive -> Notice(TkIcons.Clock, c.onSurfaceVariant, stringResource(R.string.models_turn), if (lasting) stringResource(R.string.models_default) else null)
+            lasting -> Notice(TkIcons.Warning, c.attention, stringResource(R.string.models_default), null)
         }
     }
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { Follower, isDialog, type AppendedRow } from "../hooks/follower.ts";
+import { listModels } from "../hooks/models.ts";
 import { answersOf, inputOf, questionsOf } from "../hooks/questions.ts";
 import type { Outgoing, Resolution } from "../hooks/protocol.ts";
 import type { Block } from "../hooks/text.ts";
@@ -48,7 +49,7 @@ test("tour avec raisonnement, outil et approbation", () => {
 	say("liste", "prompt", "plugin");
 	assert.equal(out.length, 0, "le message attend son tour");
 	f.turnStart("t1");
-	f.step("t1", "modele-b");
+	f.step("t1", "modele-b", "medium");
 	f.chunk("thought", "Je ");
 	f.chunk("thought", "regarde.");
 	f.chunk("text", "Voici");
@@ -296,6 +297,23 @@ test("questions : aller et retour", () => {
 	assert.deepEqual(answersOf(QUESTIONS, { answers: { "Quoi ?": "Tests" } }), [{ question: 1, options: [0] }]);
 	for (const r of [undefined, "Error", { answers: {} }, { answers: { "Autre ?": "x" } }]) assert.equal(answersOf(QUESTIONS, r), undefined);
 	for (const i of [undefined, {}, { questions: [] }, { questions: [{ question: " " }] }, { questions: [{ question: "a", options: [{}] }] }]) assert.equal(questionsOf(i), undefined);
+});
+
+test("modèle et raisonnement", () => {
+	const { f, out } = follow();
+	const updates = () => out.splice(0).flatMap((m) => (m.type === "event" && m.event.kind === "session_updated" ? [[m.event.model, m.event.reasoning?.level]] : []));
+	f.step("t", "modele-a", "high");
+	f.step("t", "modele-a", "high");
+	assert.deepEqual(updates(), [["modele-a", "high"]]);
+	f.step("t", "modele-b", undefined);
+	assert.deepEqual(updates(), [["modele-b", ""]], "ce modèle n'a pas de niveau");
+	f.step("t", "modele-b", 12);
+	assert.deepEqual(updates(), []);
+
+	const rows = [{ key: "theme" }, { key: "model", options: ["default", "sonnet"] }];
+	assert.deepEqual(listModels(rows, "modele-a", true).map((m) => [m.id, m.current, m.reasoning]), [["modele-a", true, true], ["default", undefined, true], ["sonnet", undefined, true]]);
+	assert.deepEqual(listModels([{ key: "model", options: ["sonnet"], isLocked: true }], "a", false), [{ id: "a", images: true, current: true }]);
+	assert.equal(listModels([], "a", false).length, 1);
 });
 
 test("question sans réponse", () => {
