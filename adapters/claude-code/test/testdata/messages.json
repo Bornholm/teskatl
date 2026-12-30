@@ -54,6 +54,16 @@
 		"event": {
 			"kind": "session_updated",
 			"model": "modele-b",
+			"reasoning": {
+				"level": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			},
 			"origin": {
 				"kind": "local_ui"
 			}

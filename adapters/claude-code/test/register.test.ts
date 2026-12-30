@@ -42,12 +42,13 @@ let commands: any[];
 let aborted: string[];
 let tools: any[];
 let manifest: string;
+let model: string;
 
 const $ = {
 	plugin: { name: "teskatl", root: "/mod" },
 	fs: { read: async (p: string) => (assert.equal(p, "/mod/.claude-plugin/plugin.json"), manifest) },
 	env: { get: async (n: string) => env[n] },
-	session: { id: async () => session, model: async () => "modele", cwd: async () => "/travail", version: async () => ({ version: "2" }), messages: async () => [{ role: "user", text: "avant", uuid: "h1", toolUses: [] }] },
+	session: { id: async () => session, model: async () => model, cwd: async () => "/travail", version: async () => ({ version: "2" }), messages: async () => [{ role: "user", text: "avant", uuid: "h1", toolUses: [] }] },
 	process: {
 		open: async ({ argv }: any) => {
 			if (argv[0] === "absent") throw new Error("ENOENT");
@@ -67,6 +68,15 @@ const $ = {
 	ui: { status: (s?: string) => status.push(s), log: () => {} },
 	prompt: { submit: (p: any) => submit(p) },
 	command: { list: async () => [{ name: "cost" }], run: async (c: any) => (commands.push(c), { text: "3 centimes" }) },
+	config: {
+		list: async () => [{ key: "model", options: ["default", "sonnet", "fable"] }],
+		set: async ({ key, value }: any) => {
+			assert.equal(key, "model");
+			if (value === "fable") return { deny: "non disponible" };
+			model = `claude-${value}`;
+			return { value };
+		},
+	},
 	tool: { register: async (t: any) => void tools.push(t) },
 	turn: { abort: async ({ turnId }: any) => void aborted.push(turnId) },
 };
@@ -85,6 +95,7 @@ beforeEach(async () => {
 	[hooks, children, session, status, runs, env, commands, aborted, tools] = [new Map(), [], "s1", [], [], { HOME: "/moi" }, [], [], []];
 	submit = async () => ({});
 	manifest = '{"version":"0.5.0"}';
+	model = "modele";
 	// L'état du mod vit dans son module : un module neuf par essai.
 	const { register } = await import(`../hooks/register.ts?${++instance}`);
 	register((event: string, matcher: { tool: string } | Hook, hook?: Hook) => {
@@ -273,6 +284,44 @@ test("questions", async () => {
 	assert.deepEqual(await answer, {});
 	await settle();
 	assert.ok(children.every((c) => c.closed));
+});
+
+test("modèle et raisonnement", async () => {
+	await start();
+	const last = () => sent("event").at(-1).event;
+	const ask = async (type: string, more: object) => {
+		bridge().say({ type, command_id: "a", origin: { client: "Pixel" }, ...more });
+		await settle();
+		const { status, code } = sent("command_ack").at(-1);
+		return [status, code];
+	};
+	bridge().say({ type: "list_models", id: "m" });
+	await settle();
+	assert.deepEqual([sent("models")[0].id, sent("models")[0].models.map((m: any) => m.id)], ["m", ["modele", "default", "sonnet", "fable"]]);
+
+	assert.deepEqual(await ask("set_model", { model: "sonnet" }), ["accepted", undefined]);
+	assert.deepEqual([last().model, last().origin.client], ["claude-sonnet", "Pixel"]);
+	assert.deepEqual(await ask("set_model", { model: "gpt" }), ["rejected", "unknown_model"]);
+	assert.deepEqual(await ask("set_model", { model: "fable" }), ["rejected", "agent_rejected"]);
+	assert.deepEqual(await ask("set_reasoning", { level: "low" }), ["rejected", "unknown_level"], "niveau pas encore connu");
+
+	const step = (effort: string) => (hooks.get("turn.step") as Hook)($, { turnId: "t", model, effort }, async function* () {}).next();
+	await step("medium");
+	assert.deepEqual(await ask("set_reasoning", { level: "high" }), ["accepted", undefined]);
+	assert.deepEqual(commands.at(-1), { command: "effort", args: "high" });
+	assert.deepEqual([last().reasoning.level, last().origin.client], ["high", "Pixel"]);
+
+	// Changés au terminal.
+	const row = (text: string) => fire("session.append", { door: "command", uuid: "u", message: { type: "user", content: [{ type: "text", text: `<local-command-stdout>${text}</local-command-stdout>` }] } });
+	await row("Set effort level to low (saved as your default for new sessions): Quick");
+	model = "claude-haiku";
+	await row("Set model to `Haiku` and saved as your default for new sessions");
+	await settle();
+	assert.deepEqual([last().model, last().reasoning.level, last().origin.kind], ["claude-haiku", "low", "local_ui"]);
+
+	bridge().say({ type: "prompt", command_id: "i", content: [{ type: "image", data: "x", mime_type: "image/png" }] });
+	await settle();
+	assert.equal(sent("command_ack").at(-1).code, "bad_request");
 });
 
 test("changements de conversation", async () => {

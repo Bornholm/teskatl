@@ -101,7 +101,7 @@ The current model and its reasoning level sit next to the destination, above the
 
 The screen shows the reasoning levels, the current model, the last five models picked on this phone for this agent, the ones picked in the agent's own settings, then the rest by provider. The machine runs the search and sends 100 models at a time. A daemon that does not know the request never answers, so the screen says after 5 seconds that the machine is slow, and after 30 that the list did not arrive.
 
-The app sends a change once. After an unknown result it reads the current model again from the machine and sends nothing. If an image is attached and the new model does not read images, a line above the attachments says so.
+If the agent keeps the choice for its next sessions (`model_default`), the screen says so. The app sends a change once. After an unknown result it reads the current model again from the machine and sends nothing. If an image is attached and the new model does not read images, a line above the attachments says so.
 
 ## Background and notifications
 

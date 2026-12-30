@@ -52,6 +52,9 @@ type link struct {
 	// reçu du démon.
 	sent uint64
 	acks []*proto.CommandAck
+	// models répond à la dernière demande de modèles ; une demande coupée est
+	// perdue, le client la refait.
+	models *proto.Models
 	// placed : fichiers déposés pour des instructions pas encore accusées.
 	placed map[string][]placed
 	// offers : fichiers offerts aux clients, sans résultat encore.
@@ -123,6 +126,10 @@ func (l *link) push(m proto.Message) {
 			l.acks = l.acks[1:]
 		}
 		l.acks = append(l.acks, m)
+	case *proto.Models:
+		// La liste suit un changement de modèle déjà publié.
+		l.flushDelta()
+		l.models = m
 	case *proto.FileOffer:
 		// L'offre suit les événements qui l'ont précédée.
 		l.flushDelta()
@@ -426,7 +433,7 @@ func (l *link) read(r *proto.Reader) error {
 }
 
 // write écrit ce qui attend, dans l'ordre : les messages numérotés, puis les
-// accusés, puis l'adieu.
+// accusés, la liste des modèles et les offres, puis l'adieu.
 func (l *link) write(nc net.Conn, readErr <-chan error) error {
 	for {
 		line, bye := l.next()
@@ -476,6 +483,10 @@ func (l *link) next() (line []byte, last bool) {
 		a := l.acks[0]
 		l.acks = l.acks[1:]
 		return encode(a), false
+	}
+	if m := l.models; m != nil {
+		l.models = nil
+		return encode(m), false
 	}
 	for _, o := range l.offers {
 		if !o.sent {

@@ -52,6 +52,14 @@ There is no time limit. In `dontAsk` mode, Claude Code refuses the tool itself, 
 
 `/clear`, `/resume` and `/branch` open another session on the phone, linked to the previous one.
 
+## Model and reasoning level
+
+You can change the model and the reasoning level from the phone. The models are the ones the `/config` menu offers, by alias: `sonnet`, `opus`, `haiku`, `default` and so on. The phone then shows the model that the alias stands for. If your organization sets the model, the list has only the current one.
+
+**Claude Code also keeps your choice as the default for new sessions**, as it does for `/model` and `/effort`. A plugin has no way to change it for one session only, so the app says so on the model screen.
+
+The reasoning level shows after the first request of a session, because Claude Code does not give it before. During a turn, a new model serves from the next request, and a new level waits for the end of the turn.
+
 ## Files and images
 
 You can attach files to an instruction, or share a screenshot from another Android app and pick the session. The daemon checks the file, then the bridge copies it into `.teskatl/inbox/` in the session's working directory. A `.gitignore` in `.teskatl` keeps it out of the repository. If Claude Code refuses the instruction, the copy is removed.
@@ -70,7 +78,7 @@ The phone shows the name you gave with `/rename`, and the folder's name otherwis
 
 - Images pasted in the terminal. They show as `[image]`.
 - Approving a plan from the phone.
-- The task list, and changing the model. The phone does show the current model.
+- The task list. Claude Code turns its task tools off by default.
 - What happens inside a subagent. You see the call that starts it and its result. Its approval requests do reach the phone.
 - Dates in the history sent when a conversation is resumed. Claude Code does not give them to plugins. That history starts at the last compaction, and leaves out the instructions given during a turn.
 

@@ -585,6 +585,17 @@ class ScreenshotTest {
     @Test
     fun modelsDuringTurn() = modelsShot("models_turn", modelsState(session = withModel { it.copy(state = SessionState.RUNNING) }))
 
+    // L'agent retient le choix pour ses prochaines sessions ; ses modèles sont
+    // des alias, sans fournisseur.
+    @Test
+    fun modelsDefault() {
+        val names = listOf("claude-opus-5-6", "default", "sonnet", "opus", "haiku", "sonnet[1m]")
+        val list = names.map { org.teskatl.app.model.ModelInfo(it, it, "", images = true, reasoning = true) }
+        val session = withModel { it.copy(model = names[0], capabilities = it.capabilities + Capability.MODEL_DEFAULT) }
+        modelsShot("models_default", modelsState(org.teskatl.app.ui.models.ModelList(models = list, total = list.size, loading = false), session).copy(recent = emptyList()))
+        rule.onNodeWithText("prochaines sessions", substring = true).assertExists()
+    }
+
     @Test
     fun modelsSearch() {
         val found = models.filter { "5" in it.name }

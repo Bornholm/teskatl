@@ -57,6 +57,9 @@ const (
 	// CapReasoning : un client peut changer le niveau de raisonnement
 	// (set_reasoning), quand SessionInfo.Reasoning est présent.
 	CapReasoning = "reasoning"
+	// CapModelDefault : l'agent retient aussi un changement de modèle ou de
+	// niveau comme réglage par défaut de ses prochaines sessions.
+	CapModelDefault = "model_default"
 	// CapTitle : un client peut changer le titre de la session (set_title).
 	CapTitle = "title"
 	// CapImages : une instruction peut contenir des images. Elle suit le

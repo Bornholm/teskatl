@@ -6,7 +6,8 @@
 // résultat. Leurs demandes d'approbation, elles, sont relayées : le terminal
 // les pose à la personne comme les autres.
 
-import type { Content, Event, Origin, Outgoing, Question, Questionnaire, QuestionResolution, Resolution } from "./protocol.ts";
+import type { Content, Event, Origin, Outgoing, Question, Questionnaire, QuestionResolution, Reasoning, Resolution } from "./protocol.ts";
+import { reasoningOf } from "./models.ts";
 import { answersOf } from "./questions.ts";
 import { args, output, text, textOf, typed, type Block } from "./text.ts";
 
@@ -57,7 +58,8 @@ export class Follower {
 	private n = 0;
 	private stopped = false;
 	private lastText = "";
-	private model: string | undefined;
+	model: string | undefined;
+	reasoning: Reasoning | undefined;
 	/** Message de l'agent en cours d'écriture. */
 	private message: { id: string; content: { type: "text" | "thought"; text: string }[] } | undefined;
 	/** Ce que la personne a tapé et qui attend son tour. */
@@ -75,10 +77,11 @@ export class Follower {
 	private dialog = false;
 
 	/** prefix distingue les identifiants de deux instances pour une même conversation. */
-	constructor(prefix: string, out: (m: Outgoing) => void, model?: string) {
+	constructor(prefix: string, out: (m: Outgoing) => void, model?: string, reasoning?: Reasoning) {
 		this.prefix = prefix;
 		this.out = out;
 		this.model = model;
+		this.reasoning = reasoning;
 	}
 
 	private emit(event: Event): void {
@@ -137,13 +140,20 @@ export class Follower {
 	}
 
 	/** Une requête part vers le modèle. */
-	step(turnId: string, model: string | undefined): void {
+	step(turnId: string, model: string | undefined, effort?: unknown): void {
 		// Tour commencé avant le chargement du mod.
 		this.turnStart(turnId);
-		if (model && model !== this.model) {
-			this.model = model;
-			this.emit({ kind: "session_updated", model, origin: { kind: "local_ui" } });
-		}
+		const reasoning = reasoningOf(effort);
+		if ((model && model !== this.model) || reasoning?.level !== this.reasoning?.level) this.configured(model ?? this.model, reasoning, { kind: "local_ui" });
+	}
+
+	/** Le modèle ou le niveau de raisonnement change. */
+	configured(model: string | undefined, reasoning: Reasoning | undefined, origin: Origin): void {
+		// Un réglage sans niveau dit que le modèle n'en a plus.
+		const said = reasoning ?? (this.reasoning ? { level: "", levels: [] } : undefined);
+		this.model = model;
+		this.reasoning = reasoning;
+		this.emit({ kind: "session_updated", model, ...(said ? { reasoning: said } : {}), origin });
 	}
 
 	/** La conversation change de nom. */

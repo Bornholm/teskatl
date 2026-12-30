@@ -218,6 +218,26 @@ func TestRelay(t *testing.T) {
 
 // Le démon s'arrête au milieu d'un tour : rien ne se perd ni ne se répète, et
 // l'annonce redit l'état courant.
+// La liste des modèles, demandée par un client, passe par le pont.
+func TestModels(t *testing.T) {
+	env := conformance.NewEnv(t)
+	a := launch(t, Options{Socket: env.Socket})
+	h := hello("a")
+	h.Capabilities = append(h.Capabilities, proto.CapModels)
+	h.Model = "grand-2"
+	a.send(h)
+	a.welcome()
+	go func() {
+		ask := a.expect("demande", func(m proto.Message) bool { _, ok := m.(*proto.ListModels); return ok }).(*proto.ListModels)
+		a.send(&proto.Models{ID: ask.ID, Models: []proto.ModelInfo{{ID: "grand-2"}, {ID: "rapide"}}, Total: 2})
+	}()
+	got, err := env.Dial(t).Models(context.Background(), proto.ListModels{SessionID: env.Registry.List()[0].ID})
+	if err != nil || got.Total != 2 || !got.Models[0].Current {
+		t.Fatalf("liste %+v %v", got, err)
+	}
+	a.quit()
+}
+
 func TestDaemonRestart(t *testing.T) {
 	env := conformance.NewEnv(t)
 	a := launch(t, Options{Socket: env.Socket})

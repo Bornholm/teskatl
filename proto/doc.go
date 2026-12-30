@@ -137,8 +137,14 @@
 // ("list_models", réponse "models", ou "error"), jamais dans "hello" ni dans
 // le journal : la liste peut être longue. Un client change le modèle par
 // "set_model", et le niveau de raisonnement par "set_reasoning" si la session
-// déclare "reasoning" et porte SessionInfo.Reasoning. Ces commandes ne valent
-// que pour la session et ne sont jamais rejouées après une coupure.
+// déclare "reasoning" et porte SessionInfo.Reasoning. Ces commandes ne sont
+// jamais rejouées après une coupure. Elles ne valent que pour la session, sauf
+// si elle déclare "model_default" : l'agent en fait alors aussi son réglage par
+// défaut, et un client doit le dire.
+//
+// Un choix peut être un alias ("grand", "rapide"), dont l'agent décide le
+// modèle : la session porte alors le modèle désigné, et la liste qui suit le
+// donne comme courant.
 //
 // Tout changement, venu d'un client ou de l'interface locale, est publié par
 // session_updated avec son origine. Une capacité qui dépend du modèle, comme

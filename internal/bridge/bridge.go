@@ -3,8 +3,8 @@
 // sa sortie standard, une ligne par message, et le pont fait le reste.
 //
 // L'adaptateur écrit "hello", puis ses "event", "history", "approval_request",
-// "approval_result", "command_ack", "file_offer" et "bye", sans les numéroter. Le pont tire
-// le flux, numérote, garde de quoi renvoyer après une coupure (ERR-01),
+// "approval_result", "command_ack", "models", "file_offer" et "bye", sans les
+// numéroter. Le pont tire le flux, numérote, garde de quoi renvoyer après une coupure (ERR-01),
 // regroupe les fragments de texte, tient l'annonce à jour, se reconnecte et
 // démarre le démon s'il manque. Il écrit sur la sortie ce que le démon envoie
 // à l'adaptateur, et un message "bridge" quand la connexion change d'état.

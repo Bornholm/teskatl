@@ -34,6 +34,7 @@ type machine struct {
 	claude, teskatl, plugin  string
 	home, config, work, logs string
 	api                      string
+	fake                     *fakeAPI
 }
 
 func newMachine(t *testing.T) *machine {
@@ -71,7 +72,8 @@ func newMachine(t *testing.T) *machine {
 	if err := os.WriteFile(filepath.Join(m.config, ".claude.json"), conf, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(&fakeAPI{work: m.work})
+	m.fake = &fakeAPI{work: m.work}
+	srv := httptest.NewServer(m.fake)
 	t.Cleanup(srv.Close)
 	m.api = srv.URL
 	return m
@@ -167,6 +169,8 @@ func TestClaudeCodeConformance(t *testing.T) {
 type fakeAPI struct {
 	work string
 	n    atomic.Int64
+	// asked est ce que demande la dernière requête : modèle et niveau.
+	asked atomic.Value
 }
 
 var keyword = regexp.MustCompile(`OUTIL|QUESTION|CHOIX|ENVOI|LONG|PANNE`)
@@ -187,10 +191,11 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Model    string
-		Stream   bool
-		Tools    []json.RawMessage
-		Messages []struct {
+		Model        string
+		OutputConfig struct{ Effort string } `json:"output_config"`
+		Stream       bool
+		Tools        []json.RawMessage
+		Messages     []struct {
 			Role    string
 			Content json.RawMessage
 		}
@@ -236,6 +241,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "type": "message", "role": "assistant", "model": req.Model, "content": []any{map[string]string{"type": "text", "text": "Titre"}}, "stop_reason": "end_turn", "usage": usage})
 		return
 	}
+	f.asked.Store(req.Model + " " + req.OutputConfig.Effort)
 	word := keyword.FindString(last)
 	if word != "" {
 		// Une nouvelle demande, après un outil interrompu.

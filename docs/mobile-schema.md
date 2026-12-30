@@ -400,7 +400,7 @@ Examples: `mobile/testdata/pair_*.json`.
 
 | Field | Meaning |
 |---|---|
-| `id` | Opaque. Pass it to `setModel`. |
+| `id` | Opaque. Pass it to `setModel`. It can be an alias: the session then reports the model it stands for. |
 | `name`, `provider` | To display and group. `name` can be missing; show `id` then. |
 | `images` | The model reads images. |
 | `reasoning` | The reasoning level can be changed: the model has at least two. |
@@ -414,7 +414,7 @@ Examples: `mobile/testdata/pair_*.json`.
 
 Returned by `setModel`, `setReasoning` and `setTitle`. `outcome` is `applied` or `refused`. `failure` is `unknown_model`, `model_unavailable` (the agent knows the model but has no credentials for it), `unknown_level`, `machine_unreachable`, `result_unknown`, and so on. The core neither queues nor resends a change. After `result_unknown`, read `model` and `reasoning` from the session.
 
-A change applies to this session only and leaves the user's default model alone. During a turn, the answer being written finishes with the old model, and the next request to a model in the same turn uses the new one. Changing the model can also reset the reasoning level to the user's default for that model. Examples: `mobile/testdata/change_*.json`.
+A change applies to this session only and leaves the user's default model alone, unless `capabilities` contains `model_default`: the agent then also keeps it for its next sessions, and the UI must say so. During a turn, the answer being written finishes with the old model, and the next request to a model in the same turn uses the new one. Changing the model can also reset the reasoning level to the user's default for that model. Examples: `mobile/testdata/change_*.json`.
 
 ### `pending_approval`
 
