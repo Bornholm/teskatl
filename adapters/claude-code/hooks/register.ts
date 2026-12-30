@@ -38,6 +38,8 @@ import { pieces, textOf } from "./text.ts";
 const MAX_WRITE = 1 << 20;
 /** Attente d'une réponse de Claude Code avant d'accuser une instruction mise en file, en ms. */
 const QUEUED_AFTER = 1000;
+/** Attente du verdict de /effort une fois la commande finie, en ms. */
+const VERDICT_TIMEOUT = 5000;
 /** Attente du résultat d'une offre de fichier, en ms : plus que le pont (offerTTL), moins que le temps propre d'un hook. */
 const OFFER_TIMEOUT = 30_000;
 
@@ -55,7 +57,7 @@ let title: string | undefined;
 /** Renommage demandé par un client, le temps qu'il s'applique. */
 let naming: { title: string; origin: Origin } | undefined;
 /** Niveau de raisonnement demandé par un client, le temps qu'il s'applique. */
-let tuning: { level: string; origin: Origin } | undefined;
+let tuning: { level: string; origin: Origin; said: (verdict: string) => void } | undefined;
 
 /** Offres de fichiers sans résultat encore. */
 const offers = new Map<string, (r: FileOfferResult) => void>();
@@ -303,12 +305,17 @@ const setReasoning = async ($: any, m: SetReasoning): Promise<void> => {
 	if (!f) return reject(m.command_id, "session_unavailable", "session fermée");
 	const reasoning = reasoningOf(m.level);
 	if (!reasoning || !f.reasoning) return reject(m.command_id, "unknown_level", "le modèle courant n'accepte pas ce niveau de raisonnement");
-	// Pendant un tour, Claude Code garde la commande jusqu'à la fin.
-	const mine = { level: m.level, origin: asked(m) };
-	tuning = mine;
-	const done = $.command.run({ command: "effort", args: m.level }).then(() => {
-		if (follower === f && tuning === mine) tuned(m.level);
-	});
+	// /effort ne rend rien et n'échoue pas quand CLAUDE_CODE_EFFORT_LEVEL
+	// l'emporte : son verdict est la ligne qu'elle ajoute ensuite à la
+	// conversation (session.append). Pendant un tour, elle attend la fin.
+	let mine: typeof tuning;
+	const verdict = new Promise<string>((said) => (tuning = mine = { level: m.level, origin: asked(m), said }));
+	const done = $.command
+		.run({ command: "effort", args: m.level })
+		.then(() => Promise.race([verdict, $.clock.sleep(VERDICT_TIMEOUT).then(() => "Claude Code n'a pas confirmé le niveau de raisonnement")]))
+		.then((said: string) => {
+			if (!said.startsWith("Set effort level to ")) throw new Error(said);
+		});
 	const over = () => void (tuning === mine && (tuning = undefined));
 	done.then(over, over);
 	done.catch((err: unknown) => $.ui.log(`/effort : ${message(err)}`, { to: "debug" }));
@@ -469,6 +476,8 @@ export const register: Register = (on) => {
 				// /effort et /model : sans ces lignes, le changement ne se verrait
 				// qu'à la requête suivante.
 				tuned(/^\s*<local-command-stdout>Set effort level to (\w+)/.exec(said)?.[1]);
+				const output = /^\s*<local-command-std(?:out|err)>([\s\S]*)<\/local-command-std(?:out|err)>\s*$/.exec(said)?.[1]?.trim();
+				if (output && /effort/i.test(output)) tuning?.said(output);
 				if (follower && /^\s*<local-command-stdout>Set model to /.test(said)) {
 					const model = await $.session.model();
 					if (follower && follower.model !== model) follower.configured(model, follower.reasoning, { kind: "local_ui" });

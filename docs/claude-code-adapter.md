@@ -58,7 +58,7 @@ You can change the model and the reasoning level from the phone. The models are 
 
 **Claude Code also keeps your choice as the default for new sessions**, as it does for `/model` and `/effort`. A plugin has no way to change it for one session only, so the app says so on the model screen.
 
-The reasoning level shows after the first request of a session, because Claude Code does not give it before. During a turn, a new model serves from the next request, and a new level waits for the end of the turn.
+The reasoning level shows after the first request of a session, because Claude Code does not give it before. During a turn, a new model serves from the next request, and a new level waits for the end of the turn. If `CLAUDE_CODE_EFFORT_LEVEL` is set where Claude Code runs, it wins: the level stays as it is, and the phone gets a refusal.
 
 ## Files and images
 

@@ -35,6 +35,8 @@ type machine struct {
 	home, config, work, logs string
 	api                      string
 	fake                     *fakeAPI
+	// env s'ajoute à l'environnement de Claude Code.
+	env []string
 }
 
 func newMachine(t *testing.T) *machine {
@@ -103,6 +105,7 @@ func (m *machine) start(t testing.TB, socket string, args ...string) *terminal {
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1", "DISABLE_TELEMETRY=1",
 		"TESKATL_BIN=" + m.teskatl, "TESKATL_SOCKET=" + socket, "TESKATL_NO_SPAWN=1", "TESKATL_BRIDGE_LOG=" + filepath.Join(m.logs, "bridge.log"),
 	}
+	cmd.Env = append(cmd.Env, m.env...)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
