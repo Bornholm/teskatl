@@ -144,16 +144,19 @@ export class Follower {
 		// Tour commencé avant le chargement du mod.
 		this.turnStart(turnId);
 		const reasoning = reasoningOf(effort);
-		if ((model && model !== this.model) || reasoning?.level !== this.reasoning?.level) this.configured(model ?? this.model, reasoning, { kind: "local_ui" });
+		const moved = model !== undefined && model !== this.model;
+		// Le premier niveau lu n'est pas un changement : sans origine, les
+		// clients ne le montrent pas comme tel.
+		if (moved || reasoning?.level !== this.reasoning?.level) this.configured(model ?? this.model, reasoning, moved || this.reasoning ? { kind: "local_ui" } : undefined);
 	}
 
 	/** Le modèle ou le niveau de raisonnement change. */
-	configured(model: string | undefined, reasoning: Reasoning | undefined, origin: Origin): void {
+	configured(model: string | undefined, reasoning: Reasoning | undefined, origin: Origin | undefined): void {
 		// Un réglage sans niveau dit que le modèle n'en a plus.
 		const said = reasoning ?? (this.reasoning ? { level: "", levels: [] } : undefined);
 		this.model = model;
 		this.reasoning = reasoning;
-		this.emit({ kind: "session_updated", model, ...(said ? { reasoning: said } : {}), origin });
+		this.emit({ kind: "session_updated", model, ...(said ? { reasoning: said } : {}), ...(origin ? { origin } : {}) });
 	}
 
 	/** La conversation change de nom. */
