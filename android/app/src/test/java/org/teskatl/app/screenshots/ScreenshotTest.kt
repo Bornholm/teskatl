@@ -637,6 +637,22 @@ class ScreenshotTest {
         )
     }
 
+    // Le motif de l'agent se lit sous l'instruction refusée.
+    @Test
+    fun conversationRefused() {
+        fun refused(id: String, text: String, failure: Failure) = org.teskatl.app.model.OutgoingCommand(
+            id = id, machineId = "m", sessionId = "s", text = text, mode = org.teskatl.app.model.DeliveryMode.STANDARD,
+            state = org.teskatl.app.model.CommandState.FAILED, createdAt = now, failure = failure,
+        )
+        val commands = listOf(
+            refused("a", "/bilan", Failure.Known(FailureCode.AGENT_REJECTED, "commande inconnue")),
+            refused("b", "On en est où ?", Failure.Known(FailureCode.TERMINAL_INPUT, "interrompu")),
+        )
+        conv("conversation_refused", asking().copy(session = withModel(), timeline = org.teskatl.app.conversation.TimelineBuilder().build(commands, emptyList())))
+        rule.onNodeWithText("L'agent a refusé l'instruction : commande inconnue", substring = true, useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("avant une saisie dans ce terminal", substring = true, useUnmergedTree = true).assertExists()
+    }
+
     @Test
     fun conversationModel() = conv("conversation_model", modelConversation())
 

@@ -178,7 +178,7 @@ test("instructions", async () => {
 	submit = async () => ({ drop: "the session was stopped and nobody has sent input since" });
 	const refused = await say("c", "encore");
 	assert.equal(refused.status, "rejected");
-	assert.match(refused.message, /terminal/);
+	assert.equal(refused.code, "terminal_input_required");
 	await say("d", "/cost détail");
 	assert.deepEqual(commands, [{ command: "cost", args: "détail" }]);
 	submit = async (p) => (prompts.push(p), {});

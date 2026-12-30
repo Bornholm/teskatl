@@ -24,7 +24,7 @@ A functional refusal is not an exception. The JSON result describes it with a `f
 {"code": "machine_unreachable", "message": "lien non établi"}
 ```
 
-Codes from the daemon contract (`proto`, `Code*` constants) pass through unchanged: `bad_request`, `unknown_session`, `session_ended`, `session_unavailable`, `capability_missing`, `agent_rejected`, `not_confirmed`, `command_timeout`, `approval_resolved`, `unknown_approval`, `turn_ended`, `unauthorized`, `internal`, and others. The phone adds its own (constants of `Mobile`):
+Codes from the daemon contract (`proto`, `Code*` constants) pass through unchanged: `bad_request`, `unknown_session`, `session_ended`, `session_unavailable`, `capability_missing`, `agent_rejected`, `terminal_input_required`, `not_confirmed`, `command_timeout`, `approval_resolved`, `unknown_approval`, `turn_ended`, `unauthorized`, `internal`, and others. The phone adds its own (constants of `Mobile`):
 
 | Code | Meaning |
 |---|---|

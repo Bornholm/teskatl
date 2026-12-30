@@ -481,6 +481,8 @@ enum class FailureCode(val wire: String) {
     QUESTION_CLOSED("question_closed"),
     // Commande « / » que l'agent n'exécute que dans son terminal.
     TERMINAL_ONLY("terminal_only"),
+    // Interrompu dans son terminal, l'agent y attend la prochaine saisie.
+    TERMINAL_INPUT("terminal_input_required"),
     // Commande « / » impossible pendant un tour.
     AGENT_BUSY("agent_busy"),
     // La purge du journal de la machine a rattrapé une relecture.

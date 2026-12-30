@@ -15,7 +15,9 @@ import org.teskatl.app.model.SessionState
 // s'affiche avec le message brut de la machine, pour le diagnostic.
 @Composable
 fun failureText(f: Failure): String = when (f) {
-    is Failure.Known -> stringResource(failureRes(f.kind))
+    // Seul l'agent sait pourquoi il refuse : son motif suit.
+    is Failure.Known -> f.message?.takeIf { f.kind == FailureCode.AGENT_REJECTED && it.isNotBlank() }
+        ?.let { stringResource(R.string.failure_agent_rejected_reason, it) } ?: stringResource(failureRes(f.kind))
     is Failure.Other -> stringResource(R.string.failure_other, f.code, f.message ?: "").trim()
 }
 
@@ -43,6 +45,7 @@ fun failureRes(code: FailureCode): Int = when (code) {
         FailureCode.MODEL_UNAVAILABLE -> R.string.failure_model_unavailable
         FailureCode.UNKNOWN_LEVEL -> R.string.failure_unknown_level
         FailureCode.TERMINAL_ONLY -> R.string.failure_terminal_only
+        FailureCode.TERMINAL_INPUT -> R.string.failure_terminal_input_required
         FailureCode.AGENT_BUSY -> R.string.failure_agent_busy
         FailureCode.QUESTION_CLOSED -> R.string.failure_question_closed
         FailureCode.CURSOR_EXPIRED -> R.string.failure_cursor_expired
