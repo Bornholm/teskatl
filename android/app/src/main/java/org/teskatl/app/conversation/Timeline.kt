@@ -305,10 +305,11 @@ class TimelineBuilder {
     // Construit le fil. [commands] sont les commandes de ce téléphone : celles
     // déjà vues dans le journal donnent leur état au message, les autres
     // suivent, dans l'ordre de création. Une instruction acceptée que l'agent
-    // n'a pas lue ([missed]) se place à la date de son acceptation. [transfers] donnent l'état courant des fichiers de
-    // l'agent. [since] est la date du début du fil quand des événements plus
-    // anciens ne sont pas chargés : une instruction acceptée avant cette date
-    // a son message parmi eux, elle ne suit pas le fil.
+    // n'a pas lue ([missed]) se place à la date de son acceptation, une
+    // instruction refusée à celle de son refus. [transfers] donnent l'état
+    // courant des fichiers de l'agent. [since] est la date du début du fil
+    // quand des événements plus anciens ne sont pas chargés : une instruction
+    // acceptée ou refusée avant cette date a sa place parmi eux.
     fun build(commands: List<OutgoingCommand>, transfers: List<Transfer>, since: Instant? = null): Timeline {
         val byCommand = commands.associateBy { it.id }
         val transferById = transfers.associateBy { it.id }
@@ -318,14 +319,14 @@ class TimelineBuilder {
         val items = ArrayList<TimelineItem>(entries.size + commands.size)
         val inLog = entries.mapNotNullTo(mutableSetOf()) { (it as? Entry.Msg)?.commandId }
         val left = commands.filter { it.id !in inLog && it.state != CommandState.DRAFT }
-            .filterNot { since != null && it.state == CommandState.ACCEPTED_BY_AGENT && it.updatedAt.isBefore(since) }
+            .filterNot { since != null && (it.state == CommandState.ACCEPTED_BY_AGENT || it.refused()) && it.updatedAt.isBefore(since) }
             .sortedBy { it.createdAt }
-        val (unread, waiting) = left.partition { c ->
-            c.state == CommandState.ACCEPTED_BY_AGENT && missed(c.updatedAt)
+        val (settled, waiting) = left.partition { c ->
+            c.refused() || (c.state == CommandState.ACCEPTED_BY_AGENT && missed(c.updatedAt))
         }
-        val lost = ArrayDeque(unread.sortedBy { it.updatedAt })
+        val lost = ArrayDeque(settled.sortedBy { it.updatedAt })
         entries.forEachIndexed { i, e ->
-            times[i]?.let { at -> while (lost.isNotEmpty() && lost.first().updatedAt.isBefore(at)) items += sent(lost.removeFirst(), unread = true) }
+            times[i]?.let { at -> while (lost.isNotEmpty() && lost.first().updatedAt.isBefore(at)) items += sent(lost.removeFirst(), settled = true) }
             // Un message d'agent fini sans texte (il n'a fait qu'appeler un
             // outil) n'a rien à montrer.
             if (e is Entry.Msg && e.role != MessageRole.USER && e.status == MessageStatus.COMPLETE && e.full().isBlank()) return@forEachIndexed
@@ -351,8 +352,8 @@ class TimelineBuilder {
                 is Entry.Plain -> e.item
             }
         }
-        lost.forEach { items += sent(it, unread = true) }
-        waiting.forEach { items += sent(it, unread = false) }
+        lost.forEach { items += sent(it, settled = true) }
+        waiting.forEach { items += sent(it, settled = false) }
         val pending = approvals.values.filter { it.state == ApprovalState.PENDING }.maxByOrNull { it.requestedAt }
         return Timeline(items, lastSeq, currentTurn, pending, lastEventAt, tasks)
     }
@@ -365,7 +366,14 @@ class TimelineBuilder {
         return ends.size > 1 || ends.any { it.second != TurnEndReason.COMPLETED }
     }
 
-    private fun sent(c: OutgoingCommand, unread: Boolean) = TimelineItem.UserMessage(
-        "cmd-${c.id}", c.text, c.attachments, Origin.Device("", thisDevice = true), if (unread) c.updatedAt else c.createdAt, c, unread,
+    // Refusée pour de bon ; une instruction dont la session est finie reste
+    // en vue à la fin du fil.
+    private fun OutgoingCommand.refused() = state == CommandState.FAILED && !undeliverable
+
+    // [settled] : l'instruction n'attend plus rien, elle porte la date de son
+    // dernier état.
+    private fun sent(c: OutgoingCommand, settled: Boolean) = TimelineItem.UserMessage(
+        "cmd-${c.id}", c.text, c.attachments, Origin.Device("", thisDevice = true), if (settled) c.updatedAt else c.createdAt, c,
+        unread = settled && c.state == CommandState.ACCEPTED_BY_AGENT,
     )
 }

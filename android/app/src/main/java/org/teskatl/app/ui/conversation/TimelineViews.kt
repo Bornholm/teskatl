@@ -91,6 +91,7 @@ import org.teskatl.app.ui.atTime
 import org.teskatl.app.ui.dayTime
 import org.teskatl.app.ui.duration
 import org.teskatl.app.ui.eventTime
+import org.teskatl.app.ui.IconBtn
 import org.teskatl.app.ui.failureText
 import org.teskatl.app.ui.fileSize
 import org.teskatl.app.ui.gapTime
@@ -222,6 +223,8 @@ fun UserMessageView(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextAction(stringResource(R.string.action_edit), { onEdit(cmd) }, TkIcons.Edit)
                     TextAction(stringResource(R.string.action_retry), { onRetry(cmd) }, TkIcons.Retry)
+                    // Sans texte : trois libellés ne tiennent pas sur un petit écran.
+                    IconBtn(TkIcons.Trash, stringResource(R.string.action_delete), { onDelete(cmd) }, tint = c.onSurfaceVariant, iconSize = 18.dp)
                 }
             }
             // Résultat inconnu : l'instruction a pu être traitée. Rien ne

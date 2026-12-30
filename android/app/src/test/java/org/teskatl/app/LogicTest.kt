@@ -157,6 +157,27 @@ class LogicTest {
         assertEquals(listOf("un", "fin", "deux", "perdue", "en attente"), shown())
     }
 
+    // Une instruction refusée reste où elle l'a été ; ce qui attend encore, ou
+    // vise une session finie, suit le fil.
+    @Test
+    fun refusedInstructionKeepsItsPlace() {
+        val b = TimelineBuilder()
+        b.apply(SessionEvent.MessageStarted(1, t(10), "u1", "t1", MessageRole.USER, Origin.LocalUi, "un"))
+        b.apply(SessionEvent.MessageStarted(2, t(30), "u2", "t1", MessageRole.USER, Origin.LocalUi, "deux"))
+        val refused = OutgoingCommand("refusée", "m", "s", "refusée", DeliveryMode.STANDARD, state = CommandState.FAILED, createdAt = t(1), updatedAt = t(20))
+        val commands = listOf(
+            refused,
+            refused.copy(id = "finie", text = "finie", undeliverable = true),
+            refused.copy(id = "en file", text = "en file", state = CommandState.QUEUED, createdAt = t(2)),
+        )
+        fun shown(since: java.time.Instant?) = b.build(commands, emptyList(), since).items.filterIsInstance<TimelineItem.UserMessage>()
+        assertEquals(listOf("un", "refusée", "deux", "finie", "en file"), shown(t(10)).map { it.text })
+        assertEquals(t(20), shown(null)[1].at)
+        assertTrue(shown(null).none { it.unread })
+        // Sa place est parmi les événements pas encore chargés.
+        assertEquals(listOf("un", "deux", "finie", "en file"), shown(t(25)).map { it.text })
+    }
+
     @Test
     fun unreadInstructionFollowsItsAcceptance() {
         fun build(reason: org.teskatl.app.model.TurnEndReason, since: java.time.Instant? = null, again: Boolean = false): List<TimelineItem> {

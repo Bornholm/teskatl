@@ -651,6 +651,7 @@ class ScreenshotTest {
         conv("conversation_refused", asking().copy(session = withModel(), timeline = org.teskatl.app.conversation.TimelineBuilder().build(commands, emptyList())))
         rule.onNodeWithText("L'agent a refusé l'instruction : commande inconnue", substring = true, useUnmergedTree = true).assertExists()
         rule.onNodeWithText("avant une saisie dans ce terminal", substring = true, useUnmergedTree = true).assertExists()
+        assertEquals(2, rule.onAllNodesWithContentDescription("Supprimer").fetchSemanticsNodes().size)
     }
 
     @Test
