@@ -23,9 +23,8 @@ import org.teskatl.app.model.ApprovalDecision
 import org.teskatl.app.model.ApprovalReplyResult
 import org.teskatl.app.model.ApprovalState
 import org.teskatl.app.model.Decider
-import org.teskatl.app.model.Failure
 import org.teskatl.app.model.SessionRef
-import org.teskatl.app.ui.failureRes
+import org.teskatl.app.ui.failureText
 
 // Canaux distincts, réglables séparément dans Android (F16-10).
 object Channels {
@@ -98,7 +97,7 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
         val text = when (result) {
             is ApprovalReplyResult.Applied -> context.getString(if (result.state == ApprovalState.ACCEPTED) R.string.notif_decided_accepted else R.string.notif_decided_refused)
             is ApprovalReplyResult.Rejected -> context.getString(R.string.late_decision, lateReason(result.effective, result.decider))
-            is ApprovalReplyResult.Failed -> context.getString(R.string.notif_decision_failed, failureText(result.reason))
+            is ApprovalReplyResult.Failed -> context.getString(R.string.notif_decision_failed, failureText(result.reason) { id, args -> context.getString(id, *args) })
         }
         // Une décision non transmise laisse la demande ouverte : les
         // actions restent. Sinon le résultat s'affiche, puis s'efface.
@@ -244,11 +243,6 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
             NotificationKind.FILE_RECEIVED -> R.string.notif_kind_file
         },
     )
-
-    private fun failureText(f: Failure) = when (f) {
-        is Failure.Known -> context.getString(failureRes(f.kind))
-        is Failure.Other -> context.getString(R.string.failure_other, f.code, f.message ?: "").trim()
-    }
 
     private fun lateReason(state: ApprovalState, decider: Decider?): String {
         val who = when (decider) {
