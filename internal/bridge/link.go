@@ -52,8 +52,9 @@ type link struct {
 	// reçu du démon.
 	sent uint64
 	acks []*proto.CommandAck
-	// models répond à la dernière demande de modèles ; une demande coupée est
-	// perdue, le client la refait.
+	// models répond à la dernière demande de modèles. Le démon n'en a qu'une à
+	// la fois : une réponse pas encore écrite qu'une autre remplace est périmée.
+	// Une demande coupée est perdue, le client la refait.
 	models *proto.Models
 	// placed : fichiers déposés pour des instructions pas encore accusées.
 	placed map[string][]placed
