@@ -21,6 +21,7 @@ import org.teskatl.app.model.NotificationSettings
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.Settings
 import org.teskatl.app.model.ThemeChoice
+import org.teskatl.app.updates.Release
 
 // Données propres à l'application, que le cœur ne garde pas : réglages,
 // brouillons, notifications coupées par machine. Elles sont écrites dans un
@@ -45,6 +46,11 @@ data class AppData(
     @SerialName("recent_models") val recentModels: Map<String, List<StoredModel>> = emptyMap(),
     // Réponses en cours de saisie, par session et questionnaire.
     @SerialName("question_drafts") val questionDrafts: Map<String, QuestionDraft> = emptyMap(),
+    // Dernière version publiée, d'après GitHub, et date de la réponse.
+    @SerialName("latest_release") val latestRelease: Release? = null,
+    @SerialName("update_checked_at") val updateCheckedAt: Long = 0,
+    // Version remise à plus tard.
+    @SerialName("postponed_update") val postponedUpdate: String = "",
 )
 
 // De quoi montrer un modèle récent avant que la machine ait répondu.
@@ -72,6 +78,7 @@ data class StoredSettings(
     @SerialName("keep_in_background") val keepInBackground: Boolean = true,
     @SerialName("start_at_boot") val startAtBoot: Boolean = true,
     @SerialName("wrap_lines") val wrapLines: Boolean = true,
+    @SerialName("check_updates") val checkUpdates: Boolean = true,
 ) {
     fun toSettings() = Settings(
         theme = ThemeChoice.entries.firstOrNull { it.name == theme } ?: ThemeChoice.DARK,
@@ -85,6 +92,7 @@ data class StoredSettings(
         keepInBackground = keepInBackground,
         startAtBoot = startAtBoot,
         wrapLines = wrapLines,
+        checkUpdates = checkUpdates,
     )
 
     companion object {
@@ -104,6 +112,7 @@ data class StoredSettings(
             keepInBackground = s.keepInBackground,
             startAtBoot = s.startAtBoot,
             wrapLines = s.wrapLines,
+            checkUpdates = s.checkUpdates,
         )
     }
 }

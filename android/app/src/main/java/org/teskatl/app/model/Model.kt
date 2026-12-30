@@ -726,6 +726,8 @@ data class Settings(
     val startAtBoot: Boolean = true,
     // Lignes longues coupées à la largeur de l'écran dans les détails.
     val wrapLines: Boolean = true,
+    // Demande à GitHub, une fois par jour, s'il y a une nouvelle version.
+    val checkUpdates: Boolean = true,
 )
 
 // État du suivi en direct d'une session ouverte à l'écran.

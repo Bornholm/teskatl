@@ -699,4 +699,20 @@
     <string name="relays_unchecked">Pas encore vérifiée. L\'application le fera dès qu\'elle sera prête.</string>
     <string name="relays_ignored">Le téléphone n\'utilise pas cette adresse. Retirez-la ou remplacez-la.</string>
     <string name="relays_not_saved">Le changement n\'a pas été enregistré. Vérifiez la place libre du téléphone, puis réessayez.</string>
+    <string name="update_available">Teskatl %1$s est disponible</string>
+    <string name="update_row_help">Touchez pour l\'installer.</string>
+    <string name="update_install">Installer</string>
+    <string name="update_later">Plus tard</string>
+    <string name="update_notes">Voir les nouveautés</string>
+    <string name="update_about">L\'application télécharge %1$s, puis Android vous demande de confirmer. Vos machines, vos conversations et vos réglages restent en place.</string>
+    <string name="update_downloading">Téléchargement : %1$d %%</string>
+    <string name="update_ready">La nouvelle version est téléchargée. Si Android le demande, autorisez Teskatl à installer des applications, puis confirmez.</string>
+    <string name="update_failed">Le téléchargement n\'a pas abouti. Vérifiez la connexion, puis réessayez.</string>
+    <string name="update_invalid">Le fichier reçu n\'est pas celui qui a été publié. Il a été supprimé.</string>
+    <string name="update_check">Rechercher une mise à jour</string>
+    <string name="update_checking">Recherche en cours</string>
+    <string name="update_none">Vous avez la dernière version.</string>
+    <string name="update_check_failed">GitHub n\'a pas répondu.</string>
+    <string name="update_auto">Rechercher automatiquement</string>
+    <string name="update_auto_help">Une fois par jour au plus, à l\'ouverture de l\'application, auprès de GitHub.</string>
 </resources>
