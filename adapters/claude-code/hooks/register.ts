@@ -249,7 +249,8 @@ const prompt = async ($: any, m: Prompt): Promise<void> => {
 	// Après Échap ou Ctrl+C au terminal, Claude Code n'accepte plus rien d'un
 	// mod avant la prochaine saisie de la personne à ce terminal.
 	const stopped = /session was stopped/.test(drop);
-	reject(m.command_id, "agent_rejected", stopped ? "interrompu au terminal : la prochaine instruction doit y être tapée" : drop);
+	if (stopped) reject(m.command_id, "terminal_input_required", "interrompu au terminal : la prochaine instruction doit y être tapée");
+	else reject(m.command_id, "agent_rejected", drop);
 };
 
 const cancel = async ($: any, m: Cancel): Promise<void> => {

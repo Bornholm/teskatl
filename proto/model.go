@@ -649,6 +649,9 @@ const (
 	// CodeTerminalOnly : cette commande de l'agent ne s'exécute que tapée dans
 	// son terminal ; elle n'a pas été transmise.
 	CodeTerminalOnly = "terminal_only"
+	// CodeTerminalInput : interrompu dans son terminal, l'agent n'accepte plus
+	// rien d'un client avant la prochaine saisie à ce terminal.
+	CodeTerminalInput = "terminal_input_required"
 	// CodeAgentBusy : l'agent ne peut pas exécuter cette commande pendant un
 	// tour ou un compactage ; réessayer quand il a fini.
 	CodeAgentBusy = "agent_busy"

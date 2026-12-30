@@ -38,7 +38,7 @@ class FailureTest {
     private val protoCodes = listOf(
         "bad_request", "unsupported_version", "unknown_session", "ambiguous_session", "session_ended",
         "session_unavailable", "capability_missing", "agent_rejected", "not_confirmed", "lagging",
-        "command_timeout", "internal",
+        "command_timeout", "internal", "terminal_input_required",
     )
 
     @Test

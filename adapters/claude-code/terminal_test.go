@@ -244,7 +244,7 @@ func TestTerminal(t *testing.T) {
 	for a := range acks {
 		last = a
 	}
-	if last.Code != proto.CodeAgentRejected || !strings.Contains(last.Message, "terminal") {
+	if last.Code != proto.CodeTerminalInput || !strings.Contains(last.Message, "terminal") {
 		t.Errorf("accusé %+v", last)
 	}
 	s.line("bonjour")
