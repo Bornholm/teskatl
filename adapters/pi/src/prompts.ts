@@ -27,6 +27,7 @@
 import { rm } from "node:fs/promises";
 import { resolveCommand, type PiCommand, type Resolved } from "./commands.ts";
 import { formatSize, inlineImage, type Placed } from "./files.ts";
+import { shellOf, type ShellCommand } from "./shell.ts";
 import { Codes, type CommandAck, type Content, type FileInfo, type Prompt } from "./protocol.ts";
 import type { Translator } from "./translate.ts";
 
@@ -45,6 +46,8 @@ export interface CommandHost {
 	list(): readonly PiCommand[];
 	/** Montre aux clients une commande sans message dans la conversation. */
 	show(commandId: string, content: Content[]): void;
+	/** Lance une commande de shell, et accuse la commande. */
+	shell(p: Prompt, command: ShellCommand): void;
 	/** Recharge l'agent, et accuse la commande. */
 	reload(commandId: string, content: Content[]): void;
 }
@@ -204,8 +207,15 @@ export class PromptHandler {
 	handle(p: Prompt): void {
 		if (!p || typeof p.command_id !== "string" || p.command_id === "") return;
 		let cmd: Resolved;
+		const said = (p.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n");
+		const shell = this.commands && shellOf(said);
+		if (shell) {
+			if ((p.content ?? []).some((c) => c.type !== "text")) this.reject(p.command_id, Codes.badRequest, "une commande ne prend pas de pièce jointe");
+			else this.commands?.shell(p, shell);
+			return;
+		}
 		try {
-			cmd = this.resolve((p.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n"));
+			cmd = this.resolve(said);
 		} catch (err) {
 			// Sans la liste, une commande passerait pour du texte.
 			this.log?.(`commandes illisibles : ${String(err)}`);

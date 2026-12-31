@@ -227,6 +227,20 @@ class NotifierTest {
         assertEquals(1, sink.posted.size)
     }
 
+    // Un tour sans réponse, comme celui d'une commande de shell, ne cite pas
+    // la réponse du précédent.
+    @Test
+    fun turnWithoutAnswerDoesNotQuoteThePreviousOne() = runTest {
+        val (repo, sink, _) = setup()
+        repo.live.emit(ref to SessionEvent.TurnStarted(11, t0, "t1"))
+        repo.live.emit(ref to SessionEvent.MessageStarted(12, t0, "m", "t1", MessageRole.AGENT, Origin.Agent, "Fini."))
+        repo.live.emit(ref to SessionEvent.TurnEnded(13, t0, "t1", TurnEndReason.COMPLETED))
+        repo.live.emit(ref to SessionEvent.TurnStarted(14, t0, "t2"))
+        repo.live.emit(ref to SessionEvent.TurnEnded(15, t0, "t2", TurnEndReason.COMPLETED))
+        runCurrent()
+        assertEquals(listOf("Fini.", null), sink.posted.map { it.content.detail })
+    }
+
     // Une demande encore en attente est notifiée dès que la raison de ne pas
     // la notifier disparaît : conversation quittée (sans alerte, elle a été
     // vue), session de nouveau notifiée, réglage réactivé.

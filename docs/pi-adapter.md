@@ -63,6 +63,14 @@ An instruction that starts with `/` and names a command runs it, as in Pi's term
 
 Text that starts with `/` without naming a command, such as a path, is sent as is.
 
+## Shell commands
+
+An instruction that starts with `!` is a shell command, as in Pi's terminal. The extension runs it in the session's folder with Pi's shell. The phone shows its output and can interrupt it. Pi reads the output with your next instruction, or at the next step if a turn is running, and does not answer it. With `!!`, Pi never sees the command.
+
+**The command runs as you typed it.** Nothing checks it first, and that includes extensions such as `pi-automode`, which only see the agent's tool calls. Anyone who holds a paired phone can run commands on the machine this way.
+
+A command has no keyboard input, stops after 10 minutes, and keeps the last 16 KB of its output.
+
 ## Session name
 
 The phone shows the name you gave with `/name`, and the folder's name otherwise. You can also rename the session from the phone, in the conversation's menu, or with `/title` in `teskatl attach`.

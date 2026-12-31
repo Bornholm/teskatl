@@ -174,6 +174,8 @@ type fakeAPI struct {
 	n    atomic.Int64
 	// asked est ce que demande la dernière requête : modèle et niveau.
 	asked atomic.Value
+	// body est cette requête.
+	body atomic.Value
 }
 
 var keyword = regexp.MustCompile(`OUTIL|QUESTION|CHOIX|ENVOI|LONG|PANNE`)
@@ -203,7 +205,8 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Content json.RawMessage
 		}
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, _ := io.ReadAll(r.Body)
+	if err := json.Unmarshal(body, &req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -244,6 +247,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "type": "message", "role": "assistant", "model": req.Model, "content": []any{map[string]string{"type": "text", "text": "Titre"}}, "stop_reason": "end_turn", "usage": usage})
 		return
 	}
+	f.body.Store(string(body))
 	f.asked.Store(req.Model + " " + req.OutputConfig.Effort)
 	word := keyword.FindString(last)
 	if word != "" {

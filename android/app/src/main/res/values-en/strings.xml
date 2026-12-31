@@ -227,6 +227,9 @@
     <string name="hint_unavailable">Session unavailable: the instruction will be queued.</string>
     <string name="history_start">Start of available history. Exchanges before the connection are not provided by this session.</string>
     <string name="input_placeholder">Write an instruction</string>
+    <string name="shell_help">Shell command, run as is on %1$s, without the agent\'s permission checks. The agent will read its output.</string>
+    <string name="shell_hidden_help">Shell command, run as is on %1$s, without the agent\'s permission checks. The agent will not know about it.</string>
+    <string name="shell_run">Run the command</string>
     <string name="input_placeholder_pending">Prepare an instruction</string>
     <string name="interrupt_pending">Interruption requested</string>
     <string name="interrupt_turn">Interrupt the turn</string>

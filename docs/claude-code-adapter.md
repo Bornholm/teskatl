@@ -52,6 +52,14 @@ There is no time limit. In `dontAsk` mode, Claude Code refuses the tool itself, 
 
 `/clear`, `/resume` and `/branch` open another session on the phone, linked to the previous one.
 
+## Shell commands
+
+An instruction that starts with `!` is a shell command, as in the terminal. The plugin runs it with your `$SHELL` in the session's folder. The phone shows its output and can interrupt it. Claude reads the output with your next instruction, or during the current turn, and does not answer it. With `!!`, Claude never sees the command.
+
+**The command runs as you typed it.** Claude Code's permission rules, its sandbox and auto mode only apply to what the agent does. Anyone who holds a paired phone can run commands on the machine this way.
+
+A command has no keyboard input, stops after 10 minutes, and keeps the last 16 KB of its output. These commands are missing from the history sent when a conversation is resumed on a daemon that had not followed it.
+
 ## Model and reasoning level
 
 You can change the model and the reasoning level from the phone. The models are the ones the `/config` menu offers, by alias: `sonnet`, `opus`, `haiku`, `default` and so on. The phone then shows the model that the alias stands for. If your organization sets the model, the list has only the current one.

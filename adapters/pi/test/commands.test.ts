@@ -91,7 +91,7 @@ function setup(list: () => PiCommand[] = () => commands) {
 		sendAck: (a) => acks.push(a),
 		agent: { sendUserMessage: (content, options) => sent.push({ content, options }) },
 		translator: tr,
-		commands: { list, show: (_id, c) => shown.push(c), reload: (id) => reloads.push(id) },
+		commands: { list, shell: () => assert.fail("pas une commande de shell"), show: (_id, c) => shown.push(c), reload: (id) => reloads.push(id) },
 	});
 	const say = (text: string, ...more: Content[]) => h.handle({ type: "prompt", command_id: "c1", content: [{ type: "text", text }, ...more] });
 	return { h, tr, acks, sent, shown, reloads, say };

@@ -86,6 +86,7 @@ import org.teskatl.app.model.DeliveryMode
 import org.teskatl.app.model.FollowStatus
 import org.teskatl.app.model.OutgoingCommand
 import org.teskatl.app.model.Session
+import org.teskatl.app.model.shellPrefix
 import org.teskatl.app.model.SessionRef
 import org.teskatl.app.model.SessionState
 import org.teskatl.app.model.Transfer
@@ -689,6 +690,7 @@ fun ApprovalBanner(r: ApprovalRequest, deciding: Boolean, actions: ConversationA
 private fun Composer(state: ConversationUiState, m: ComposerModel, machineName: String, actions: ConversationActions) {
     val c = Teskatl.colors
     val session = state.session ?: return
+    val shell = if (session.can(Capability.SHELL)) shellPrefix(state.text) else null
     Column(
         Modifier.fillMaxWidth().background(c.surface).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -705,7 +707,10 @@ private fun Composer(state: ConversationUiState, m: ComposerModel, machineName: 
                 Text(stringResource(R.string.model_no_images, shortModel(session.model.orEmpty())), style = Teskatl.type.label, color = c.onSurface)
             }
         }
-        if (m.showModeSelector) {
+        if (shell != null) {
+            // Elle part tout de suite, tour en cours ou non.
+            Hint(stringResource(if (shell == "!") R.string.shell_help else R.string.shell_hidden_help, machineName))
+        } else if (m.showModeSelector) {
             ModeSelector(m.modes, m.mode, actions.choose)
             Hint(stringResource(if (m.mode == DeliveryMode.STEER) R.string.mode_steer_help else R.string.mode_follow_up_help))
         } else if (m.singleMode != null) {
@@ -738,7 +743,7 @@ private fun Composer(state: ConversationUiState, m: ComposerModel, machineName: 
             val placeholder = stringResource(if (m.approvalPending) R.string.input_placeholder_pending else R.string.input_placeholder)
             BasicTextField(
                 state.text, actions.edit,
-                textStyle = Teskatl.type.message.copy(color = c.onSurface),
+                textStyle = Teskatl.type.message.copy(color = c.onSurface, fontFamily = if (shell != null) Mono else Teskatl.type.message.fontFamily),
                 cursorBrush = SolidColor(c.primary),
                 maxLines = 6,
                 modifier = Modifier
@@ -765,7 +770,7 @@ private fun Composer(state: ConversationUiState, m: ComposerModel, machineName: 
                 }
             }
             if (m.showSend) {
-                val (icon, label) = when (m.sendKind) {
+                val (icon, label) = if (shell != null && m.sendKind != SendKind.QUEUE) TkIcons.Send to stringResource(R.string.shell_run) else when (m.sendKind) {
                     SendKind.QUEUE -> TkIcons.Queue to stringResource(R.string.send_queue)
                     SendKind.STEER -> TkIcons.Steer to stringResource(R.string.mode_steer)
                     SendKind.FOLLOW_UP -> TkIcons.Send to stringResource(R.string.mode_follow_up)

@@ -228,4 +228,5 @@ export const CAPABILITIES = [
 	"title",
 	"local_ui",
 	"session_links",
+	"shell",
 ];

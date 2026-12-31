@@ -11,6 +11,7 @@
 
 import { createHash } from "node:crypto";
 import type { Content, Event } from "./protocol.ts";
+import { SHELL_TYPE } from "./shell.ts";
 
 export interface ExtensionNote {
 	customType?: string;
@@ -20,6 +21,8 @@ export interface ExtensionNote {
 
 /** Événements d'un message d'extension ; aucun s'il n'est pas affiché ou s'il est vide. */
 export function noteEvents(note: ExtensionNote, id: string, content: Content[], turnId?: string): Event[] {
+	// Une commande de shell a déjà ses propres événements.
+	if (note.customType === SHELL_TYPE) return [];
 	if (note.display !== true || !content.some((c) => c.type !== "text" || c.text?.trim())) return [];
 	const name = typeof note.customType === "string" && note.customType ? note.customType : "?";
 	const hash = createHash("sha256").update(JSON.stringify([name, content])).digest("hex").slice(0, 24);

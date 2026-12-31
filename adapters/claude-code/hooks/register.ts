@@ -32,12 +32,15 @@ import { chunks, historyEvents, type Row } from "./history.ts";
 import { aliases, listModels, reasoningOf, type ConfigRow } from "./models.ts";
 import { CAPABILITIES, type ApprovalReply, type Cancel, type Content, type FileOfferResult, type Hello, type Incoming, type ListModels, type Origin, type Outgoing, type Prompt, type QuestionReply, type QuestionResolution, type Resolution, type SetModel, type SetReasoning, type SetTitle } from "./protocol.ts";
 import { ASK_TOOL, inputOf, questionsOf } from "./questions.ts";
+import { report, SHELL_TIMEOUT, shellOf, Tail, type ShellCommand } from "./shell.ts";
 import { pieces, textOf } from "./text.ts";
 
 /** Octets écrits au pont d'un coup, au plus. */
 const MAX_WRITE = 1 << 20;
 /** Attente d'une réponse de Claude Code avant d'accuser une instruction mise en file, en ms. */
 const QUEUED_AFTER = 1000;
+/** Délai entre deux sorties partielles d'une commande de shell, en ms. */
+const SHELL_REFRESH = 1000;
 /** Attente du verdict de /effort une fois la commande finie, en ms. */
 const VERDICT_TIMEOUT = 5000;
 /** Attente du résultat d'une offre de fichier, en ms : plus que le pont (offerTTL), moins que le temps propre d'un hook. */
@@ -69,6 +72,8 @@ const queue: string[] = [];
  * pendant que la session garde l'ancien code.
  */
 let adapter_version: string | undefined;
+/** Commandes de shell en cours, par ce qui les interrompt. */
+const running = new Set<() => void>();
 /** Attentes à libérer. */
 const holds: any[] = [];
 let wake = (): void => {};
@@ -96,6 +101,7 @@ const lost = (): void => {
 	naming = undefined;
 	tuning = undefined;
 	queue.length = 0;
+	stopShells();
 	follower?.cancelWaits();
 	follower = undefined;
 	for (const [offer_id, done] of offers) done({ type: "file_offer_result", offer_id, status: "rejected", message: "Teskatl s'est arrêté" });
@@ -211,6 +217,11 @@ const prompt = async ($: any, m: Prompt): Promise<void> => {
 	const f = follower;
 	if (!f) return reject(m.command_id, "session_unavailable", "session fermée");
 	if (m.content.some((c) => c.type === "image")) return reject(m.command_id, "bad_request", "une image s'envoie en pièce jointe");
+	const sh = shellOf(text);
+	if (sh) {
+		if (files.length > 0) return reject(m.command_id, "bad_request", "une commande ne prend pas de pièce jointe");
+		return shell($, f, m, sh, shown);
+	}
 	f.expect(text, { kind: "client", command_id: m.command_id, client: m.origin?.client }, shown);
 	const command = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
 	if (command) {
@@ -236,7 +247,7 @@ const prompt = async ($: any, m: Prompt): Promise<void> => {
 			return;
 		}
 	}
-	const busy = f.turn !== undefined;
+	const busy = f.busy;
 	const submitted = $.prompt.submit({ text, asUser: true, ...(busy && m.delivery === "steer" ? { wait: false } : {}) }).then(
 		(r: { drop?: string }) => r.drop,
 		(err: unknown) => message(err),
@@ -253,10 +264,78 @@ const prompt = async ($: any, m: Prompt): Promise<void> => {
 	else reject(m.command_id, "agent_rejected", drop);
 };
 
+/** Lance une commande de shell dans le répertoire de la session. */
+const shell = async ($: any, f: Follower, m: Prompt, { command, hidden }: ShellCommand, shown: Content[]): Promise<void> => {
+	const argv = [(await $.env.get("SHELL")) || "/bin/sh", "-c", command];
+	const { token } = await $.process.open({ argv });
+	const tail = new Tail();
+	let end: string | undefined;
+	let over = false;
+	const stop = (why: string): void => {
+		if (over || end !== undefined) return;
+		end = why;
+		void $.process.close({ token }).catch(() => {});
+	};
+	// Conversation changée pendant le lancement : plus personne ne la suit.
+	if (follower !== f) {
+		stop("");
+		return reject(m.command_id, "session_unavailable", "session fermée");
+	}
+	const interrupt = () => stop("[interrompue]");
+	running.add(interrupt);
+	const id = f.shellStart(command, { kind: "client", command_id: m.command_id, client: m.origin?.client }, shown);
+	ack(m.command_id);
+	void $.clock.sleep(SHELL_TIMEOUT).then(() => stop("[arrêtée après 10 minutes]"));
+	let due = false;
+	const progress = async (): Promise<void> => {
+		if (due) return;
+		due = true;
+		await $.clock.sleep(SHELL_REFRESH);
+		due = false;
+		if (!over && follower === f) f.shellOutput(id, tail.text());
+	};
+	let code: number | null = null;
+	try {
+		// Rien à lire au clavier : une commande qui attend une saisie finit.
+		await $.process.end({ token });
+		for (;;) {
+			const piece = await $.process.read({ token });
+			if (piece.exit) {
+				code = piece.exit.code;
+				end ??= code === 0 ? "" : code === null ? `[arrêtée : ${piece.exit.signal ?? "signal inconnu"}]` : `[code de sortie ${code}]`;
+				break;
+			}
+			tail.add(piece.text);
+			void progress();
+		}
+	} catch (err) {
+		// La fermeture par stop() coupe aussi la lecture.
+		end ??= `[${message(err)}]`;
+	}
+	over = true;
+	running.delete(interrupt);
+	if (follower !== f) return;
+	const out = tail.text(end);
+	f.shellEnd(id, code === 0 && end === "", out);
+	// Le terminal montre ce qui a été lancé, l'agent n'en lit rien.
+	await $.session.append({ message: { type: "system", name: "teskatl.shell", content: [{ type: "text", text: `Teskatl : $ ${command}\n${out.output ?? ""}`.trimEnd() }] } }).catch((err: unknown) => $.ui.log(`commande non affichée : ${message(err)}`, { to: "debug" }));
+	if (hidden) return;
+	await $.session.append({ message: { type: "user", content: [{ type: "text", text: report(command, out.output, out.truncated) }] } }).then(
+		(r: { deny?: string } | undefined) => r?.deny && $.ui.log(`sortie non transmise à l'agent : ${r.deny}`, { to: "debug" }),
+		(err: unknown) => $.ui.log(`sortie non transmise à l'agent : ${message(err)}`, { to: "debug" }),
+	);
+};
+
+const stopShells = (): void => {
+	for (const stop of [...running]) stop();
+};
+
 const cancel = async ($: any, m: Cancel): Promise<void> => {
 	if (!follower || follower.turn !== m.turn_id) return reject(m.command_id, "turn_ended", "ce tour n'est plus en cours");
+	const agent = follower.busy;
 	follower.stop();
-	await $.turn.abort({ turnId: m.turn_id });
+	stopShells();
+	if (agent) await $.turn.abort({ turnId: m.turn_id });
 	ack(m.command_id);
 };
 
@@ -272,7 +351,7 @@ const rename = async ($: any, m: SetTitle): Promise<void> => {
 	const over = () => void (naming === mine && (naming = undefined));
 	renamed.then(over, over);
 	renamed.catch((err: unknown) => $.ui.log(`/rename : ${message(err)}`, { to: "debug" }));
-	await (f.turn !== undefined ? Promise.race([renamed, $.clock.sleep(QUEUED_AFTER)]) : renamed);
+	await (f.busy ? Promise.race([renamed, $.clock.sleep(QUEUED_AFTER)]) : renamed);
 	ack(m.command_id);
 };
 
@@ -323,7 +402,7 @@ const setReasoning = async ($: any, m: SetReasoning): Promise<void> => {
 	const over = () => void (tuning === mine && (tuning = undefined));
 	done.then(over, over);
 	done.catch((err: unknown) => $.ui.log(`/effort : ${message(err)}`, { to: "debug" }));
-	await (f.turn !== undefined ? Promise.race([done, $.clock.sleep(QUEUED_AFTER)]) : done);
+	await (f.busy ? Promise.race([done, $.clock.sleep(QUEUED_AFTER)]) : done);
 	ack(m.command_id);
 };
 
@@ -444,6 +523,7 @@ export const register: Register = (on) => {
 		const before = hello?.agent_session_id;
 		if (!bridge || !before || r.id === undefined || r.id === before) return r;
 		const [reason, relation] = e.id !== undefined ? (["resume", "resumes"] as const) : e.messages?.length ? (["fork", "forks"] as const) : (["new", "follows"] as const);
+		stopShells();
 		follower?.cancelWaits();
 		send({ type: "bye", reason });
 		naming = undefined;

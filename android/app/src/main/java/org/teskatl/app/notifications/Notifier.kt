@@ -211,6 +211,8 @@ class Notifier(private val repo: TeskatlRepository, private val scope: Coroutine
             is SessionEvent.MessageStarted -> if (e.role == MessageRole.AGENT && e.origin !is Origin.Extension) lastText[ref] = e.messageId to e.text
             is SessionEvent.MessageDelta -> lastText.computeIfPresent(ref) { _, (id, t) -> if (id == e.messageId) id to (t + e.text).take(DETAIL_MAX * 4) else id to t }
             is SessionEvent.MessageEnded -> if (e.text != null) lastText.computeIfPresent(ref) { _, (id, t) -> if (id == e.messageId) id to e.text else id to t }
+            // Le texte d'un tour précédent ne dit rien de celui-ci.
+            is SessionEvent.TurnStarted -> lastText.remove(ref)
             is SessionEvent.TurnEnded -> when (e.reason) {
                 TurnEndReason.COMPLETED -> notify(NotificationKind.TURN_ENDED, ref, lastText[ref]?.second)
                 TurnEndReason.ERROR -> notify(NotificationKind.TURN_FAILED, ref, e.error ?: lastText[ref]?.second)

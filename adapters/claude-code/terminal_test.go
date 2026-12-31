@@ -270,6 +270,78 @@ func TestTerminal(t *testing.T) {
 	}
 }
 
+// Les commandes de shell d'un client.
+func TestShell(t *testing.T) {
+	m := newMachine(t)
+	s := open(t, m)
+	output := func() string {
+		for _, ev := range s.seen {
+			if ev.Kind == proto.EventToolCallEnded {
+				return ev.ToolCall.Output
+			}
+		}
+		return ""
+	}
+
+	s.send("!pwd; echo raté >&2; exit 3", "")
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=!pwd; echo raté >&2; exit 3 | outil=failed | fin=end_turn")
+	if got := output(); !strings.Contains(got, m.work) || !strings.Contains(got, "raté") || !strings.HasSuffix(got, "[code de sortie 3]") {
+		t.Errorf("sortie %q", got)
+	}
+	s.send("!!echo discret", "")
+	s.until(proto.EventTurnEnded)
+
+	// L'agent lit la sortie à la demande suivante, sans la voir comme telle.
+	s.send("bonjour", "")
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=bonjour | agent:thought=Je salue. | agent:text=Bonjour. | fin=end_turn")
+	if body, _ := m.fake.body.Load().(string); !strings.Contains(body, "code de sortie 3") || strings.Contains(body, "discret") {
+		t.Errorf("requête %s", body)
+	}
+
+	// Une commande sans fin s'interrompt, avec ce qu'elle a lancé.
+	pid := filepath.Join(m.work, "pid")
+	s.send("!echo prêt; sh -c 'echo $$ > pid; sleep 300'; true", "")
+	if up := s.until(proto.EventToolCallUpdated); up.ToolCall.Output != "prêt" {
+		t.Errorf("sortie partielle %+v", up.ToolCall)
+	}
+	acks, err := s.client.Cancel(proto.Cancel{CommandID: "stop", SessionID: s.id, TurnID: s.info(s.id).TurnID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.accepted(acks)
+	if end := s.until(proto.EventTurnEnded); end.StopReason != proto.StopCancelled {
+		t.Errorf("fin %+v", end)
+	}
+	b, _ := os.ReadFile(pid)
+	time.Sleep(300 * time.Millisecond)
+	if n := strings.TrimSpace(string(b)); n == "" || exec.Command("kill", "-0", n).Run() == nil {
+		t.Errorf("processus %q encore là", n)
+	}
+
+	// Pendant un tour, la commande n'attend pas l'agent.
+	s.send("OUTIL", "")
+	ap := s.until(proto.EventApprovalRequested)
+	s.send("!echo à côté", proto.DeliverySteer)
+	s.until(proto.EventToolCallEnded)
+	if got := output(); got != "à côté" {
+		t.Errorf("sortie %q", got)
+	}
+	s.accept(ap.Approval)
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=OUTIL | agent:text=Je lance. | user/client:text=!echo à côté | outil=completed | accepted/client | outil=completed | agent:text=Fini. | fin=end_turn")
+
+	// Un tour qui commence pendant une commande, et qui finit avant elle.
+	s.send("!sleep 4; echo fini", "")
+	s.send("bonjour", "")
+	s.until(proto.EventTurnEnded)
+	s.until(proto.EventTurnEnded)
+	s.want("user/client:text=bonjour | agent:thought=Je salue. | agent:text=Bonjour. | fin=end_turn")
+	s.until(proto.EventTurnEnded)
+	s.want("outil=completed | fin=end_turn")
+}
+
 // Les questions de l'agent, répondues au terminal ou depuis un client. La
 // session tourne aussi en mode auto, où les demandes d'approbation sont rares.
 func TestQuestions(t *testing.T) {

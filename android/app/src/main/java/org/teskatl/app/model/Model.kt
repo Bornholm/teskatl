@@ -70,7 +70,10 @@ enum class Capability(val wire: String) {
     // Un changement de modèle ou de niveau devient aussi le réglage par défaut
     // des prochaines sessions de l'agent.
     MODEL_DEFAULT("model_default"),
-    TITLE("title");
+    TITLE("title"),
+
+    // « !commande » lance une commande de shell, sans passer par l'agent.
+    SHELL("shell");
 
     companion object {
         // Lit une liste de capacités du contrat, en ignorant les inconnues.
@@ -78,6 +81,12 @@ enum class Capability(val wire: String) {
             wire.mapNotNull { w -> entries.firstOrNull { it.wire == w } }.toSet()
     }
 }
+
+private val SHELL = Regex("""(!!?)\s*[^!\s][\s\S]*""")
+
+// Préfixe d'une commande de shell : « ! », ou « !! » si l'agent n'en sait
+// rien ; null pour une instruction. Même règle que les adaptateurs.
+fun shellPrefix(text: String): String? = SHELL.matchEntire(text.trim())?.groupValues?.get(1)
 
 // États d'une session (10.1).
 enum class SessionState { IDLE, RUNNING, AWAITING_APPROVAL, UNAVAILABLE, ENDED }

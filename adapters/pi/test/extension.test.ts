@@ -9,6 +9,7 @@ import { afterEach, describe, it } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import teskatl from "../index.ts";
 import type { Event } from "../src/protocol.ts";
+import { historyEvents } from "../src/translate.ts";
 import { Channels } from "../src/questions.ts";
 
 type Line = Record<string, unknown> & { type: string; event?: Event };
@@ -23,6 +24,8 @@ class Bench {
 	readonly tools: { name: string }[] = [];
 	title: string | undefined;
 	readonly commands = new Map<string, (args: string, ctx: unknown) => Promise<void>>();
+	/** Messages mis dans la conversation. */
+	readonly told: { customType: string; content: string; details: unknown }[] = [];
 	readonly sent: { content: unknown; options: unknown }[] = [];
 	reload: () => Promise<void> = async () => {
 		await this.fire("session_shutdown", { reason: "reload" });
@@ -97,6 +100,7 @@ class Bench {
 				if (run) void run("", { reload: () => this.reload() });
 				else if (!options.expandPromptTemplates) void this.fire("input", { text: content, source: "extension" });
 			},
+			sendMessage: (m: { customType: string; content: string; details: unknown }) => this.told.push(m),
 			getSessionName: () => this.title,
 			// Comme Pi : l'événement suit, sans être attendu.
 			setSessionName: (name: string) => {
@@ -278,6 +282,53 @@ describe("extension", () => {
 		await b.fire("session_shutdown", { reason: "quit" });
 		await b.until(() => b.of("bye").length === 1);
 		assert.deepEqual(b.of("command_ack").map((a) => [a.command_id, a.code]), [["r2", "agent_busy"], ["r1", "agent_rejected"]]);
+	});
+
+	it("lance une commande de shell, que l'agent lit sans y répondre", async () => {
+		const b = await start();
+		ask(b, "s1", "!pwd; echo raté >&2; exit 3");
+		await b.until(() => b.events("turn_ended").length === 1);
+		assert.equal(b.of("command_ack")[0].status, "accepted");
+		assert.equal(b.sent.length, 0);
+		assert.deepEqual(b.events("message_ended")[0].origin, { kind: "client", command_id: "s1" });
+		const [call] = b.events("tool_call_ended");
+		assert.equal(call.tool_call?.status, "failed");
+		assert.match(call.tool_call?.output ?? "", /tk-ext-[\s\S]*raté\n\[code de sortie 3\]$/);
+		assert.equal(b.told.length, 1);
+		assert.match(b.told[0].content, /\$ pwd;[\s\S]*code de sortie 3/);
+
+		// L'historique redonne les mêmes clés : rien n'apparaît deux fois.
+		const entry = { type: "custom_message", id: "e1", display: true, ...b.told[0] };
+		const keys = (events: Event[]) => events.map((e) => `${e.kind} ${e.key}`);
+		const live = b.lines.flatMap((l) => (l.event?.key ? [l.event] : []));
+		assert.deepEqual(keys(historyEvents([entry as never])), keys(live));
+
+		ask(b, "s2", "!!echo discret");
+		await b.until(() => b.events("turn_ended").length === 2);
+		assert.equal(b.told.length, 1);
+	});
+
+	it("interrompt une commande de shell sans toucher à l'agent", async () => {
+		const b = await start();
+		let aborted = 0;
+		b.ctx.abort = () => aborted++;
+		ask(b, "s1", "!echo prêt; sleep 60");
+		await b.until(() => b.events("tool_call_updated").length === 1);
+		b.send({ type: "cancel", command_id: "x", turn_id: b.events("turn_started")[0].turn_id });
+		await b.until(() => b.events("turn_ended").length === 1);
+		assert.equal(b.events("turn_ended")[0].stop_reason, "cancelled");
+		assert.equal(b.events("tool_call_ended")[0].tool_call?.output, "prêt\n[interrompue]");
+		assert.equal(aborted, 0);
+	});
+
+	it("garde une commande de shell interruptible quand un tour passe", async () => {
+		const b = await start();
+		ask(b, "s1", "!sleep 0.5; echo fini");
+		await b.until(() => b.events("tool_call_started").length === 1);
+		await b.turn("un");
+		await b.until(() => b.events("tool_call_ended").length === 1 && b.events("turn_ended").length === 3);
+		assert.deepEqual(b.events("turn_ended").map((e) => e.stop_reason), ["end_turn", "end_turn", "end_turn"]);
+		assert.equal(b.events("tool_call_ended")[0].turn_id, b.events("turn_started")[2].turn_id);
 	});
 
 	it("exécute une commande d'extension", async () => {

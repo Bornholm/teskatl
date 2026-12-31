@@ -41,6 +41,7 @@ let submit: (p: any) => Promise<any>;
 let commands: any[];
 let aborted: string[];
 let tools: any[];
+let appended: any[];
 let manifest: string;
 let model: string;
 /** Ce que répond /effort. */
@@ -50,7 +51,7 @@ const $ = {
 	plugin: { name: "teskatl", root: "/mod" },
 	fs: { read: async (p: string) => (assert.equal(p, "/mod/.claude-plugin/plugin.json"), manifest) },
 	env: { get: async (n: string) => env[n] },
-	session: { id: async () => session, model: async () => model, cwd: async () => "/travail", version: async () => ({ version: "2" }), messages: async () => [{ role: "user", text: "avant", uuid: "h1", toolUses: [] }] },
+	session: { id: async () => session, model: async () => model, cwd: async () => "/travail", version: async () => ({ version: "2" }), append: async ({ message }: any) => void appended.push(message), messages: async () => [{ role: "user", text: "avant", uuid: "h1", toolUses: [] }] },
 	process: {
 		open: async ({ argv }: any) => {
 			if (argv[0] === "absent") throw new Error("ENOENT");
@@ -62,6 +63,7 @@ const $ = {
 			if (token.closed) throw new Error("fermé");
 			token.sent.push(...text.trimEnd().split("\n").map((l: string) => JSON.parse(l)));
 		},
+		end: async () => {},
 		read: ({ token }: any) => token.read(),
 		close: async ({ token }: any) => token.close(),
 		run: async (argv: string[], { stdin }: any) => runs.push({ argv, stdin }),
@@ -103,7 +105,7 @@ let instance = 0;
 const output = (text: string) => fire("session.append", { door: "command", uuid: "u", message: { type: "user", content: [{ type: "text", text: `<local-command-stdout>${text}</local-command-stdout>` }] } });
 
 beforeEach(async () => {
-	[hooks, children, session, status, runs, env, commands, aborted, tools] = [new Map(), [], "s1", [], [], { HOME: "/moi" }, [], [], []];
+	[hooks, children, session, status, runs, env, commands, aborted, tools, appended] = [new Map(), [], "s1", [], [], { HOME: "/moi", SHELL: "/bin/zsh" }, [], [], [], []];
 	submit = async () => ({});
 	manifest = '{"version":"0.5.0"}';
 	model = "modele";
@@ -159,6 +161,42 @@ test("sessions non suivies", async () => {
 	assert.deepEqual(status, ["commande teskatl introuvable"]);
 	assert.deepEqual(await fire("classic.PermissionRequest", { tool_name: "Bash", tool_input: {} }), {});
 	assert.equal(children.length, 0, "sans pont, le terminal décide seul");
+});
+
+test("commandes de shell", async () => {
+	await start();
+	const run = async (id: string, text: string) => {
+		bridge().say({ type: "prompt", command_id: id, content: [{ type: "text", text }] });
+		await settle();
+		return children.at(-1) as Child;
+	};
+	const last = (kind: string) => sent("event").map((m) => m.event).filter((e) => e.kind === kind).at(-1);
+	const make = await run("a", "!make");
+	assert.equal(sent("command_ack").at(-1).status, "accepted");
+	make.write({ stream: "stderr", text: "\x1b[31mraté\x1b[0m\n" });
+	make.write({ exit: { code: 2 } });
+	await settle();
+	assert.deepEqual([last("tool_call_ended").tool_call.status, last("tool_call_ended").tool_call.output], ["failed", "raté\n[code de sortie 2]"]);
+	assert.equal(last("turn_ended").stop_reason, "end_turn");
+	assert.deepEqual(appended.map((m) => m.type), ["system", "user"]);
+	assert.match(appended[1].content[0].text, /\$ make\nraté/);
+
+	// Le terminal la montre, l'agent n'en sait rien.
+	(await run("b", "!!date")).write({ exit: { code: 0 } });
+	await settle();
+	assert.deepEqual(appended.slice(2).map((m) => m.type), ["system"]);
+
+	// Interrompre ne touche pas à l'agent, qui est libre.
+	const server = await run("c", "!npm start");
+	bridge().say({ type: "cancel", command_id: "x", turn_id: last("turn_started").turn_id });
+	await settle();
+	assert.ok(server.closed);
+	assert.deepEqual([last("turn_ended").stop_reason, last("tool_call_ended").tool_call.output, aborted], ["cancelled", "[interrompue]", []]);
+
+	// Une autre conversation arrête celles de la précédente.
+	const orphan = await run("d", "!npm start");
+	await fire("session.load", {}, async () => ((session = "s2"), { id: "s2" }));
+	assert.ok(orphan.closed);
 });
 
 test("instructions", async () => {

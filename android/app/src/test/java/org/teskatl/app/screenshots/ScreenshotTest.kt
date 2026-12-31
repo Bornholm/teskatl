@@ -247,6 +247,9 @@ class ScreenshotTest {
     )
 
     @Test
+    fun conversationShell() = conv("conversation_shell", conversation(ATLAS, session = { it.copy(state = SessionState.RUNNING) }, text = "!git status --short", upTo = 30))
+
+    @Test
     fun conversationNoSteer() = conv("conversation_no_steer", conversation(CONSOLE, text = "Ajoute aussi un test pour un code avec des majuscules."))
 
     @Test

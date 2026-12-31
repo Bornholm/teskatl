@@ -8,6 +8,9 @@ export const MAX_OUTPUT = 16 << 10;
 /** Taille maximale des arguments d'un outil relayés, encodés. */
 export const MAX_ARGUMENTS = 64 << 10;
 
+/** Balise de la sortie d'une commande de shell donnée à l'agent (shell.ts). */
+export const SHELL_TAG = "teskatl-shell";
+
 /** Bloc d'une ligne, dans la forme de l'API Messages. */
 export interface Block {
 	type: string;
@@ -73,6 +76,6 @@ export function typed(s: string): { text: string; command: boolean } | undefined
 	const shell = tag("bash-input", s);
 	if (shell !== undefined) return { text: `!${shell}`, command: true };
 	if (s.trim() === "" || /^\s*<(bash-stdout|bash-stderr|local-command-|command-|system-reminder|task-notification)/.test(s)) return undefined;
-	if (/^\[Request interrupted by user/.test(s)) return undefined;
+	if (/^\[Request interrupted by user/.test(s) || s.includes(`<${SHELL_TAG}>`)) return undefined;
 	return { text: s, command: false };
 }
