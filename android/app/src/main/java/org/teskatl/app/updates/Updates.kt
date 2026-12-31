@@ -149,6 +149,7 @@ class Updates(
     private fun fetch(release: Release, step: (Float) -> Unit): Download {
         val out = File(dir, release.file)
         if (out.isFile && out.inputStream().use { matches(it, release, null) {} } && installable(out)) return Download.Ready(out)
+        out.delete()
         dir.mkdirs()
         val part = File(dir, "download.part")
         try {

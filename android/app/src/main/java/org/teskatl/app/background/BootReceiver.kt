@@ -13,8 +13,9 @@ import org.teskatl.app.TeskatlApplication
 
 // Au démarrage du téléphone, ou après une mise à jour de l'application,
 // qui arrête le service, relance le suivi si les réglages le demandent
-// et qu'une machine est appairée. Android peut le refuser : le refus est
-// gardé et dit dans les réglages ; le suivi reprendra à l'ouverture.
+// et qu'une machine est appairée. Android peut le refuser : le suivi
+// reprendra à l'ouverture. Les réglages disent le refus au démarrage du
+// téléphone, sous le réglage qui le demande.
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val boot = intent.action == Intent.ACTION_BOOT_COMPLETED

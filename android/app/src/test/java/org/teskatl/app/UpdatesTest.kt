@@ -174,9 +174,15 @@ class UpdatesTest {
         runCurrent()
         assertEquals(1, s.source.downloads)
         file.writeBytes(ByteArray(apk.size))
+        s.source.down = true
         s.updates.download()
         runCurrent()
-        assertEquals(2, s.source.downloads)
+        assertFalse(file.exists())
+        s.source.down = false
+        file.writeBytes(ByteArray(apk.size))
+        s.updates.download()
+        runCurrent()
+        assertEquals(3, s.source.downloads)
         assertArrayEquals(apk, file.readBytes())
     }
 
