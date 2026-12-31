@@ -50,7 +50,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createLocalBashOperations, VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { RELOAD_COMMAND } from "./src/commands.ts";
 import { DeltaCoalescer } from "./src/coalesce.ts";
 import { DaemonLink, defaultDaemonCommand, defaultSocketPath, type LinkStatus } from "./src/connection.ts";
@@ -59,6 +59,7 @@ import { localPrompt, PromptSpan } from "./src/localprompt.ts";
 import { obsoleteWarning } from "./src/obsolete.ts";
 import { listModels, modelId, readsImages, reasoningOf, type PiModel } from "./src/models.ts";
 import { noteEvents, NoteTracker, type ExtensionNote } from "./src/notes.ts";
+import { Shells } from "./src/shell.ts";
 import { OfferManager, offeredText } from "./src/offers.ts";
 import { PromptHandler } from "./src/prompts.ts";
 import { followed } from "./src/modes.ts";
@@ -153,6 +154,7 @@ function getSupportedLevel(model: ExtensionContext["model"], level: string) {
 class Runtime {
 	readonly translator: Translator;
 	readonly prompts: PromptHandler;
+	readonly shells: Shells;
 	readonly offers: OfferManager;
 	readonly questions: QuestionManager;
 	private readonly unsubscribe: (() => void)[] = [];
@@ -241,6 +243,18 @@ class Runtime {
 		});
 		this.listen(Channels.blocked, (data) => this.questions.onBlocked(data));
 		this.listen(Channels.answerResult, (data) => this.questions.onAnswerResult(data));
+		this.shells = new Shells({
+			cwd: () => this.ctx.cwd,
+			operations: () => createLocalBashOperations(),
+			translator: this.translator,
+			emit: (events) => this.emit(events),
+			sendAck: (ack) => this.link.send(ack),
+			// Sans option : pendant un tour, l'agent la lit à l'étape suivante ;
+			// sinon, à la prochaine instruction.
+			tell: (message) => this.pi.sendMessage(message),
+			notify: (text) => this.notify(text),
+			log,
+		});
 		this.prompts = new PromptHandler({
 			sendAck: (ack) => this.link.send(ack),
 			agent: { sendUserMessage: (content, options) => this.pi.sendUserMessage(content, options) },
@@ -248,6 +262,7 @@ class Runtime {
 			log,
 			commands: {
 				list: () => this.pi.getCommands(),
+				shell: (p, command) => void this.shells.run(p, command),
 				show: (id, content) => this.emit(this.translator.command(id, content)),
 				reload: (id, content) => this.reload(id, content),
 			},
@@ -428,8 +443,9 @@ class Runtime {
 			reject(Codes.turnEnded, turn ? `le tour ${c.turn_id} est terminé, le tour en cours est ${turn}` : `le tour ${c.turn_id} est terminé`);
 			return;
 		}
+		this.shells.stop();
 		try {
-			this.ctx.abort();
+			if (this.translator.busy) this.ctx.abort();
 		} catch (err) {
 			reject(Codes.agentRejected, `interruption impossible : ${err instanceof Error ? err.message : String(err)}`);
 			return;
@@ -576,6 +592,7 @@ class Runtime {
 			Capabilities.models,
 			Capabilities.reasoning,
 			Capabilities.title,
+			Capabilities.shell,
 		];
 		if (this.imagesAllowed()) caps.push(Capabilities.images);
 		if (this.ctx.mode === "tui" && this.hasTool(ASK_TOOL)) caps.push(Capabilities.questions);
@@ -603,7 +620,7 @@ class Runtime {
 			tasks: this.tasks,
 			extra: { [EXTRA_KEY]: { session_file: sm.getSessionFile() ?? null, mode: this.ctx.mode } },
 		};
-		if (this.translator.busy || !this.ctx.isIdle()) {
+		if (this.translator.currentTurn || !this.ctx.isIdle()) {
 			hello.state = "running";
 			hello.turn_id = this.translator.currentTurn;
 		}
@@ -657,6 +674,7 @@ class Runtime {
 		this.questions.shutdown();
 		this.deltas.flush();
 		this.prompts.dispose();
+		this.shells.dispose();
 		const sm = this.ctx.sessionManager;
 		try {
 			(globalThis as GlobalWithPrevious)[PREVIOUS] = { file: sm.getSessionFile(), id: sm.getSessionId() };

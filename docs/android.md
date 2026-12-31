@@ -82,6 +82,8 @@ A conversation opens on its latest events. `TimelineSource` reads the end of the
 
 Consecutive successful tool calls fold into one line. A running, refused or failed call keeps its own line, with the reason of the failure.
 
+Start an instruction with `!` to run a shell command on the machine, for example `!git status`. A line above the field reminds you that it runs without the agent's permission checks. See the pages on [Pi](pi-adapter.md#shell-commands) and [Claude Code](claude-code-adapter.md#shell-commands).
+
 A banner under the header says when the agent still runs an older Teskatl adapter than its machine, and gives the command to send: `/reload-plugins` for Claude Code, `/reload` for Pi.
 
 ### Questions, tasks and terminal dialogs

@@ -6,6 +6,7 @@
 
 import { noteEvents } from "./notes.ts";
 import type { Content, Event, ToolCall } from "./protocol.ts";
+import { SHELL_TYPE, shellEvents } from "./shell.ts";
 
 /** Taille maximale d'une sortie d'outil relayée. */
 export const MAX_OUTPUT = 16 << 10;
@@ -61,6 +62,7 @@ export interface PiEntry {
 	customType?: string;
 	content?: string | PiPart[];
 	display?: boolean;
+	details?: unknown;
 }
 
 export interface PiStreamEvent {
@@ -173,6 +175,10 @@ export function historyEvents(entries: PiEntry[]): Event[] {
 	for (const entry of entries) {
 		if (entry.type === "custom_message") {
 			const at = dateOf(entry.timestamp);
+			if (entry.customType === SHELL_TYPE) {
+				out.push(...shellEvents(entry.details).map((e) => (at ? { ...e, at } : e)));
+				continue;
+			}
 			out.push(...noteEvents(entry, `h.${entry.id}`, toContent(entry.content)).map((e) => (at ? { ...e, at } : e)));
 			continue;
 		}
@@ -272,6 +278,9 @@ export class Translator {
 	private turnN = 0;
 	private msgN = 0;
 	private turnId: string | undefined;
+	/** Ce tour n'est que celui de commandes de shell : l'agent est libre. */
+	private shellTurn = false;
+	private shells = new Set<string>();
 	private lastError: string | undefined;
 	private ids = new WeakMap<object, string>();
 	/** Clé de chaque message en cours, par identifiant. */
@@ -288,9 +297,9 @@ export class Translator {
 		this.prefix = prefix;
 	}
 
-	/** Un tour est en cours. */
+	/** L'agent travaille. */
 	get busy(): boolean {
-		return this.turnId !== undefined;
+		return this.turnId !== undefined && !this.shellTurn;
 	}
 
 	/** Le tour en cours, s'il y en a un. */
@@ -310,10 +319,53 @@ export class Translator {
 	}
 
 	private startTurn(out: Event[]): void {
-		if (this.turnId) return;
+		if (this.busy) return;
+		out.push(...this.endShellTurn(false));
+		this.openTurn(out);
+	}
+
+	private openTurn(out: Event[]): void {
 		this.turnId = `${this.prefix}t${++this.turnN}`;
 		this.lastError = undefined;
 		out.push({ kind: "turn_started", turn_id: this.turnId });
+	}
+
+	/**
+	 * Une commande de shell démarre. Hors d'un tour, elle en ouvre un : les
+	 * clients la voient en cours et peuvent l'interrompre.
+	 */
+	shellStart(id: string, command: string, commandId: string, client: string | undefined, content: Content[]): Event[] {
+		const out: Event[] = [];
+		if (!this.turnId) this.openShellTurn(out);
+		this.shells.add(id);
+		const [started, ended, call] = shellEvents({ id, command, content }) as [Event, Event, Event];
+		const origin = { kind: "client", command_id: commandId, client };
+		out.push({ ...started, turn_id: this.turnId, origin }, { ...ended, turn_id: this.turnId, origin }, { ...call, turn_id: this.turnId });
+		return out;
+	}
+
+	private openShellTurn(out: Event[]): void {
+		this.openTurn(out);
+		this.shellTurn = true;
+	}
+
+	shellUpdate(id: string, output: Pick<ToolCall, "output" | "truncated">): Event[] {
+		return output.output ? [{ kind: "tool_call_updated", turn_id: this.turnId, tool_call: { id, ...output } }] : [];
+	}
+
+	shellEnd(id: string, ok: boolean, output: Pick<ToolCall, "output" | "truncated">, interrupted: boolean): Event[] {
+		this.shells.delete(id);
+		const out: Event[] = [{ kind: "tool_call_ended", turn_id: this.turnId, tool_call: { id, status: ok ? "completed" : "failed", ...output }, key: toolKey(id) }];
+		if (this.shells.size === 0) out.push(...this.endShellTurn(interrupted));
+		return out;
+	}
+
+	private endShellTurn(interrupted: boolean): Event[] {
+		if (!this.shellTurn) return [];
+		const ev: Event = { kind: "turn_ended", turn_id: this.turnId, stop_reason: interrupted ? "cancelled" : "end_turn" };
+		this.turnId = undefined;
+		this.shellTurn = false;
+		return [ev];
 	}
 
 	private idFor(message: object): string {
@@ -334,7 +386,7 @@ export class Translator {
 
 	/** Pi est stable : fin du tour. */
 	agentSettled(aborted: boolean): Event[] {
-		if (!this.turnId) return [];
+		if (!this.busy) return [];
 		const ev: Event = { kind: "turn_ended", turn_id: this.turnId, stop_reason: "end_turn" };
 		if (aborted) {
 			ev.stop_reason = "cancelled";
@@ -348,7 +400,10 @@ export class Translator {
 		// Message utilisateur dont la fin n'est jamais venue (interruption) :
 		// son contenu montré ne servira plus.
 		this.shown.clear();
-		return [ev];
+		const out = [ev];
+		// Une commande de shell encore en cours reste interruptible.
+		if (this.shells.size > 0) this.openShellTurn(out);
+		return out;
 	}
 
 	/**

@@ -77,6 +77,10 @@ const (
 	CapLocalUI = "local_ui"
 	// CapSessionLinks : la session signale reprises et dérivations.
 	CapSessionLinks = "session_links"
+	// CapShell : une instruction qui commence par « ! » est une commande de
+	// shell, lancée telle quelle dans le répertoire de la session. L'agent en
+	// lit la sortie sans y répondre ; après « !! », il n'en sait rien.
+	CapShell = "shell"
 )
 
 // États d'une session (voir 10.1).

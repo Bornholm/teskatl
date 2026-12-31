@@ -6,7 +6,7 @@
 // résultat. Leurs demandes d'approbation, elles, sont relayées : le terminal
 // les pose à la personne comme les autres.
 
-import type { Content, Event, Origin, Outgoing, Question, Questionnaire, QuestionResolution, Reasoning, Resolution } from "./protocol.ts";
+import type { Content, Event, Origin, Outgoing, Question, Questionnaire, QuestionResolution, Reasoning, Resolution, ToolCall } from "./protocol.ts";
 import { reasoningOf } from "./models.ts";
 import { answersOf } from "./questions.ts";
 import { args, output, text, textOf, typed, type Block } from "./text.ts";
@@ -29,6 +29,8 @@ export const isDialog = (tool: string): boolean => Object.hasOwn(DIALOGS, tool);
 
 /** Lignes d'utilisateur que personne n'a écrites. */
 const AUTOMATIC = new Set(["task-notification", "peer", "peer-send-message", "projects-relay", "coordinator", "observer", "observer-activity", "engine"]);
+
+type Ending = "answer" | "aborted" | "refusal" | "error";
 
 interface Call {
 	/** L'outil a été lancé. */
@@ -53,6 +55,9 @@ interface Asked {
 export class Follower {
 	/** Le tour en cours. */
 	turn: string | undefined;
+	/** Ce tour n'est que celui de commandes de shell : l'agent est libre. */
+	private shellTurn: string | undefined;
+	private shells = new Set<string>();
 	private readonly out: (m: Outgoing) => void;
 	private readonly prefix: string;
 	private n = 0;
@@ -82,6 +87,11 @@ export class Follower {
 		this.out = out;
 		this.model = model;
 		this.reasoning = reasoning;
+	}
+
+	/** L'agent travaille. */
+	get busy(): boolean {
+		return this.turn !== undefined && this.turn !== this.shellTurn;
 	}
 
 	private emit(event: Event): void {
@@ -119,7 +129,7 @@ export class Follower {
 
 	/** Une commande locale a fini : elle n'ouvre pas de tour, sa sortie est tout ce qu'on en voit. */
 	commandDone(result: string | undefined): void {
-		if (this.turn) return;
+		if (this.busy) return;
 		this.flushHeld();
 		if (!result?.trim()) return;
 		const m = { message_id: this.id("m"), role: "agent" as const };
@@ -131,7 +141,7 @@ export class Follower {
 
 	turnStart(turnId: string): void {
 		if (this.turn === turnId) return;
-		if (this.turn) this.turnEnd(this.turn, "aborted");
+		if (this.turn) this.closeTurn(this.busy ? "aborted" : "answer");
 		this.turn = turnId;
 		this.stopped = false;
 		this.lastText = "";
@@ -170,8 +180,14 @@ export class Follower {
 		this.cancelWaits();
 	}
 
-	turnEnd(turnId: string, reason: "answer" | "aborted" | "refusal" | "error"): void {
+	turnEnd(turnId: string, reason: Ending): void {
 		if (this.turn !== turnId) return;
+		this.closeTurn(reason);
+		// Une commande de shell encore en cours reste interruptible.
+		if (this.shells.size > 0) this.openShellTurn();
+	}
+
+	private closeTurn(reason: Ending): void {
 		this.stepEnd();
 		this.cancelWaits();
 		for (const [id, c] of this.calls) {
@@ -180,10 +196,45 @@ export class Follower {
 		this.calls.clear();
 		this.asked = [];
 		const stop = this.stopped ? "cancelled" : ({ answer: "end_turn", aborted: "cancelled", refusal: "refusal", error: "error" } as const)[reason];
-		const ev: Event = { kind: "turn_ended", turn_id: turnId, stop_reason: stop };
+		const ev: Event = { kind: "turn_ended", turn_id: this.turn, stop_reason: stop };
 		if (stop === "error" && this.lastText) ev.error = this.lastText;
 		this.emit(ev);
 		this.turn = undefined;
+		this.shellTurn = undefined;
+	}
+
+	// --- Commandes de shell d'un client ---
+
+	/**
+	 * Une commande démarre. Hors d'un tour, elle en ouvre un : les clients la
+	 * voient en cours et peuvent l'interrompre.
+	 */
+	shellStart(command: string, origin: Origin, shown: Content[]): string {
+		const id = this.id("sh");
+		if (!this.turn) this.openShellTurn();
+		this.shells.add(id);
+		const m = { turn_id: this.turn, message_id: this.id("m"), role: "user" as const, content: shown, origin };
+		this.emit({ kind: "message_started", ...m });
+		this.emit({ kind: "message_ended", ...m, status: "complete" });
+		this.emit({ kind: "tool_call_started", turn_id: this.turn, key: `tool:${id}`, tool_call: { id, name: "shell", status: "in_progress", ...args({ command }) } });
+		return id;
+	}
+
+	private openShellTurn(): void {
+		this.turn = this.shellTurn = this.id("t");
+		this.stopped = false;
+		this.lastText = "";
+		this.emit({ kind: "turn_started", turn_id: this.turn });
+	}
+
+	shellOutput(id: string, out: Pick<ToolCall, "output" | "truncated">): void {
+		if (out.output) this.emit({ kind: "tool_call_updated", turn_id: this.turn, tool_call: { id, ...out } });
+	}
+
+	shellEnd(id: string, ok: boolean, out: Pick<ToolCall, "output" | "truncated">): void {
+		this.shells.delete(id);
+		this.emit({ kind: "tool_call_ended", turn_id: this.turn, key: `tool:${id}`, tool_call: { id, status: ok ? "completed" : "failed", ...out } });
+		if (this.shellTurn && this.shells.size === 0) this.closeTurn("answer");
 	}
 
 	// --- Réponse de l'agent ---
@@ -269,7 +320,7 @@ export class Follower {
 		// Une consigne que le tour précédent n'a pas lue ouvre le suivant.
 		const i = this.queued.indexOf(t.text);
 		if (i >= 0) this.queued.splice(i, 1);
-		if (this.turn && door === "prompt") {
+		if (this.busy && door === "prompt") {
 			this.user(uuid, t.text);
 			return;
 		}

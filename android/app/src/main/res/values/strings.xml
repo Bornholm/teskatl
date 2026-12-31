@@ -244,6 +244,9 @@
     <string name="hint_unavailable">Session indisponible : l\'instruction sera mise en file d\'envoi.</string>
     <string name="history_start">Début de l\'historique disponible. Les échanges antérieurs au raccordement ne sont pas fournis par cette session.</string>
     <string name="input_placeholder">Écrire une instruction</string>
+    <string name="shell_help">Commande shell, lancée telle quelle sur %1$s, sans les autorisations de l\'agent. L\'agent en lira la sortie.</string>
+    <string name="shell_hidden_help">Commande shell, lancée telle quelle sur %1$s, sans les autorisations de l\'agent. L\'agent n\'en saura rien.</string>
+    <string name="shell_run">Lancer la commande</string>
     <string name="input_placeholder_pending">Préparer une instruction</string>
     <string name="interrupt_pending">Interruption demandée</string>
     <string name="interrupt_turn">Interrompre le tour</string>

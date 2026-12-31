@@ -186,6 +186,7 @@ export const Capabilities = {
 	toolDetails: "tool_details",
 	localUI: "local_ui",
 	sessionLinks: "session_links",
+	shell: "shell",
 } as const;
 
 // Messages de l'adaptateur vers le démon.
