@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -82,15 +83,13 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
 
     override fun post(n: Posted) {
         if (!allowed()) return
-        dropEmptySummaries()
-        nm.notify(n.key, ID, build(n, n.content.actions, kindText(n.content), timeout = null, silent = n.quiet))
-        summary(n.content.ref, Channels.of(n.content.kind))
+        changing {
+            nm.notify(n.key, ID, build(n, n.content.actions, kindText(n.content), timeout = null, silent = n.quiet))
+            summary(n)
+        }
     }
 
-    override fun cancel(key: String) {
-        nm.cancel(key, ID)
-        dropEmptySummaries()
-    }
+    override fun cancel(key: String) = changing { nm.cancel(key, ID) }
 
     override fun decided(n: Posted, decision: ApprovalDecision, result: ApprovalReplyResult) {
         if (!allowed()) return
@@ -108,13 +107,30 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
         )
         // Android retire le résultat à l'échéance mais garde le résumé du
         // groupe, qui resterait seul et vide : il est retiré après.
-        if (!failed) {
-            val g = group(n.content.ref)
-            main.postDelayed({ dropEmptySummary(g) }, RESULT_SHOWN_MS + 1_000)
-        }
+        if (!failed) main.postDelayed({ changing {} }, RESULT_SHOWN_MS)
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private val sweeper = Runnable { sweep() }
+    private var changedAt = 0L
+
+    // Android applique émissions et retraits en différé : relue aussitôt, la
+    // liste montre encore une notification retirée, et le résumé de son groupe
+    // resterait seul ; ou pas encore une nouvelle, qui partirait avec son
+    // résumé. Les résumés vides sont donc cherchés après [SETTLE_MS] sans
+    // changement.
+    private fun changing(change: () -> Unit): Unit = synchronized(sweeper) {
+        changedAt = SystemClock.uptimeMillis()
+        main.removeCallbacks(sweeper)
+        change()
+        main.postDelayed(sweeper, SETTLE_MS)
+    }
+
+    private fun sweep(): Unit = synchronized(sweeper) {
+        // Changement survenu pendant l'attente du verrou : une autre
+        // recherche est prévue.
+        if (SystemClock.uptimeMillis() - changedAt >= SETTLE_MS) dropEmptySummaries()
+    }
 
     private fun kindText(c: NotificationContent): String {
         val label = context.getString(
@@ -197,10 +213,14 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
     }
 
     // Résumé du groupe d'une session : nécessaire pour qu'Android regroupe.
-    private fun summary(ref: SessionRef, channel: String) {
-        val g = group(ref)
-        val n = Notification.Builder(context, channel)
+    // Son titre ne se voit que s'il reste seul, le temps d'être retiré.
+    private fun summary(posted: Posted) {
+        val c = posted.content
+        val g = group(c.ref)
+        val n = Notification.Builder(context, Channels.of(c.kind))
             .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.notif_destination, c.machineName, c.sessionName))
+            .setContentIntent(openIntent(context, c.ref, null, g))
             .setGroup(g)
             .setGroupSummary(true)
             .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
@@ -208,10 +228,6 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .build()
         nm.notify(g, SUMMARY_ID, n)
-    }
-
-    private fun dropEmptySummary(g: String) {
-        if (active().none { it.id == ID && it.notification.group == g }) nm.cancel(g, SUMMARY_ID)
     }
 
     // Tous les résumés restés seuls : un retrait différé peut avoir été
@@ -265,6 +281,8 @@ class AndroidNotifications(private val context: Context) : NotificationSink {
         private const val SUMMARY_ID = 2
         // Durée d'affichage du résultat d'une décision.
         private const val RESULT_SHOWN_MS = 15_000L
+        // Délai laissé à Android pour appliquer un changement.
+        private const val SETTLE_MS = 1_000L
         const val ACTION_DECIDE = "org.teskatl.app.DECIDE"
         const val ACTION_OPEN = "org.teskatl.app.OPEN"
         const val EXTRA_MACHINE = "machine"

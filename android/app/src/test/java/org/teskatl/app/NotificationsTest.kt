@@ -62,8 +62,32 @@ class NotificationsTest {
         nm.cancel(n.key, AndroidNotifications.ID)
         assertEquals(1, nm.activeNotifications.size)
         sink.post(n.copy(key = "turn_ended:m1:s2", content = n.content.copy(ref = SessionRef("m1", "s2"))))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertEquals(listOf("turn_ended:m1:s2"), nm.activeNotifications.filter { it.id == AndroidNotifications.ID }.map { it.tag })
         assertEquals(1, nm.activeNotifications.count { it.id != AndroidNotifications.ID })
+    }
+
+    // Retrait par l'app : le résumé n'est cherché qu'une fois le retrait
+    // appliqué par Android, et reste tant que le groupe a une notification.
+    @Test
+    fun summaryGoesAfterTheLastCancel() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val sink = AndroidNotifications(context)
+        val looper = shadowOf(Looper.getMainLooper())
+        val n = Posted("turn_ended:m1:s1", NotificationContent(NotificationKind.TURN_ENDED, SessionRef("m1", "s1"), "Poste", "projet", null, null, true, listOf(NotificationAction.OPEN)))
+        sink.post(n)
+        sink.post(n.copy(key = "file_received:m1:s1"))
+        sink.cancel(n.key)
+        looper.idleFor(Duration.ofSeconds(1))
+        assertEquals(2, nm.activeNotifications.size)
+
+        sink.cancel("file_received:m1:s1")
+        // Pas aussitôt : la liste relue pourrait être périmée.
+        assertEquals(1, nm.activeNotifications.size)
+        looper.idleFor(Duration.ofSeconds(1))
+        assertEquals(0, nm.activeNotifications.size)
     }
 
     // Résumé resté vide d'un processus précédent : retiré au démarrage.
