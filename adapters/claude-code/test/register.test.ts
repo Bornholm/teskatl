@@ -193,6 +193,17 @@ test("commandes de shell", async () => {
 	assert.ok(server.closed);
 	assert.deepEqual([last("turn_ended").stop_reason, last("tool_call_ended").tool_call.output, aborted], ["cancelled", "[interrompue]", []]);
 
+	// Un tour passe pendant une commande : elle finit dans le sien.
+	const slow = await run("e", "!make");
+	const own = last("turn_started").turn_id;
+	await fire("turn.start", { turnId: "t", text: "salut" });
+	await fire("turn.complete", { turnId: "t", reason: "answer" });
+	assert.notEqual(last("turn_started").turn_id, "t", "la commande reste interruptible");
+	slow.write({ exit: { code: 0 } });
+	await settle();
+	assert.equal(last("tool_call_ended").turn_id, own);
+	assert.equal(last("turn_ended").turn_id, last("turn_started").turn_id);
+
 	// Une autre conversation arrête celles de la précédente.
 	const orphan = await run("d", "!npm start");
 	await fire("session.load", {}, async () => ((session = "s2"), { id: "s2" }));

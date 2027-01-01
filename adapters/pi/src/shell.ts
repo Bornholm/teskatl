@@ -4,9 +4,9 @@
 // lance elle-même, avec le shell de Pi, et met leur sortie dans la
 // conversation.
 
-import type { CommandAck, Content, Event, Prompt } from "./protocol.ts";
+import type { CommandAck, Content, Event, Origin, Prompt } from "./protocol.ts";
 import { Codes } from "./protocol.ts";
-import type { Translator } from "./translate.ts";
+import { MAX_OUTPUT, type Translator } from "./translate.ts";
 
 /** Type du message qui garde une commande dans la conversation de Pi. */
 export const SHELL_TYPE = "teskatl-shell";
@@ -14,8 +14,6 @@ export const SHELL_TYPE = "teskatl-shell";
 const TIMEOUT = 10 * 60;
 /** Délai entre deux sorties partielles, en ms. */
 const REFRESH = 1000;
-/** Taille maximale d'une sortie relayée. */
-const MAX_OUTPUT = 16 << 10;
 
 export interface ShellCommand {
 	command: string;
@@ -34,6 +32,7 @@ interface Details extends Output {
 	id: string;
 	command: string;
 	content: Content[];
+	origin?: Origin;
 	/** Absent tant que la commande tourne. */
 	ok?: boolean;
 }
@@ -42,7 +41,7 @@ interface Details extends Output {
 export function shellEvents(details: unknown): Event[] {
 	const d = details as Details | undefined;
 	if (typeof d?.id !== "string" || typeof d.command !== "string" || !Array.isArray(d.content)) return [];
-	const m = { message_id: `${d.id}.m`, role: "user" as const, content: d.content, key: `shell:${d.id}` };
+	const m = { message_id: `${d.id}.m`, role: "user" as const, content: d.content, key: `shell:${d.id}`, ...(d.origin ? { origin: d.origin } : {}) };
 	const out: Event[] = [
 		{ kind: "message_started", ...m },
 		{ kind: "message_ended", ...m, status: "complete" },
@@ -69,7 +68,7 @@ export class Tail {
 	text(end = ""): Output {
 		// Couleurs et déplacements du curseur.
 		const clean = this.s.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\s+$/, "");
-		const room = MAX_OUTPUT - end.length - 1;
+		const room = MAX_OUTPUT - (end ? end.length + 1 : 0);
 		const output = [clean.slice(-room), end].filter(Boolean).join("\n");
 		return { ...(output ? { output } : {}), ...(this.cut || clean.length > room ? { truncated: true } : {}) };
 	}
@@ -111,12 +110,15 @@ export class Shells {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let ok = false;
 		let end = "";
+		let accepted = false;
+		const origin: Origin = { kind: "client", command_id: p.command_id, client: p.origin?.client };
 		try {
 			const operations = host.operations();
 			const cwd = host.cwd();
 			this.running.add(abort);
-			host.emit(host.translator.shellStart(id, command, p.command_id, p.origin?.client, content));
+			host.emit(host.translator.shellStart(id, command, origin, content));
 			host.sendAck({ type: "command_ack", command_id: p.command_id, status: "accepted" });
+			accepted = true;
 			try {
 				const { exitCode } = await operations.exec(command, cwd, {
 					signal: abort.signal,
@@ -145,11 +147,12 @@ export class Shells {
 				host.notify(`Teskatl : ${said}`);
 				return;
 			}
-			const details: Details = { id, command, content, ok, ...output };
+			const details: Details = { id, command, content, origin, ok, ...output };
 			host.tell({ customType: SHELL_TYPE, content: `La personne a lancé cette commande elle-même, depuis Teskatl. Sa sortie est donnée pour information : ne la commente que si elle le demande.\n${said}`, display: true, details });
 		} catch (err) {
 			this.running.delete(abort);
 			host.log(`commande de shell : ${String(err)}`);
+			if (accepted) return;
 			host.sendAck({ type: "command_ack", command_id: p.command_id, status: "rejected", code: Codes.agentRejected, message: err instanceof Error ? err.message : String(err) });
 		}
 	}

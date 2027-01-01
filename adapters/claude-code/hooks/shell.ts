@@ -33,7 +33,7 @@ export class Tail {
 	text(end = ""): { output?: string; truncated?: boolean } {
 		// Couleurs et déplacements du curseur.
 		const clean = this.s.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\s+$/, "");
-		const room = MAX_OUTPUT - end.length - 1;
+		const room = MAX_OUTPUT - (end ? end.length + 1 : 0);
 		const output = [clean.slice(-room), end].filter(Boolean).join("\n");
 		return { ...(output ? { output } : {}), ...(this.cut || clean.length > room ? { truncated: true } : {}) };
 	}
