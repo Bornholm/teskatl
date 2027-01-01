@@ -5,7 +5,7 @@
 // les états de Pi s'arrêtent ici ; seul le modèle commun en sort.
 
 import { noteEvents } from "./notes.ts";
-import type { Content, Event, ToolCall } from "./protocol.ts";
+import type { Content, Event, Origin, ToolCall } from "./protocol.ts";
 import { SHELL_TYPE, shellEvents } from "./shell.ts";
 
 /** Taille maximale d'une sortie d'outil relayée. */
@@ -280,7 +280,8 @@ export class Translator {
 	private turnId: string | undefined;
 	/** Ce tour n'est que celui de commandes de shell : l'agent est libre. */
 	private shellTurn = false;
-	private shells = new Set<string>();
+	/** Commandes de shell en cours, et le tour où chacune a commencé. */
+	private shells = new Map<string, string | undefined>();
 	private lastError: string | undefined;
 	private ids = new WeakMap<object, string>();
 	/** Clé de chaque message en cours, par identifiant. */
@@ -334,13 +335,12 @@ export class Translator {
 	 * Une commande de shell démarre. Hors d'un tour, elle en ouvre un : les
 	 * clients la voient en cours et peuvent l'interrompre.
 	 */
-	shellStart(id: string, command: string, commandId: string, client: string | undefined, content: Content[]): Event[] {
+	shellStart(id: string, command: string, origin: Origin, content: Content[]): Event[] {
 		const out: Event[] = [];
 		if (!this.turnId) this.openShellTurn(out);
-		this.shells.add(id);
-		const [started, ended, call] = shellEvents({ id, command, content }) as [Event, Event, Event];
-		const origin = { kind: "client", command_id: commandId, client };
-		out.push({ ...started, turn_id: this.turnId, origin }, { ...ended, turn_id: this.turnId, origin }, { ...call, turn_id: this.turnId });
+		this.shells.set(id, this.turnId);
+		const [started, ended, call] = shellEvents({ id, command, content, origin }) as [Event, Event, Event];
+		out.push({ ...started, turn_id: this.turnId }, { ...ended, turn_id: this.turnId }, { ...call, turn_id: this.turnId });
 		return out;
 	}
 
@@ -350,12 +350,13 @@ export class Translator {
 	}
 
 	shellUpdate(id: string, output: Pick<ToolCall, "output" | "truncated">): Event[] {
-		return output.output ? [{ kind: "tool_call_updated", turn_id: this.turnId, tool_call: { id, ...output } }] : [];
+		return output.output ? [{ kind: "tool_call_updated", turn_id: this.shells.get(id), tool_call: { id, ...output } }] : [];
 	}
 
 	shellEnd(id: string, ok: boolean, output: Pick<ToolCall, "output" | "truncated">, interrupted: boolean): Event[] {
+		const turn_id = this.shells.get(id);
 		this.shells.delete(id);
-		const out: Event[] = [{ kind: "tool_call_ended", turn_id: this.turnId, tool_call: { id, status: ok ? "completed" : "failed", ...output }, key: toolKey(id) }];
+		const out: Event[] = [{ kind: "tool_call_ended", turn_id, tool_call: { id, status: ok ? "completed" : "failed", ...output }, key: toolKey(id) }];
 		if (this.shells.size === 0) out.push(...this.endShellTurn(interrupted));
 		return out;
 	}

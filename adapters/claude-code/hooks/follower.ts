@@ -57,7 +57,8 @@ export class Follower {
 	turn: string | undefined;
 	/** Ce tour n'est que celui de commandes de shell : l'agent est libre. */
 	private shellTurn: string | undefined;
-	private shells = new Set<string>();
+	/** Commandes de shell en cours, et le tour où chacune a commencé. */
+	private shells = new Map<string, string | undefined>();
 	private readonly out: (m: Outgoing) => void;
 	private readonly prefix: string;
 	private n = 0;
@@ -212,7 +213,7 @@ export class Follower {
 	shellStart(command: string, origin: Origin, shown: Content[]): string {
 		const id = this.id("sh");
 		if (!this.turn) this.openShellTurn();
-		this.shells.add(id);
+		this.shells.set(id, this.turn);
 		const m = { turn_id: this.turn, message_id: this.id("m"), role: "user" as const, content: shown, origin };
 		this.emit({ kind: "message_started", ...m });
 		this.emit({ kind: "message_ended", ...m, status: "complete" });
@@ -228,12 +229,13 @@ export class Follower {
 	}
 
 	shellOutput(id: string, out: Pick<ToolCall, "output" | "truncated">): void {
-		if (out.output) this.emit({ kind: "tool_call_updated", turn_id: this.turn, tool_call: { id, ...out } });
+		if (out.output) this.emit({ kind: "tool_call_updated", turn_id: this.shells.get(id), tool_call: { id, ...out } });
 	}
 
 	shellEnd(id: string, ok: boolean, out: Pick<ToolCall, "output" | "truncated">): void {
+		const turn_id = this.shells.get(id);
 		this.shells.delete(id);
-		this.emit({ kind: "tool_call_ended", turn_id: this.turn, key: `tool:${id}`, tool_call: { id, status: ok ? "completed" : "failed", ...out } });
+		this.emit({ kind: "tool_call_ended", turn_id, key: `tool:${id}`, tool_call: { id, status: ok ? "completed" : "failed", ...out } });
 		if (this.shellTurn && this.shells.size === 0) this.closeTurn("answer");
 	}
 

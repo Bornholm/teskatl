@@ -301,11 +301,25 @@ describe("extension", () => {
 		const entry = { type: "custom_message", id: "e1", display: true, ...b.told[0] };
 		const keys = (events: Event[]) => events.map((e) => `${e.kind} ${e.key}`);
 		const live = b.lines.flatMap((l) => (l.event?.key ? [l.event] : []));
-		assert.deepEqual(keys(historyEvents([entry as never])), keys(live));
+		const past = historyEvents([JSON.parse(JSON.stringify(entry))]);
+		assert.deepEqual(keys(past), keys(live));
+		assert.deepEqual(past[0].origin, { kind: "client", command_id: "s1" });
 
 		ask(b, "s2", "!!echo discret");
 		await b.until(() => b.events("turn_ended").length === 2);
 		assert.equal(b.told.length, 1);
+	});
+
+	it("n'accuse qu'une fois une commande dont la sortie n'entre pas dans la conversation", async () => {
+		const b = await start();
+		b.told.push = () => {
+			throw new Error("panne");
+		};
+		ask(b, "s1", "!true");
+		await b.until(() => b.events("turn_ended").length === 1);
+		ask(b, "c1", "/stats");
+		await b.until(() => b.of("command_ack").length === 2);
+		assert.deepEqual(b.of("command_ack").map((a) => [a.command_id, a.status]), [["s1", "accepted"], ["c1", "accepted"]]);
 	});
 
 	it("interrompt une commande de shell sans toucher à l'agent", async () => {
@@ -328,7 +342,8 @@ describe("extension", () => {
 		await b.turn("un");
 		await b.until(() => b.events("tool_call_ended").length === 1 && b.events("turn_ended").length === 3);
 		assert.deepEqual(b.events("turn_ended").map((e) => e.stop_reason), ["end_turn", "end_turn", "end_turn"]);
-		assert.equal(b.events("tool_call_ended")[0].turn_id, b.events("turn_started")[2].turn_id);
+		// Elle finit dans le tour où elle a commencé.
+		assert.equal(b.events("tool_call_ended")[0].turn_id, b.events("turn_started")[0].turn_id);
 	});
 
 	it("exécute une commande d'extension", async () => {
